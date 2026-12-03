@@ -41,3 +41,11 @@ O aplicativo de login inicial usa Supabase Auth (e-mail e senha), consulta o pap
 4. Com o ambiente e os fluxos de convite configurados, associe os dois UUIDs das contas criadas no Supabase a `sports.admins`: o da plataforma recebe `superadmin` e o da operação recebe `store_admin`. Não libere cadastro público para administradores. Valide as duas contas antes de disponibilizar o painel.
 
 O login exige nova autenticação quando a sessão vence (até uma hora). A limitação local de tentativas protege uma instância; use limitação compartilhada e configure o proxy de confiança antes de escalar. Recuperação de senha, aceite de convite, MFA e homologação com o provedor real ainda estão pendentes. Não use em produção antes dessas verificações.
+
+## Vitrine e catálogo
+
+Depois da base, aplique `db/migrations/002_catalogo.sql` no mesmo banco. Ela cria duas visões de leitura para o servidor, só com modelos publicados e variações ativas. Para a role de teste `sports_panel_local`, ela concede leitura apenas dessas duas visões; não dá acesso às tabelas de pedidos, clientes ou estoque. Em outro ambiente, conceda acesso a essas visões somente à role do servidor; não exponha o esquema `sports` pela Data API.
+
+A vitrine está em `/`, o catálogo em `/catalogo` e os produtos em `/produto/<slug>`. A capa de cada item e a galeria usam as chaves de imagens aprovadas em `sports.product_images`, com uma base HTTPS opcional via `PRODUCT_MEDIA_BASE_URL`. Não use links privados do Drive nem inclua tokens nessa variável. Sem imagem configurada, a página informa que ela não está disponível.
+
+Cadastre os dados aprovados antes de publicar produtos: categoria, modelo, variação, preço em centavos, estoque e imagens. Rascunhos, produtos agendados e variações desativadas não entram na vitrine. Os exemplos existentes nos testes são descartados quando os testes terminam. A vitrine ainda não possui checkout ativo.
