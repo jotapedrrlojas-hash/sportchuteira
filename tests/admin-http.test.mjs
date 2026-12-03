@@ -43,6 +43,7 @@ test('login page is available; protected page redirects unauthenticated visitors
   assert.equal(login.status, 200);
   assert.match(await login.text(), /Acesso administrativo/);
   assert.equal(login.headers.get('cache-control'), 'no-store');
+  assert.equal(login.headers.get('referrer-policy'), 'same-origin');
   const panel = await request('/admin');
   assert.equal(panel.status, 303);
   assert.equal(panel.headers.get('location'), '/admin/login');

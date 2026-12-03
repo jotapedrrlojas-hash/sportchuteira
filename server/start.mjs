@@ -38,4 +38,6 @@ const api = {
   admin: { signOut: (token, scope) => auth.admin.signOut(token, scope) },
 };
 const app = createAdminApp({ origin: APP_ORIGIN, auth: api, db, trustProxy: process.env.TRUST_PROXY_CIDRS?.split(',').map(v => v.trim()).filter(Boolean) || false });
-app.listen(Number(PORT), () => console.log('Servidor administrativo iniciado.'));
+const origin = new URL(APP_ORIGIN);
+const bindHost = origin.protocol === 'http:' ? (origin.hostname === '[::1]' ? '::1' : '127.0.0.1') : process.env.HOST ?? '0.0.0.0';
+app.listen(Number(PORT), bindHost, () => console.log('Servidor administrativo iniciado.'));

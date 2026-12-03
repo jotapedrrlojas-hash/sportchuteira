@@ -53,13 +53,13 @@ export function createAdminApp({ origin, auth, db, trustProxy = false }) {
   app.use('/admin', (req, res, next) => {
     res.set({
       'Cache-Control': 'no-store',
-      'Referrer-Policy': 'no-referrer',
+      'Referrer-Policy': 'same-origin',
       'X-Content-Type-Options': 'nosniff',
       'X-Robots-Tag': 'noindex, nofollow',
       'Content-Security-Policy': "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     });
     if (secure) res.set('Strict-Transport-Security', 'max-age=31536000');
-    if (req.method === 'POST' && req.get('origin') !== origin) return res.sendStatus(403);
+    if (req.method === 'POST' && req.get('origin') !== origin) return res.status(403).type('html').send(login('Abra o painel no endereço correto e tente novamente.'));
     next();
   });
   app.get('/admin/style.css', (_, res) => res.type('text/css').send(css));
