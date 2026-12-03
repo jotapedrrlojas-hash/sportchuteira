@@ -1,0 +1,22 @@
+{
+  "name": "sports-chuteiras",
+  "version": "1.0.0",
+  "description": "Base de dados da Sports Chuteiras",
+  "directories": {
+    "doc": "docs",
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "commonjs",
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.1"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
+}
