@@ -49,3 +49,11 @@ Depois da base, aplique `db/migrations/002_catalogo.sql` no mesmo banco. Ela cri
 A vitrine está em `/`, o catálogo em `/catalogo` e os produtos em `/produto/<slug>`. A capa de cada item e a galeria usam as chaves de imagens aprovadas em `sports.product_images`, com uma base HTTPS opcional via `PRODUCT_MEDIA_BASE_URL`. Não use links privados do Drive nem inclua tokens nessa variável. Sem imagem configurada, a página informa que ela não está disponível.
 
 Cadastre os dados aprovados antes de publicar produtos: categoria, modelo, variação, preço em centavos, estoque e imagens. Rascunhos, produtos agendados e variações desativadas não entram na vitrine. Os exemplos existentes nos testes são descartados quando os testes terminam. A vitrine ainda não possui checkout ativo.
+
+### Estoque sem limite e importação revisada
+
+Com a atualização do catálogo aplicada, execute `db/migrations/003_estoque_ilimitado.sql` no SQL Editor. Ela não muda o estoque dos produtos existentes: somente variações marcadas explicitamente com `unlimited_stock` são consideradas disponíveis sem uma contagem. Antes de implementar o checkout, preserve essa distinção: variações ilimitadas não devem criar reserva nem baixa de unidades fictícias.
+
+A revisão de catálogo entra como JSON, um item por versão visual de produto, com `slug`, `categoria`, `modelo`, `cor`, `revisado: true` e `faixaPreco` (`padrao` ou `especial-confirmado`). A faixa especial exige conferência da versão e da cor; o nome da família não a define. Informe `marca` e `marcaSlug` juntos, se conhecidos. `imagens`, quando preenchido, contém objetos com `chave` e `descricao` para imagens já aprovadas e hospedadas. Não inclua URLs privadas nem fotos ainda não conferidas.
+
+Execute `node scripts/catalogo-rascunhos.mjs arquivo.json` para validar sem gravar. Depois da revisão, use `--importar-rascunhos` com `CATALOG_OPERATOR_DATABASE_URL` fornecida no ambiente privado. O script cria apenas rascunhos, com a grade do 32 ao 46, não sobrescreve cadastros existentes e não se conecta com a credencial restrita do painel.
