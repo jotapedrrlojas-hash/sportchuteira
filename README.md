@@ -30,3 +30,14 @@ Migration para catálogo, estoque, clientes, pedidos, papéis administrativos, e
 5. Integrar entrega, notificações e painéis; validar jornadas e permissões antes de produção.
 
 Não colocar dados pessoais, chaves PIX, credenciais de gateway ou dados de clientes reais nos testes ou no repositório.
+
+## Login administrativo em homologação
+
+O aplicativo de login inicial usa Supabase Auth (e-mail e senha), consulta o papel ativo via PostgreSQL e registra logins bem-sucedidos. Nenhuma conta é criada automaticamente.
+
+1. Crie um projeto dedicado. Aplique a migration em um PostgreSQL de homologação.
+2. Copie `.env.example` para `.env`. Informe no ambiente privado do servidor a URL HTTPS do projeto, a chave publicável e a conexão PostgreSQL. Para o processo da aplicação, use uma conta de banco com acesso somente de leitura a `sports.admins`, inserção em `sports.admin_audit`, uso da sequência de auditoria e acesso ao esquema. Não use a conta de migração como conta da aplicação.
+3. Configure o domínio HTTPS do ambiente em `APP_ORIGIN`; para rodar localmente use `http://localhost:3000`. Execute `npm ci` e `npm start`, e acesse `/admin/login`.
+4. Com o ambiente e os fluxos de convite configurados, associe os dois UUIDs das contas criadas no Supabase a `sports.admins`: o da plataforma recebe `superadmin` e o da operação recebe `store_admin`. Não libere cadastro público para administradores. Valide as duas contas antes de disponibilizar o painel.
+
+O login exige nova autenticação quando a sessão vence (até uma hora). A limitação local de tentativas protege uma instância; use limitação compartilhada e configure o proxy de confiança antes de escalar. Recuperação de senha, aceite de convite, MFA e homologação com o provedor real ainda estão pendentes. Não use em produção antes dessas verificações.
