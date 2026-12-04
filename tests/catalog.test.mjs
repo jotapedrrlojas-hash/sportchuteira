@@ -28,9 +28,11 @@ before(async () => {
     JOIN sports.categories c ON c.slug=x.category CROSS JOIN sports.brands b;
     INSERT INTO sports.variants (product_id,sku,size_label,color_label,price_cents,sale_price_cents,active)
     SELECT p.id, x.sku,x.size,x.color,x.price,x.sale,x.active
-    FROM (VALUES ('campo-verde','TESTE-1','40','Verde',14900,NULL,true),
-                 ('campo-verde','TESTE-2','41','Verde',14900,13900,true),
+    FROM (VALUES ('campo-verde','TESTE-1','40','Verde & Lima',14900,NULL,true),
+                 ('campo-verde','TESTE-2','41','Verde & Lima',14900,13900,true),
                  ('futsal-preto','TESTE-3','40','Preto',18990,NULL,true),
+                 ('futsal-preto','TESTE-7','42','Laranja',18990,NULL,true),
+                 ('futsal-preto','TESTE-8','40','Amarelo',18990,NULL,false),
                  ('rascunho','TESTE-4','40','Preto',14900,NULL,true),
                  ('agendado','TESTE-5','40','Preto',14900,NULL,true),
                  ('inativo','TESTE-6','40','Preto',14900,NULL,false))
@@ -62,6 +64,19 @@ test('filters use real variants and combine availability with size and promotion
   assert.deepEqual(await search({promocao:'1',numero:'41'}),['campo-verde']);
   assert.deepEqual(await search({promocao:'1',numero:'41',disponivel:'1'}),[]);
   assert.deepEqual(await search({ordem:'maior-preco'}),['futsal-preto','campo-verde']);
+});
+test('catalog cards distinguish a single colorway and do not imply one color for a mixed product', async () => {
+  const data = await repo.list(parseCatalogQuery({numero:'40'}));
+  assert.deepEqual(data.products.map(p=>[p.slug,p.color_count,p.color_label]),[
+    ['campo-verde',1,'Verde & Lima'],['futsal-preto',2,null],
+  ]);
+  const result = await fetch(base + '/catalogo?numero=40');
+  assert.equal(result.status,200);
+  const html = await result.text();
+  assert.match(html,/class="card-color">Cor: Verde &amp; Lima</);
+  assert.match(html,/class="card-color">2 cores</);
+  assert.doesNotMatch(html,/class="card-color">Cor: Preto</);
+  assert.match(await (await fetch(base + '/')).text(),/class="card-color">Cor: Verde &amp; Lima</);
 });
 test('service reads only catalog views, not underlying commercial data', async () => {
   await assert.rejects(db.query('SELECT * FROM sports.orders'),{code:'42501'});

@@ -37,8 +37,17 @@ function imageFor(row, base, eager = false) {
   }
   return `<div class="placeholder">${boot}<span>Foto não disponível</span></div>`;
 }
+function cardColor(p) {
+  if (Number.isInteger(p.color_count) && p.color_count > 1) return p.color_count + ' cores';
+  // The local, in-memory preview fixture supplies its one approved color as `color`.
+  const label = p.color_count === 1 ? p.color_label : p.color_count == null ? p.color : null;
+  if (typeof label !== 'string' || !label.trim()) return '';
+  const chars = Array.from(label.trim());
+  return 'Cor: ' + (chars.length > 100 ? chars.slice(0, 99).join('') + '…' : chars.join(''));
+}
 function card(p, base) {
-  return `<article class="card"><a href="${route(p.slug)}"><div class="card-media">${imageFor(p, base)}</div><div class="card-body"><p class="eyebrow">${esc([p.brand_name,p.category_name].filter(Boolean).join(' • '))}</p><h3>${esc(p.product_name)}</h3><p class="price"><small>A partir de </small>${esc(brl(p.price))}</p><span class="chip">${p.available ? 'Disponível' : 'Sem estoque'}</span>${p.has_sale ? ' <span class="chip promo">Oferta</span>' : ''}</div></a></article>`;
+  const color = cardColor(p);
+  return `<article class="card"><a href="${route(p.slug)}"><div class="card-media">${imageFor(p, base)}</div><div class="card-body"><p class="eyebrow">${esc([p.brand_name,p.category_name].filter(Boolean).join(' • '))}</p><h3>${esc(p.product_name)}</h3>${color ? `<p class="card-color">${esc(color)}</p>` : ''}<p class="price"><small>A partir de </small>${esc(brl(p.price))}</p><span class="chip">${p.available ? 'Disponível' : 'Sem estoque'}</span>${p.has_sale ? ' <span class="chip promo">Oferta</span>' : ''}</div></a></article>`;
 }
 const empty = (heading, detail) => `<div class="empty"><h2>${heading}</h2><p>${detail}</p></div>`;
 function home(data, base) {

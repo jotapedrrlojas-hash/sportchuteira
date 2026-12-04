@@ -59,10 +59,17 @@ export function catalogRepository(db) {
         )
         SELECT (SELECT count(*)::int FROM matches) AS total,
         coalesce((SELECT json_agg(card ORDER BY ${ordering}) FROM (
-          SELECT page.*, i.storage_key, i.alt_text FROM page LEFT JOIN LATERAL (
+          SELECT page.*, i.storage_key, i.alt_text, colors.color_count,
+            CASE WHEN colors.color_count = 1 THEN colors.first_label END AS color_label
+          FROM page LEFT JOIN LATERAL (
             SELECT storage_key, alt_text FROM sports.catalog_images ci
             WHERE ci.product_id = page.product_id ORDER BY position LIMIT 1
           ) i ON true
+          CROSS JOIN LATERAL (
+            SELECT count(DISTINCT lower(nullif(btrim(ci.color_label), '')))::int AS color_count,
+              min(nullif(btrim(ci.color_label), '')) AS first_label
+            FROM sports.catalog_items ci WHERE ci.product_id = page.product_id
+          ) colors
         ) card), '[]'::json) AS products`, args);
       return rows[0];
     },
