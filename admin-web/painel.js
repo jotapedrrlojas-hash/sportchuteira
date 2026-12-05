@@ -1,3 +1,4 @@
+import {ferramentas,navegacao} from './ferramentas.js';
 import {secoes,perfis,desenharGestao} from './gestao.js';
 import {endpoint,key} from './conexao.js';
 const el=id=>document.getElementById(id);
@@ -21,14 +22,20 @@ async function openPanel(){
   if(!Object.hasOwn(perfis,role)||!Array.isArray(access))throw Error('Acesso administrativo necessário.');
   el('login').hidden=true;el('painel').hidden=false;el('perfil').textContent=perfis[role];
   const telas=Object.entries(secoes).filter(([k])=>access.includes(k));
-  el('abas').innerHTML=telas.map(([k,v])=>'<button data-view="'+k+'">'+v+'</button>').join('');
+  telas.push(['ferramentas','Ferramentas']);
+  navegacao(el('abas'),telas);
   await show(telas[0][0]);
 }
 function paging(rows){return '<div class="actions"><button data-page="-1" '+(page===0?'disabled':'')+'>Anterior</button><button data-page="1" '+(rows.length!==25?'disabled':'')+'>Próxima</button></div>'}
 async function show(next){
   const serial=++sequence;view=next;message('');const box=el('conteudo');box.textContent='Carregando…';
-  for(const b of el('abas').children)b.setAttribute('aria-current',String(b.dataset.view===next));
+  for(const b of el('abas').querySelectorAll('button[data-view]'))b.setAttribute('aria-current',String(b.dataset.view===next));
+  if(next==='ferramentas'){ferramentas(box);return}
   const data=next==='vitrine'?await request('/rest/v1/rpc/sc_vitrine',{}):await rpc(next,{pagina:page,busca:search,...(next==="resumo"?periodo:{})});
+  if(next==='resumo'){
+    data.agrupamento=periodo.agrupamento||'day';
+    data.relatorio=await request('/rest/v1/rpc/sc_relatorio',{inicio:data.inicio,fim:data.fim,agrupamento:data.agrupamento});
+  }
   if(serial!==sequence||!token)return;
   if(!['integracoes','pedidos','catalogo','vitrine'].includes(next)){
     desenharGestao({box,view:next,data,esc,bindSave,paging,access,filtrar:val=>{periodo=val;show(next).catch(fail)}});return;

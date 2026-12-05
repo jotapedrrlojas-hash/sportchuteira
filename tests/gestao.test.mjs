@@ -19,6 +19,9 @@ test('gestão administrativa com sete perfis e estoque transacional',async t=>{
   await db.exec('set role authenticated');
   assert.equal(await rpc('perfil'),perfil);
   const acesso=await rpc('acesso');
+  const report=()=>db.query("select public.sc_relatorio(current_date,current_date,'day') r");
+  if(acesso.includes('resumo'))assert.equal((await report()).rows[0].r.unidades,0);
+  else await assert.rejects(report(),{code:'42501'});
   for(const acao of leitura){
    if(acesso.includes(acao))assert.notEqual(await rpc(acao),null);
    else await assert.rejects(rpc(acao),{code:'42501'});
