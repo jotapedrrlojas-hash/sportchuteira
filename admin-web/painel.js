@@ -1,0 +1,49 @@
+import {endpoint,key} from './conexao.js';
+const el=id=>document.getElementById(id);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+let token=sessionStorage.getItem('sc.admin.session')||'',role='',page=0,search='',view='catalogo',sequence=0;
+const labels={catalogo:'Catálogo e estoque',pedidos:'Pedidos',vitrine:'Editar vitrine',integracoes:'Integrações'};
+function message(text){el('aviso').textContent=text}
+function clearSession(){sequence++;token='';role='';sessionStorage.removeItem('sc.admin.session');el('conteudo').replaceChildren();el('abas').replaceChildren();el('painel').hidden=true;el('login').hidden=false;el('entrar').reset()}
+async function request(path,body,method='POST'){
+  const headers={apikey:key,'Content-Type':'application/json'};
+  if(token)headers.Authorization='Bearer '+token;
+  const res=await fetch(endpoint+path,{method,headers,body:JSON.stringify(body),cache:'no-store',signal:AbortSignal.timeout(12000)});
+  const result=await res.json().catch(()=>null);
+  if(!res.ok){if(res.status===401&&token)clearSession();throw Error(path.includes('/auth/v1/token')?'Confira o e-mail e a senha.':res.status===401||res.status===403?'Acesso administrativo necessário.':result?.code==='P0001'?result.message:'Não foi possível realizar a operação. Tente novamente.')}
+  return result;
+}
+const rpc=(acao,dados={})=>request('/rest/v1/rpc/sc_painel',{acao,dados});
+async function openPanel(){
+  role=await rpc('perfil');
+  if(!['store_admin','superadmin'].includes(role))throw Error('Acesso administrativo necessário.');
+  el('login').hidden=true;el('painel').hidden=false;el('perfil').textContent=role==='superadmin'?'Superadmin':'Administrador da loja';
+  el('abas').innerHTML=Object.entries(labels).filter(([k])=>k!=='integracoes'||role==='superadmin').map(([k,v])=>'<button data-view="'+k+'">'+v+'</button>').join('');
+  await show('catalogo');
+}
+function paging(rows){return '<div class="actions"><button data-page="-1" '+(page===0?'disabled':'')+'>Anterior</button><button data-page="1" '+(rows.length!==25?'disabled':'')+'>Próxima</button></div>'}
+async function show(next){
+  const serial=++sequence;view=next;message('');const box=el('conteudo');box.textContent='Carregando…';
+  for(const b of el('abas').children)b.setAttribute('aria-current',String(b.dataset.view===next));
+  const data=next==='vitrine'?await request('/rest/v1/rpc/sc_vitrine',{}):await rpc(next,{pagina:page,busca:search});
+  if(serial!==sequence||!token)return;
+  if(next==='integracoes'){box.innerHTML='<div class="panel"><h2>Integrações</h2>'+Object.entries(data).map(([k,v])=>'<p>'+esc(k)+' · '+esc(v)+'</p>').join('')+'</div>';return}
+  if(next==='vitrine'){
+    box.innerHTML='<form class="panel"><h2>Banner principal</h2><label>Título<input name="headline" maxlength="72" required value="'+esc(data.headline)+'"></label><label>Subtítulo<textarea name="subtitle" maxlength="160" required>'+esc(data.subtitle)+'</textarea></label><button>Salvar vitrine</button></form>';
+    bindSave(box.querySelector('form'),'salvar_vitrine',{revision:data.revision});return;
+  }
+  if(next==='pedidos'){
+    box.innerHTML='<h2>Pedidos no banco da loja</h2><p>As simulações feitas no navegador ficam na sessão do visitante.</p>'+(!data.length?'<p>Nenhum pedido nesta página.</p>':'')+data.map(p=>'<section class="panel"><strong>Pedido '+esc(p.numero)+'</strong><p>'+esc(p.status)+' · '+(p.centavos/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</p>'+(p.status==='confirmed'?'<form data-num="'+esc(p.numero)+'"><button>Iniciar preparação</button></form>':'')+'</section>').join('')+paging(data);
+    for(const f of box.querySelectorAll('form'))bindSave(f,'preparar',{numero:f.dataset.num});return;
+  }
+  box.innerHTML='<h2>Catálogo no Supabase</h2><form id="buscar"><label>Buscar nome ou SKU<input name="busca" maxlength="100" value="'+esc(search)+'"></label><button>Buscar</button></form>'+(!data.length?'<p>Nenhum SKU encontrado.</p>':'')+data.map((p,i)=>'<details><summary>'+esc(p.nome)+' · BR '+esc(p.tamanho)+' · '+esc(p.sku)+'</summary><form data-index="'+i+'"><label>Nome do produto<input name="nome" maxlength="150" required value="'+esc(p.nome)+'"></label><label>Cor da variante<input name="cor" maxlength="150" required value="'+esc(p.cor)+'"></label>'+(p.ilimitado?'<p>Estoque ilimitado</p>':'<label>Estoque total ('+esc(p.reservado??0)+' reservado)<input name="estoque" type="number" required min="'+esc(p.reservado??0)+'" max="1000000" value="'+esc(p.estoque)+'"></label>')+'<button>Salvar alteração</button></form></details>').join('')+paging(data);
+  el('buscar').onsubmit=e=>{e.preventDefault();search=e.target.busca.value.trim();page=0;show(view).catch(fail)};
+  for(const f of box.querySelectorAll('form[data-index]')){const p=data[Number(f.dataset.index)];bindSave(f,'salvar_sku',{sku:p.sku,nome_anterior:p.nome,cor_anterior:p.cor,estoque_anterior:p.estoque})}
+}
+function fail(e){message(e.message||'Falha de conexão.')}
+function bindSave(form,acao,initial){form.onsubmit=async e=>{e.preventDefault();const b=form.querySelector('button');b.disabled=true;try{await rpc(acao,{...initial,...Object.fromEntries(new FormData(form))});await show(view);message('Alteração salva.')}catch(e){fail(e)}finally{b.disabled=false}}}
+el('abas').onclick=e=>{if(e.target.dataset.view){page=0;show(e.target.dataset.view).catch(fail)}};
+el('conteudo').onclick=e=>{if(e.target.dataset.page){page+=Number(e.target.dataset.page);show(view).catch(fail)}};
+el('entrar').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector('button');b.disabled=true;message('');try{const data=await request('/auth/v1/token?grant_type=password',{email:f.email.value.trim(),password:f.senha.value});token=data.access_token;f.reset();await openPanel();sessionStorage.setItem('sc.admin.session',token)}catch(e){clearSession();fail(e)}finally{b.disabled=false}};
+el('sair').onclick=async()=>{try{await request('/auth/v1/logout?scope=local',{})}catch{}finally{clearSession();message('Sessão encerrada.')}};
+if(token)openPanel().catch(e=>{clearSession();fail(e)});
