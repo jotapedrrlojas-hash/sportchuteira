@@ -1,8 +1,9 @@
+import {secoes,perfis,desenharGestao} from './gestao.js';
 import {endpoint,key} from './conexao.js';
 const el=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 let token=sessionStorage.getItem('sc.admin.session')||'',role='',page=0,search='',view='catalogo',sequence=0;
-const labels={catalogo:'Catálogo e estoque',pedidos:'Pedidos',vitrine:'Editar vitrine',integracoes:'Integrações'};
+let access=[],periodo={};
 function message(text){el('aviso').textContent=text}
 function clearSession(){sequence++;token='';role='';sessionStorage.removeItem('sc.admin.session');el('conteudo').replaceChildren();el('abas').replaceChildren();el('painel').hidden=true;el('login').hidden=false;el('entrar').reset()}
 async function request(path,body,method='POST'){
@@ -16,27 +17,46 @@ async function request(path,body,method='POST'){
 const rpc=(acao,dados={})=>request('/rest/v1/rpc/sc_painel',{acao,dados});
 async function openPanel(){
   role=await rpc('perfil');
-  if(!['store_admin','superadmin'].includes(role))throw Error('Acesso administrativo necessário.');
-  el('login').hidden=true;el('painel').hidden=false;el('perfil').textContent=role==='superadmin'?'Superadmin':'Administrador da loja';
-  el('abas').innerHTML=Object.entries(labels).filter(([k])=>k!=='integracoes'||role==='superadmin').map(([k,v])=>'<button data-view="'+k+'">'+v+'</button>').join('');
-  await show('catalogo');
+  access=await rpc('acesso');
+  if(!Object.hasOwn(perfis,role)||!Array.isArray(access))throw Error('Acesso administrativo necessário.');
+  el('login').hidden=true;el('painel').hidden=false;el('perfil').textContent=perfis[role];
+  const telas=Object.entries(secoes).filter(([k])=>access.includes(k));
+  el('abas').innerHTML=telas.map(([k,v])=>'<button data-view="'+k+'">'+v+'</button>').join('');
+  await show(telas[0][0]);
 }
 function paging(rows){return '<div class="actions"><button data-page="-1" '+(page===0?'disabled':'')+'>Anterior</button><button data-page="1" '+(rows.length!==25?'disabled':'')+'>Próxima</button></div>'}
 async function show(next){
   const serial=++sequence;view=next;message('');const box=el('conteudo');box.textContent='Carregando…';
   for(const b of el('abas').children)b.setAttribute('aria-current',String(b.dataset.view===next));
-  const data=next==='vitrine'?await request('/rest/v1/rpc/sc_vitrine',{}):await rpc(next,{pagina:page,busca:search});
+  const data=next==='vitrine'?await request('/rest/v1/rpc/sc_vitrine',{}):await rpc(next,{pagina:page,busca:search,...(next==="resumo"?periodo:{})});
   if(serial!==sequence||!token)return;
+  if(!['integracoes','pedidos','catalogo','vitrine'].includes(next)){
+    desenharGestao({box,view:next,data,esc,bindSave,paging,access,filtrar:val=>{periodo=val;show(next).catch(fail)}});return;
+  }
   if(next==='integracoes'){box.innerHTML='<div class="panel"><h2>Integrações</h2>'+Object.entries(data).map(([k,v])=>'<p>'+esc(k)+' · '+esc(v)+'</p>').join('')+'</div>';return}
   if(next==='vitrine'){
     box.innerHTML='<form class="panel"><h2>Banner principal</h2><label>Título<input name="headline" maxlength="72" required value="'+esc(data.headline)+'"></label><label>Subtítulo<textarea name="subtitle" maxlength="160" required>'+esc(data.subtitle)+'</textarea></label><button>Salvar vitrine</button></form>';
     bindSave(box.querySelector('form'),'salvar_vitrine',{revision:data.revision});return;
   }
   if(next==='pedidos'){
-    box.innerHTML='<h2>Pedidos no banco da loja</h2><p>As simulações feitas no navegador ficam na sessão do visitante.</p>'+(!data.length?'<p>Nenhum pedido nesta página.</p>':'')+data.map(p=>'<section class="panel"><strong>Pedido '+esc(p.numero)+'</strong><p>'+esc(p.status)+' · '+(p.centavos/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</p>'+(p.status==='confirmed'?'<form data-num="'+esc(p.numero)+'"><button>Iniciar preparação</button></form>':'')+'</section>').join('')+paging(data);
+    box.innerHTML='<h2>Pedidos no banco da loja</h2><p>As simulações feitas no navegador ficam na sessão do visitante.</p>'+(!data.length?'<p>Nenhum pedido nesta página.</p>':'')+data.map(p=>'<section class="panel"><strong>Pedido '+esc(p.numero)+'</strong><p>'+esc(p.status)+' · '+(p.centavos/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+'</p>'+(p.status==='confirmed'&&access.includes('preparar')?'<form data-num="'+esc(p.numero)+'"><button>Iniciar preparação</button></form>':'')+'</section>').join('')+paging(data);
+    for(const [i,section] of [...box.querySelectorAll('section.panel')].entries()){
+      const button=document.createElement('button');button.textContent='Consultar itens e totais';section.append(button);
+      button.onclick=async()=>{button.disabled=true;try{
+        const p=await rpc('detalhe_pedido',{numero:data[i].numero});
+        const brl=n=>(n/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+        const itens=p.itens.map(v=>'<li>'+esc(v.quantidade)+' × '+esc(v.nome)+' · '+esc(v.sku)+' · BR '+esc(v.tamanho)+' · '+esc(v.cor)+' · '+brl(v.unitario)+'</li>').join('');
+        section.insertAdjacentHTML('beforeend','<ul>'+itens+'</ul><p>Subtotal '+brl(p.subtotal)+' · Desconto '+brl(p.desconto)+' · Frete '+brl(p.frete)+' · Total '+brl(p.total)+'</p>');button.remove();
+      }catch(e){fail(e);button.disabled=false}};
+    }
     for(const f of box.querySelectorAll('form'))bindSave(f,'preparar',{numero:f.dataset.num});return;
   }
   box.innerHTML='<h2>Catálogo no Supabase</h2><form id="buscar"><label>Buscar nome ou SKU<input name="busca" maxlength="100" value="'+esc(search)+'"></label><button>Buscar</button></form>'+(!data.length?'<p>Nenhum SKU encontrado.</p>':'')+data.map((p,i)=>'<details><summary>'+esc(p.nome)+' · BR '+esc(p.tamanho)+' · '+esc(p.sku)+'</summary><form data-index="'+i+'"><label>Nome do produto<input name="nome" maxlength="150" required value="'+esc(p.nome)+'"></label><label>Cor da variante<input name="cor" maxlength="150" required value="'+esc(p.cor)+'"></label>'+(p.ilimitado?'<p>Estoque ilimitado</p>':'<label>Estoque total ('+esc(p.reservado??0)+' reservado)<input name="estoque" type="number" required min="'+esc(p.reservado??0)+'" max="1000000" value="'+esc(p.estoque)+'"></label>')+'<button>Salvar alteração</button></form></details>').join('')+paging(data);
+  const categorias=await rpc('categorias');
+  if(serial!==sequence||!token)return;
+  const campo=(label,name,attrs='')=>'<label>'+label+'<input required name="'+name+'" '+attrs+'></label>';
+  box.insertAdjacentHTML('beforeend','<details><summary>Criar produto em rascunho</summary><form id="novoProduto">'+campo('Nome','nome','maxlength="150"')+campo('Identificador do produto','slug','pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="150"')+'<label>Categoria<select required name="categoria">'+categorias.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.nome)+'</option>').join('')+'</select></label><label>Descrição<textarea name="descricao" maxlength="4000"></textarea></label><button>Salvar rascunho</button></form></details><details><summary>Cadastrar variante de produto</summary><form id="novaVariante">'+campo('Identificador do produto','slug')+campo('SKU','sku','maxlength="128"')+campo('Tamanho BR','tamanho','maxlength="32"')+campo('Cor','cor','maxlength="150"')+campo('Preço em centavos','centavos','type="number" min="1"')+campo('Estoque inicial','saldo','type="number" min="0"')+'<button>Salvar variante</button></form></details>');
+  bindSave(el('novoProduto'),'criar_produto',{});bindSave(el('novaVariante'),'criar_variante',{});
   el('buscar').onsubmit=e=>{e.preventDefault();search=e.target.busca.value.trim();page=0;show(view).catch(fail)};
   for(const f of box.querySelectorAll('form[data-index]')){const p=data[Number(f.dataset.index)];bindSave(f,'salvar_sku',{sku:p.sku,nome_anterior:p.nome,cor_anterior:p.cor,estoque_anterior:p.estoque})}
 }
