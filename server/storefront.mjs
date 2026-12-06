@@ -9,15 +9,15 @@ import {
 import { shippingOptions, site, needsConsent, hasAnalytics, analytics, rastrocode, whatsappLink, publicOrigin } from './store-config.mjs';
 import { registerStorePages, storePageSlugs } from './store-pages.mjs';
 import { cartItemCount } from './loja-checkout.mjs';
+import { createPublicTracking } from './rastreio-publico.mjs';
 
 const css = readFileSync(new URL('./assets/store.css', import.meta.url), 'utf8');
 const storeJs = readFileSync(new URL('./assets/store.js', import.meta.url), 'utf8');
 const uiJs = readFileSync(new URL('./assets/ui.js', import.meta.url), 'utf8');
-const trackerJs = readFileSync(new URL('./assets/rastro-widget.js', import.meta.url), 'utf8');
 // Versão de cada arquivo estático: muda quando o arquivo muda, então o cache do navegador nunca serve versão velha.
-const assetVersion = Object.fromEntries([['store.css', css], ['store.js', storeJs], ['ui.js', uiJs], ['rastro-widget.js', trackerJs]]
+const assetVersion = Object.fromEntries([['store.css', css], ['store.js', storeJs], ['ui.js', uiJs]]
   .map(([name, body]) => [name, createHash('sha256').update(body).digest('hex').slice(0, 10)]));
-const versioned = (html) => html.replace(/(["'])\/assets\/(store\.css|store\.js|ui\.js|rastro-widget\.js)\1/g,
+const versioned = (html) => html.replace(/(["'])\/assets\/(store\.css|store\.js|ui\.js)\1/g,
   (_, q, name) => `${q}/assets/${name}?v=${assetVersion[name]}${q}`);
 
 const baseScripts = [...((needsConsent || hasAnalytics) ? ['/assets/store.js'] : []), '/assets/ui.js'];
@@ -231,10 +231,10 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
   router.get('/assets/store.css', (_, r) => asset(r, css, 'text/css'));
   router.get('/assets/store.js', (_, r) => asset(r, storeJs, 'application/javascript'));
   router.get('/assets/ui.js', (_, r) => asset(r, uiJs, 'application/javascript'));
-  router.get('/assets/rastro-widget.js', (_, r) => asset(r, trackerJs, 'application/javascript'));
   router.get('/assets/favicon.svg', (_, r) => r.type('image/svg+xml').set('Cache-Control', 'public, max-age=86400').send(favicon));
 
   registerStorePages(router, { send, layout: page });
+  router.use(createPublicTracking({ db, render: (res, options, status) => send(res, page(options), status) }));
 
   router.get('/robots.txt', (_, r) => r.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(robotsTxt({ origin: publicOrigin, index: Boolean(publicOrigin) })));
   router.get('/sitemap.xml', async (_, r, next) => {

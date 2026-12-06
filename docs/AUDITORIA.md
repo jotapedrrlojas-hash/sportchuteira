@@ -28,7 +28,7 @@ Nenhuma migração destrutiva foi executada nesta auditoria.
 | Carrinho (cookie), finalização, pedido idempotente, frete grátis/expresso | Funciona |
 | Pix OmegaPay (pedidos até R$ 200) | Funciona — QR gerado em produção; confirmação automática a validar com pagamento real |
 | Pix Paradise (acima de R$ 200) | **Quebrado** — a Paradise responde HTTP 400; aguarda suporte deles |
-| Página pública de rastreio | **Quebrada e não deve ser "consertada" como está** — ver abaixo |
+| Página pública de rastreio | Substituída em 06/12 por rastreio próprio (número + e-mail), só com dados registrados; widget da Rastrocode removido — ver abaixo |
 | Envio automático do pedido à Rastrocode | Não ligado — falta contrato da API e chave nova |
 | Painel (pedidos, produtos, estoque, financeiro, clientes, campanhas, chamados, auditoria, usuários) | Funciona |
 | E-mails e WhatsApp automáticos | Não configurados (sem provedor/credenciais) |

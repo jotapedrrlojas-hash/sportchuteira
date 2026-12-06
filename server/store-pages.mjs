@@ -7,6 +7,7 @@
 import { site, whatsappLink, rastrocode, pendingConfiguration } from './store-config.mjs';
 import { esc } from './store-markup.mjs';
 
+import { trackingForm } from './rastreio-publico.mjs';
 const link = (href, text) => `<a href="${esc(href)}">${esc(text)}</a>`;
 const whatsappLine = () => {
   const number = whatsappLink();
@@ -153,17 +154,9 @@ const pages = {
     title: 'Acompanhe seu pedido',
     heading: 'ACOMPANHE SEU PEDIDO',
     description: 'Consulte as atualizações da entrega do seu pedido.',
-    tracker: true,
-    body: () => `<p class="page-lede">Consulte as atualizações da entrega do seu pedido de forma simples e rápida.</p>
-      <div class="tracker-shell">
-        <div id="rastro-widget" class="tracker-widget" data-widget-src="${esc(rastrocode.widgetSrc)}" aria-live="polite">
-          <p class="tracker-fallback">Carregando o acompanhamento…</p>
-        </div>
-        <div class="tracker-fallback" data-tracker-fallback hidden>
-          <p>Não foi possível carregar o rastreamento agora. ${site.whatsapp ? link(whatsappLink('Olá! Quero acompanhar meu pedido.'), 'Fale com o atendimento pelo WhatsApp') + ' ou tente novamente em instantes.' : 'Tente novamente em instantes ou fale com o atendimento.'}</p>
-        </div>
-      </div>
-      <p class="page-note">As informações exibidas vêm da transportadora responsável pela entrega. O prazo estimado de entrega é de ${esc(site.deliveryEstimate)} após a confirmação do pagamento.</p>${whatsappLine()}`,
+    body: () => `<p class="page-lede">Informe o número do pedido e o e-mail usado na compra para ver a situação e a entrega.</p>
+      <div class="tracking-shell">${trackingForm()}</div>
+      <p class="page-note">Mostramos apenas etapas registradas pela loja e informações da transportadora. O prazo estimado de entrega é de ${esc(site.deliveryEstimate)} após a confirmação do pagamento.</p>${whatsappLine()}`,
   },
 };
 
@@ -182,7 +175,6 @@ export function registerStorePages(router, { send, layout }) {
         title: page.title,
         description: page.description,
         body: `<article class="wrap block page"><nav class="crumb" aria-label="Você está em"><a href="/">Início</a><span>/</span><span>${esc(page.title)}</span></nav><h1 class="page-title">${esc(page.heading ?? page.title)}</h1>${body}${page.legal ? draftNote : ''}</article>`,
-        scripts: page.tracker ? ['/assets/rastro-widget.js'] : [],
       }));
     });
   }

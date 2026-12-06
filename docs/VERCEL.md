@@ -48,3 +48,9 @@ O carrinho, a finalização e o Pix ligam sozinhos quando **tudo** abaixo estive
 4. Fazer uma compra real de valor baixo e conferir: QR Code aparece, pagamento confirma sozinho, pedido aparece no painel como confirmado.
 
 Como funciona: preços e frete são recalculados no servidor; o pedido é criado uma única vez por formulário (duplo clique não duplica); o CPF vai só para o gateway (não fica no banco); o pedido só é confirmado com a consulta à API do gateway (webhook ou abertura da página do pedido; na OmegaPay, que bloqueia consultas repetidas, a página só consulta se o aviso atrasar mais de 2 minutos) — o conteúdo do aviso não é usado como prova; a página do pedido só abre no navegador que fez a compra.
+
+## Rastreio do pedido
+- A página `/rastrear-pedido` consulta o pedido por **número + e-mail da compra** e mostra só o que a loja registrou: etapas do histórico do pedido, transportadora e código de rastreio, e movimentações marcadas como vindas da transportadora. Não mostra dados pessoais.
+- O widget da Rastrocode foi removido: ele gerava a linha do tempo no navegador, sem dados reais (ver `docs/AUDITORIA.md`).
+- **Uma vez**, no Supabase → SQL Editor: rodar `db/migrations/014_envio.sql` (cria `sc_envio`). Sem isso, o painel mostra erro ao registrar envio.
+- No painel (`www.sportschuteiras.org/admin` → Pedidos): "Registrar envio" (transportadora + código), "Marcar em trânsito" e "Marcar entregue". Cada passo fica no histórico do pedido e no log de auditoria.

@@ -67,6 +67,15 @@ async function show(next){
       }catch(e){fail(e);button.disabled=false}};
     }
     for(const f of box.querySelectorAll('form[data-num]'))bindSave(f,'preparar',{numero:f.dataset.num});
+    // Envio: transportadora e código reais; cada passo vira histórico do pedido (visto pelo cliente no rastreio).
+    for(const [i,section] of [...box.querySelectorAll('section.panel')].entries()){
+      const p=data[i];if(!access.includes('pedidos'))continue;
+      if(['confirmed','preparing','shipped'].includes(p.status))section.insertAdjacentHTML('beforeend','<form data-envio="enviar" class="envio"><label>Transportadora<input name="transportadora" list="transportadoras" maxlength="80" required></label><label>Código de rastreio<input name="codigo" maxlength="64" required pattern="[A-Za-z0-9][A-Za-z0-9-]{2,63}" value="'+esc(p.rastreio||'')+'"></label><button>'+(p.status==='shipped'?'Corrigir envio':'Registrar envio')+'</button></form>');
+      if(['shipped','in_transit'].includes(p.status))section.insertAdjacentHTML('beforeend','<div class="actions">'+(p.status==='shipped'?'<form data-envio="em_transito"><button>Marcar em trânsito</button></form>':'')+'<form data-envio="entregue"><button>Marcar entregue</button></form></div>');
+      for(const f of section.querySelectorAll('form[data-envio]'))f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector('button');b.disabled=true;
+        try{await request('/rest/v1/rpc/sc_envio',{acao:f.dataset.envio,dados:{numero:p.numero,...Object.fromEntries(new FormData(f))}});await show(view);message('Pedido '+p.numero+' atualizado.')}catch(err){fail(err)}finally{b.disabled=false}};
+    }
+    if(!el('transportadoras'))box.insertAdjacentHTML('beforeend','<datalist id="transportadoras"><option value="Correios"><option value="Jadlog"><option value="Loggi"><option value="J&amp;T Express"><option value="Total Express"></datalist>');
     filtroPedidos(box,pedidosFiltro,esc,val=>{pedidosFiltro=val;page=0;show(next).catch(fail)});return;
   }
   box.innerHTML='<h2>Catálogo no Supabase</h2><form id="buscar"><label>Buscar nome ou SKU<input name="busca" maxlength="100" value="'+esc(search)+'"></label><button>Buscar</button></form>'+(!data.length?'<p>Nenhum SKU encontrado.</p>':'')+data.map((p,i)=>'<details><summary>'+esc(p.nome)+' · BR '+esc(p.tamanho)+' · '+esc(p.sku)+'</summary><form data-index="'+i+'"><label>Nome do produto<input name="nome" maxlength="150" required value="'+esc(p.nome)+'"></label><label>Cor da variante<input name="cor" maxlength="150" required value="'+esc(p.cor)+'"></label>'+(p.ilimitado?'<p>Estoque ilimitado</p>':'<label>Estoque total ('+esc(p.reservado??0)+' reservado)<input name="estoque" type="number" required min="'+esc(p.reservado??0)+'" max="1000000" value="'+esc(p.estoque)+'"></label>')+'<button>Salvar alteração</button></form></details>').join('')+paging(data);

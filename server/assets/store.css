@@ -725,3 +725,24 @@ body.buybar-on .whatsapp { bottom: 5.4rem; }
   .checkout-grid--finalizar .checkout-summary { order: -1; position: static; }
   .checkout-grid--finalizar .checkout-summary .summary-lines { font-size: .85rem; }
 }
+
+/* ---------- Rastreio do pedido ---------- */
+.tracking-shell { background: var(--white); border: 1px solid var(--line); border-radius: var(--r-md); padding: clamp(1rem, 3vw, 1.8rem); margin: 1.2rem 0; max-width: 640px; }
+.tracking-form { display: grid; gap: .9rem; }
+.tracking-form label { display: grid; gap: .35rem; font-weight: 600; font-size: .9rem; }
+.tracking-form input { min-height: 48px; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: var(--r-sm); font: inherit; }
+.tracking-status { margin: .2rem 0 1rem; font-size: 1.4rem; }
+.tracking-steps { list-style: none; margin: 0 0 1.2rem; padding: 0; display: grid; gap: 0; }
+.tracking-steps li { display: grid; grid-template-columns: 22px 1fr; gap: .8rem; position: relative; padding-bottom: 1rem; color: var(--gray); }
+.tracking-steps li:not(:last-child)::before { content: ""; position: absolute; left: 10px; top: 20px; bottom: 0; width: 2px; background: var(--line); }
+.tracking-steps li.is-done { color: var(--ink); }
+.tracking-steps li.is-done:not(:last-child)::before { background: var(--ink); }
+.tracking-steps .dot { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); background: var(--white); }
+.tracking-steps .is-done .dot { background: var(--lime); border-color: var(--ink); }
+.tracking-steps small { display: block; color: var(--gray); }
+.tracking-shipment { border-top: 1px solid var(--line); padding-top: 1rem; display: grid; gap: .3rem; }
+.tracking-shipment p { margin: 0; display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.tracking-shipment span { color: var(--gray); }
+.tracking-shipment .code { font-family: ui-monospace, monospace; letter-spacing: .04em; }
+.tracking-events { list-style: none; padding: 0; display: grid; gap: .5rem; }
+.tracking-events small { display: block; color: var(--gray); }
