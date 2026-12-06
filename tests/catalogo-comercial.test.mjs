@@ -230,3 +230,73 @@ test('home sections: new blocks are inserted next to their neighbours, not at th
   assert.equal(ids.length, HOME_SECTIONS.length);
   assert.equal(normalizeHome(old).sections.find((x) => x.id === 'destaques').active, false, 'saved choices survive');
 });
+
+// Migração 021: combo, importação de avaliações do WhatsApp, contador/urgência e atributos.
+const as021 = (s, fn, unary = false) => async (acao, dados = {}, who = s.marketing) => {
+  await s.db.query("select set_config('request.jwt.claim.sub', $1, false)", [who]);
+  await s.db.exec('set role authenticated');
+  try {
+    return unary ? (await s.db.query(`select public.${fn}($1::jsonb) as r`, [JSON.stringify(dados)])).rows[0].r
+      : (await s.db.query(`select public.${fn}($1, $2::jsonb) as r`, [acao, JSON.stringify(dados)])).rows[0].r;
+  } finally { await s.db.exec('reset role'); }
+};
+
+test('combo discount needs both groups in the cart and covers both items', async (t) => {
+  const s = await setup(t);
+  await assert.rejects(s.campanha('criar', { nome: 'Combo inválido', beneficio: 'percent', valor: '10', escopo: 'category', alvo: 'futsal',
+    combo_escopo: 'category', combo_alvo: 'futsal', combo_nome: 'uma chuteira', ...periodo() }), /grupo diferente/);
+  await s.campanha('criar', { nome: 'Combo Garrafa', beneficio: 'percent', valor: '10', escopo: 'category', alvo: 'futsal',
+    combo_escopo: 'department', combo_alvo: 'garrafas', combo_nome: 'uma garrafa', ...periodo() });
+  const page = await s.request('/produto/chuteira-futsal');
+  assert.match(page.html, /levando também uma garrafa/);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'chuteira-futsal', variante: '40|Preta' } });
+  let cart = await s.request('/carrinho');
+  assert.doesNotMatch(cart.html, /Combo Garrafa<\/dt>/, 'no discount without the combo item');
+  assert.match(cart.html, /Adicione uma garrafa para/);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'garrafa-sport', variante: 'Único|Azul' } });
+  cart = await s.request('/carrinho');
+  // 10% de (200,00 + 59,00)
+  assert.match(cart.html, /Combo Garrafa<\/dt><dd>− R\$\s?25,90/);
+});
+
+test('WhatsApp import is all-or-nothing, needs authorization and never marks verified purchase', async (t) => {
+  const s = await setup(t);
+  const importar = as021(s, 'sc_avaliacao_importar', true);
+  const ok = { produto: 'chuteira-campo', nome: 'João S.', nota: '5', comentario: 'Chegou rápido e serviu certinho.' };
+  await assert.rejects(importar('', { itens: [ok], autorizacao: 'curta' }), /autorização/);
+  await assert.rejects(importar('', { itens: [ok, { ...ok, produto: 'nao-existe' }], autorizacao: 'Autorizaram pelo WhatsApp' }), /Avaliação 2/);
+  assert.equal((await s.db.query("SELECT count(*)::int n FROM sports.product_reviews WHERE source = 'importacao'")).rows[0].n, 0);
+  await assert.rejects(importar('', { itens: [ok], autorizacao: 'Autorizaram pelo WhatsApp' }, s.estoque), { code: '42501' });
+  const r = await importar('', { itens: [ok, { ...ok, nome: 'Ana P.', nota: '4' }], autorizacao: 'Autorizaram pelo WhatsApp', status: 'approved' });
+  assert.deepEqual(r, { importadas: 2, status: 'approved' });
+  const rows = (await s.db.query("SELECT verified_purchase, status FROM sports.product_reviews WHERE source = 'importacao'")).rows;
+  assert.ok(rows.length === 2 && rows.every((x) => x.verified_purchase === false && x.status === 'approved'));
+});
+
+test('countdown, low stock and attributes are validated and shown with real stock', async (t) => {
+  const s = await setup(t);
+  const conv = as021(s, 'sc_conversao');
+  const futuro = new Date(Date.now() + 2 * 864e5).toISOString();
+  await assert.rejects(conv('salvar', { config: { countdown: { active: true, title: 'Black', ends_at: '2020-01-01T00:00:00Z' } } }), /futuro/);
+  await assert.rejects(conv('salvar', { config: { countdown: { active: true, title: 'Black', ends_at: futuro, href: 'https://evil.example' } } }), /página da loja/);
+  await assert.rejects(conv('salvar', { config: { low_stock: { active: true, threshold: 3, text: 'Últimas unidades' } } }), /\{n\}/);
+  await conv('salvar', { config: { countdown: { active: true, title: 'Semana do Futsal', ends_at: futuro, href: '/catalogo', places: ['home', 'produto'] },
+    low_stock: { active: true, threshold: 3, text: 'Só restam {n}' }, message: { active: true, text: 'Envio no mesmo dia útil' } } });
+  const attr = as021(s, 'sc_produto_atributos');
+  await assert.rejects(attr('salvar', { slug: 'garrafa-sport', atributos: { cor_secreta: 'x' } }), /desconhecido/);
+  await attr('salvar', { slug: 'garrafa-sport', atributos: { capacidade: '750 ml', material: 'Plástico livre de BPA' } });
+  const home = await s.request('/');
+  assert.match(home.html, /Semana do Futsal/);
+  const garrafa = await s.request('/produto/garrafa-sport');
+  assert.match(garrafa.html, /<dt>Capacidade<\/dt><dd>750 ml<\/dd>/);
+  assert.match(garrafa.html, /Só restam 1/, 'real free stock (1 unit)');
+  assert.match(garrafa.html, /Envio no mesmo dia útil/);
+  const chuteira = await s.request('/produto/chuteira-campo');
+  assert.doesNotMatch(chuteira.html, /Só restam/, 'unlimited stock never shows scarcity');
+});
+
+test('migration 020 still runs after 021', async (t) => {
+  const s = await setup(t);
+  await s.db.exec(await readFile(new URL('020_catalogo_comercial.sql', mig), 'utf8'));
+  await s.db.exec(await readFile(new URL('021_experiencia_comercial.sql', mig), 'utf8'));
+});

@@ -163,6 +163,9 @@
       if (sizePrice) sizePrice.textContent = 'Numeração ' + input.value.split('|')[0] + ' selecionada · ' + brl(Number(input.getAttribute('data-cents')) || 0);
       var go = $('[data-buybar-go]');
       if (go) go.textContent = 'Comprar · nº ' + input.value.split('|')[0];
+      /* "Últimas unidades": texto montado no servidor com o saldo real desta numeração. */
+      var low = $('[data-low-stock]', buy);
+      if (low) { var t = input.getAttribute('data-low'); low.hidden = !t; $('span', low).textContent = t || ''; }
     });
     $$('[data-step]', buy).forEach(function (b) {
       b.addEventListener('click', function () {
@@ -444,6 +447,119 @@
     });
     input.addEventListener('blur', function () { setTimeout(close, 180); });
   });
+  /* ---------- Favoritos (lista guardada só neste navegador; até 24 produtos) ---------- */
+  var FAV = 'sc_fav_v1';
+  var readFav = function () {
+    try {
+      var v = JSON.parse(localStorage.getItem(FAV) || '[]');
+      return Array.isArray(v) ? v.filter(function (x) { return typeof x === 'string' && /^[a-z0-9-]{1,100}$/.test(x); }).slice(0, 24) : [];
+    } catch (err) { return []; }
+  };
+  var writeFav = function (list) { try { localStorage.setItem(FAV, JSON.stringify(list)); } catch (err) { /* navegação privada */ } };
+  var favHref = function (list) { return list.length ? '/favoritos?p=' + list.map(encodeURIComponent).join(',') : '/favoritos'; };
+  var paintFav = function () {
+    var list = readFav();
+    $$('[data-fav]').forEach(function (b) {
+      var on = list.indexOf(b.getAttribute('data-fav')) >= 0;
+      b.hidden = false;
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      var name = b.getAttribute('data-fav-name') || 'produto';
+      b.setAttribute('aria-label', (on ? 'Remover ' : 'Salvar ') + name + (on ? ' dos favoritos' : ' nos favoritos'));
+      var label = $('span', b);
+      if (label) label.textContent = on ? 'Salvo nos favoritos' : 'Salvar nos favoritos';
+    });
+    $$('[data-fav-count]').forEach(function (c) { c.textContent = list.length ? String(list.length) : ''; });
+    $$('[data-fav-link]').forEach(function (a) { a.href = favHref(list); });
+  };
+  $$('[data-fav]').forEach(function (b) {
+    b.addEventListener('click', function (e) {
+      e.preventDefault();
+      var list = readFav();
+      var slug = b.getAttribute('data-fav');
+      var i = list.indexOf(slug);
+      if (i >= 0) { list.splice(i, 1); toast('Removido dos favoritos.'); }
+      else if (list.length >= 24) { toast('Você já tem 24 favoritos. Remova um para salvar outro.'); return; }
+      else { list.unshift(slug); toast('Salvo nos favoritos.'); b.classList.remove('is-pop'); void b.offsetWidth; b.classList.add('is-pop'); }
+      writeFav(list);
+      paintFav();
+    });
+  });
+  /* Página /favoritos sem lista no endereço: carrega a lista guardada neste navegador. */
+  if (location.pathname === '/favoritos' && !params.get('p') && readFav().length) location.replace(favHref(readFav()));
+  $$('[data-fav-remove]').forEach(function (a) {
+    a.addEventListener('click', function () { writeFav(readFav().filter(function (x) { return x !== a.getAttribute('data-fav-remove'); })); });
+  });
+  paintFav();
+
+  /* ---------- Cards: até 5 fotos, trocadas conforme a posição do mouse (desktop) ---------- */
+  if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    $$('[data-card-media]').forEach(function (media) {
+      var alts = $$('.card-alt', media);
+      if (!alts.length) return;
+      var dots = $$('.card-dots i', media);
+      var shown = 0;
+      var show = function (i) {
+        if (i === shown) return;
+        shown = i;
+        alts.forEach(function (img, k) { img.classList.toggle('is-on', k === i - 1); });
+        media.classList.toggle('is-alt', i > 0);
+        dots.forEach(function (d, k) { d.classList.toggle('is-on', k === i); });
+      };
+      media.addEventListener('pointermove', function (e) {
+        var r = media.getBoundingClientRect();
+        show(Math.min(alts.length, Math.max(0, Math.floor((e.clientX - r.left) / r.width * (alts.length + 1)))));
+      });
+      media.addEventListener('pointerleave', function () { show(0); });
+    });
+  }
+
+  /* ---------- Mega menu: Esc fecha (o painel abre por hover/foco, sem JavaScript) ---------- */
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    var open = document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-nav-group]');
+    if (open) { var top = $('.nav-top', open); if (top) { top.focus(); open.classList.add('is-closed'); } }
+  });
+  $$('[data-nav-group]').forEach(function (g) {
+    g.addEventListener('pointerleave', function () { g.classList.remove('is-closed'); });
+    g.addEventListener('focusout', function (e) { if (!g.contains(e.relatedTarget)) g.classList.remove('is-closed'); });
+  });
+
+  /* ---------- Produto: prazo de entrega pelo CEP (frete com as mesmas opções para todo o Brasil) ---------- */
+  $$('[data-ship-calc]').forEach(function (box) {
+    var f = $('form', box);
+    var out = $('[data-ship-out]', box);
+    if (!f || !out) return;
+    var opts = [];
+    try { opts = JSON.parse(box.getAttribute('data-ship-calc') || '[]'); } catch (err) { opts = []; }
+    var addDays = function (n) {
+      var d = new Date(); d.setDate(d.getDate() + n);
+      return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+    };
+    f.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var input = $('input', f);
+      var digits = (input.value || '').replace(/\D/g, '');
+      if (digits.length !== 8) { out.innerHTML = ''; var p = document.createElement('p'); p.className = 'ship-error'; p.textContent = 'Digite um CEP com 8 números.'; out.appendChild(p); input.focus(); return; }
+      input.value = digits.slice(0, 5) + '-' + digits.slice(5);
+      out.textContent = '';
+      var place = document.createElement('p'); place.className = 'ship-place'; place.textContent = 'Consultando o CEP…'; out.appendChild(place);
+      var ul = document.createElement('ul');
+      opts.forEach(function (o) {
+        var li = document.createElement('li');
+        var b = document.createElement('b'); b.textContent = o.name;
+        var sm = document.createElement('small'); sm.textContent = 'Até ' + o.days + ' dias após o pagamento · previsão até ' + addDays(o.days);
+        var price = document.createElement('strong'); price.textContent = o.cents ? brl(o.cents) : 'Grátis';
+        var span = document.createElement('span'); span.appendChild(b); span.appendChild(sm);
+        li.appendChild(span); li.appendChild(price); ul.appendChild(li);
+      });
+      out.appendChild(ul);
+      fetch('/cep/' + digits, { headers: { Accept: 'application/json' } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) { place.textContent = d && d.cidade ? 'Entrega para ' + d.cidade + (d.uf ? '/' + d.uf : '') + ':' : 'Opções de entrega para o CEP ' + input.value + ':'; })
+        .catch(function () { place.textContent = 'Opções de entrega para o CEP ' + input.value + ':'; });
+    });
+  });
+
   // Pix copia e cola: copia o código com um toque (sem JavaScript o campo continua selecionável).
   $$('[data-copy-pix]').forEach(function (btn) {
     var field = document.getElementById(btn.getAttribute('aria-controls'));

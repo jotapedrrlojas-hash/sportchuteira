@@ -43,7 +43,7 @@ export async function brindes(box, ctx) {
 
   tabelaViva(box.querySelector('[data-tabela]'), [
     { chave: 'nome', titulo: 'Regra', classe: 'cell-first', html: (c) => `<b>${esc(c.nome)}</b> ${badge(BENEFICIO[c.beneficio], c.beneficio === 'gift' ? 'success' : 'info')}<br><small class="campaign-rule">${esc(regraTexto(c))}</small>` },
-    { chave: 'alvo', titulo: 'Vale para', sort: false, html: (c) => esc(alvoTexto(c, cats, cols)) },
+    { chave: 'alvo', titulo: 'Vale para', sort: false, html: (c) => esc(alvoTexto(c, cats, cols)) + (c.combo_nome ? `<br><small class="muted">+ combo: ${esc(c.combo_nome)}</small>` : '') },
     { chave: 'inicio', titulo: 'Período', html: (c) => esc(dataHora(c.inicio)) + '<br><small class="muted">até ' + esc(dataHora(c.fim)) + '</small>' },
     { chave: 'estoque', titulo: 'Brinde', sort: false, html: (c) => (c.beneficio !== 'gift' ? '<span class="muted">—</span>' : c.brinde_disponivel === -1 ? 'Estoque livre' : c.brinde_disponivel > 0 ? esc(num(c.brinde_disponivel)) + ' disponível(is)' : badge('Sem estoque', 'danger')) + (c.brinde_sku ? `<br><small class="muted mono">${esc(c.brinde_sku)}</small>` : '') },
     { chave: 'res', titulo: 'Resultados', classe: 'num', valor: (c) => Number(c.pedidos_pagos || 0), html: (c) => `${esc(num(c.pedidos_pagos))} pedido(s)` + (c.desconto_concedido ? `<br><small class="muted">${esc(brl(c.desconto_concedido))} em desconto</small>` : '') },
@@ -63,7 +63,8 @@ export async function brindes(box, ctx) {
     const opt = (pares, sel = '') => pares.map(([v, n]) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(n)}</option>`).join('');
     d.corpo.innerHTML = '<form class="form">' +
       '<div class="chips" role="group" aria-label="Modelos prontos"><span class="muted">Começar de um modelo:</span> ' +
-      '<button type="button" class="chip" data-modelo="garrafa">Chuteira ganha garrafa</button><button type="button" class="chip" data-modelo="bolsa">Premium ganha bolsa</button><button type="button" class="chip" data-modelo="valor">Acima de um valor ganha brinde</button><button type="button" class="chip" data-modelo="desconto">Desconto em produtos escolhidos</button></div>' +
+      '<button type="button" class="chip" data-modelo="garrafa">Chuteira ganha garrafa</button><button type="button" class="chip" data-modelo="bolsa">Premium ganha bolsa</button><button type="button" class="chip" data-modelo="valor">Acima de um valor ganha brinde</button><button type="button" class="chip" data-modelo="desconto">Desconto em produtos escolhidos</button>' +
+      '<button type="button" class="chip" data-modelo="combo-garrafa">Combo chuteira + garrafa</button><button type="button" class="chip" data-modelo="combo-meia">Combo chuteira + meia</button><button type="button" class="chip" data-modelo="combo-bolsa">Combo chuteira + bolsa</button><button type="button" class="chip" data-modelo="combo-bola">Combo chuteira + bola</button><button type="button" class="chip" data-modelo="progressivo">Desconto progressivo (2 pares)</button></div>' +
       campo('Nome interno', '<input name="nome" required minlength="3" maxlength="80" placeholder="Chuteira + garrafa">') +
       campo('Texto curto para a loja (opcional)', '<input name="chamada" maxlength="140" placeholder="Compre uma chuteira e ganhe uma garrafa">', 'Aparece em “Promoções especiais”. Sem texto, a loja descreve a regra automaticamente.') +
       '<div class="form-grid">' + campo('Benefício', `<select name="beneficio">${opt([['gift', 'Brinde (produto do estoque)'], ['percent', 'Desconto percentual'], ['fixed', 'Desconto em reais']])}</select>`) +
@@ -76,6 +77,12 @@ export async function brindes(box, ctx) {
       `<div data-alvo-prod hidden>${campo('Produtos (identificadores, um por linha)', '<textarea name="produtos" rows="4" class="mono" placeholder="chuteira-campo-modelo-x"></textarea>')}</div>` +
       '<div class="form-grid">' + campo('Quantidade mínima desses produtos', '<input name="qtd_minima" type="number" min="1" max="99" value="1">') +
       campo('Valor mínimo desses produtos (R$)', '<input name="minimo" inputmode="decimal" placeholder="0,00">', 'Opcional. Obrigatório e maior que o desconto quando o desconto é em reais.') + '</div>' +
+      `<fieldset class="fieldset"><legend class="field-label">Combo (opcional)</legend><p class="muted small">Exige também um item de outro grupo no carrinho (ex.: chuteira + garrafa). O desconto vale sobre os itens das duas partes.</p>` +
+      '<div class="form-grid">' + campo('Levando também', `<select name="combo_escopo">${opt([['', 'Sem combo'], ['department', 'Um departamento'], ['category', 'Uma categoria'], ['collection', 'Uma coleção']])}</select>`) +
+      `<label class="field" data-combo-dep hidden><span class="field-label">Departamento do combo</span><select name="combo_dep">${opt(DEPARTAMENTOS)}</select></label>` +
+      `<label class="field" data-combo-cat hidden><span class="field-label">Categoria do combo</span><select name="combo_cat">${opt(cats.map((c) => [c.slug, c.nome]))}</select></label>` +
+      `<label class="field" data-combo-col hidden><span class="field-label">Coleção do combo</span><select name="combo_col">${opt(manuais.map((c) => [c.slug, c.nome]))}</select></label></div>` +
+      `<div data-combo-nome hidden>${campo('Como o item aparece para o cliente', '<input name="combo_nome" maxlength="40" placeholder="uma garrafa">', 'Ex.: “uma garrafa”, “um par de meias”. Aparece em “levando também uma garrafa”.')}</div></fieldset>` +
       '<div class="form-grid">' + campo('Começa em', '<input name="inicio" type="datetime-local" required>') + campo('Termina em', '<input name="fim" type="datetime-local" required>') + '</div>' +
       `<div class="drawer-foot"><button type="button" class="btn btn--secondary" data-fechar>Cancelar</button><button class="btn btn--primary">${icon('check', 16)} Criar regra</button></div></form>`;
     const f = d.corpo.querySelector('form');
@@ -89,8 +96,13 @@ export async function brindes(box, ctx) {
       d.corpo.querySelector('[data-alvo-cat]').hidden = e !== 'category';
       d.corpo.querySelector('[data-alvo-col]').hidden = e !== 'collection';
       d.corpo.querySelector('[data-alvo-prod]').hidden = e !== 'products';
+      const c = f.combo_escopo.value;
+      d.corpo.querySelector('[data-combo-dep]').hidden = c !== 'department';
+      d.corpo.querySelector('[data-combo-cat]').hidden = c !== 'category';
+      d.corpo.querySelector('[data-combo-col]').hidden = c !== 'collection';
+      d.corpo.querySelector('[data-combo-nome]').hidden = !c;
     };
-    f.beneficio.onchange = f.escopo.onchange = ajustar;
+    f.beneficio.onchange = f.escopo.onchange = f.combo_escopo.onchange = ajustar;
     const agora = new Date(), mes = new Date(Date.now() + 30 * 864e5);
     const local = (x) => new Date(x - x.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     f.inicio.value = local(agora); f.fim.value = local(mes);
@@ -99,10 +111,16 @@ export async function brindes(box, ctx) {
       bolsa: { nome: 'Premium + bolsa', chamada: 'Comprando uma chuteira Premium, ganhe uma bolsa', beneficio: 'gift', escopo: 'collection', alvo_col: 'premium', busca: 'bolsa' },
       valor: { nome: 'Brinde acima de um valor', chamada: '', beneficio: 'gift', escopo: 'all', minimo: '', busca: '' },
       desconto: { nome: 'Desconto em produtos escolhidos', chamada: '', beneficio: 'percent', escopo: 'products', valor: '10' },
+      'combo-garrafa': { nome: 'Combo chuteira + garrafa', chamada: 'Chuteira + garrafa com 10% off', beneficio: 'percent', valor: '10', escopo: 'department', alvo_dep: 'chuteiras', combo_escopo: 'department', combo_dep: 'garrafas', combo_nome: 'uma garrafa' },
+      'combo-meia': { nome: 'Combo chuteira + meia', chamada: 'Chuteira + meia com 10% off', beneficio: 'percent', valor: '10', escopo: 'department', alvo_dep: 'chuteiras', combo_escopo: 'category', combo_cat: 'meias', combo_nome: 'um par de meias' },
+      'combo-bolsa': { nome: 'Combo chuteira + bolsa', chamada: 'Chuteira + bolsa com 10% off', beneficio: 'percent', valor: '10', escopo: 'department', alvo_dep: 'chuteiras', combo_escopo: 'department', combo_dep: 'bolsas', combo_nome: 'uma bolsa ou mochila' },
+      'combo-bola': { nome: 'Combo chuteira + bola', chamada: 'Chuteira + bola com 10% off', beneficio: 'percent', valor: '10', escopo: 'department', alvo_dep: 'chuteiras', combo_escopo: 'department', combo_dep: 'bolas', combo_nome: 'uma bola' },
+      progressivo: { nome: 'Leve 2 pares: 10% off', chamada: 'Na compra de 2 chuteiras, 10% off', beneficio: 'percent', valor: '10', escopo: 'department', alvo_dep: 'chuteiras', qtd_minima: '2', combo_escopo: '' },
     };
     for (const b of d.corpo.querySelectorAll('[data-modelo]')) b.onclick = () => {
       const m = MODELOS[b.dataset.modelo];
-      for (const k of ['nome', 'chamada', 'beneficio', 'escopo', 'alvo_dep', 'alvo_col', 'valor', 'minimo']) if (k in m && f[k]) f[k].value = m[k];
+      f.combo_escopo.value = '';
+      for (const k of ['nome', 'chamada', 'beneficio', 'escopo', 'alvo_dep', 'alvo_col', 'valor', 'minimo', 'qtd_minima', 'combo_escopo', 'combo_dep', 'combo_cat', 'combo_nome']) if (k in m && f[k]) f[k].value = m[k];
       if (m.busca != null) { f.brinde_busca.value = m.busca; f.brinde_busca.dispatchEvent(new Event('input')); }
       if (b.dataset.modelo === 'valor') f.minimo.focus();
       ajustar();
@@ -140,6 +158,7 @@ export async function brindes(box, ctx) {
           valor: v.beneficio === 'fixed' ? centavos(v.valor) : v.beneficio === 'percent' ? String(Math.round(Number(String(v.valor).replace(',', '.')))) : '',
           brinde_sku: v.brinde_sku, escopo: v.escopo, alvo, produtos, qtd_minima: v.qtd_minima, minimo: centavos(v.minimo) || '0',
           inicio: new Date(v.inicio).toISOString(), fim: new Date(v.fim).toISOString(),
+          combo_escopo: v.combo_escopo, combo_alvo: { department: v.combo_dep, category: v.combo_cat, collection: v.combo_col }[v.combo_escopo] || '', combo_nome: v.combo_escopo ? v.combo_nome : '',
         });
         d.proteger(null); d.fechar(); ctx.aviso('Regra ' + v.nome + ' criada.'); ctx.recarregar();
       } catch (err) { ctx.falha(err); }

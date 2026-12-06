@@ -6,7 +6,20 @@ const sortOrders = new Map([
   ['recentes', 'published_at DESC, slug'],
   ['mais-vendidos', 'sold DESC, published_at DESC, slug'],
   ['relevancia', 'rank DESC, published_at DESC, slug'],
+  // Migração 017: média de avaliações aprovadas (produtos sem avaliação vão para o fim).
+  ['melhor-avaliados', 'rating_avg DESC NULLS LAST, rating_count DESC, sold DESC, slug'],
 ]);
+/**
+ * Cores básicas para o filtro "Cor". O cadastro guarda a cor por extenso ("Azul, verde-lima e rosa");
+ * o filtro procura o radical da cor no texto, então só aparece a cor que existe em algum produto.
+ */
+export const COLOR_FILTERS = [
+  ['preta', 'Preta', 'pret'], ['branca', 'Branca', 'branc'], ['azul', 'Azul', 'azul'], ['vermelha', 'Vermelha', 'vermelh'],
+  ['rosa', 'Rosa', 'rosa'], ['verde', 'Verde', 'verde'], ['amarela', 'Amarela', 'amarel'], ['laranja', 'Laranja', 'laranj'],
+  ['cinza', 'Cinza', 'cinz'], ['dourada', 'Dourada', 'dourad'], ['prata', 'Prata', 'prat'], ['roxa', 'Roxa', 'rox'],
+  ['bege', 'Bege', 'bege'], ['coral', 'Coral', 'coral'], ['turquesa', 'Turquesa', 'turquesa'], ['lilas', 'Lilás', 'lil'],
+];
+const colorStem = (key) => COLOR_FILTERS.find(([k]) => k === key)?.[2] ?? '';
 export const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const cleaned = (s, max) => typeof s === 'string' ? s.trim().slice(0, max) : '';
 const slugged = (s) => {
@@ -25,7 +38,7 @@ export function parseCatalogQuery(query = {}) {
   return {
     q: cleaned(query.q, 100), category: slugged(query.categoria),
     brand: slugged(query.marca), size: cleaned(query.numero, 20),
-    pitch: cleaned(query.campo, 60),
+    pitch: cleaned(query.campo, 60), color: colorStem(cleaned(query.cor, 20)) ? cleaned(query.cor, 20) : '',
     min: cents(query.min), max: cents(query.max),
     available: query.disponivel === '1', sale: query.promocao === '1',
     // Migração 020: departamento (chuteiras, bolas…) e coleção manual (premium, pronta-entrega).
@@ -36,6 +49,15 @@ export function parseCatalogQuery(query = {}) {
   };
 }
 
+/**
+ * Extras do card: até 5 fotos (galeria no passar do mouse) e as numerações com estoque.
+ * Fotos e tamanhos vêm das mesmas views públicas do catálogo.
+ */
+const CARD_EXTRAS = (t) => `(SELECT coalesce(json_agg(g.storage_key ORDER BY g.position), '[]'::json) FROM (
+    SELECT storage_key, position FROM sports.catalog_images gi WHERE gi.product_id = ${t}.product_id ORDER BY position LIMIT 5) g) AS gallery,
+  (SELECT coalesce(json_agg(z.size_label ORDER BY length(z.size_label), z.size_label), '[]'::json) FROM (
+    SELECT DISTINCT size_label FROM sports.catalog_items zi WHERE zi.product_id = ${t}.product_id AND zi.available) z) AS sizes`;
+
 export function catalogRepository(db) {
   return {
     async list(filters) {
@@ -45,13 +67,17 @@ export function catalogRepository(db) {
       const extra = [];
       if (filters.department) { args.push(filters.department); extra.push(`AND category_slug IN (SELECT slug FROM sports.categories WHERE department = $${args.length})`); }
       if (filters.collection) { args.push(filters.collection); extra.push(`AND product_id IN (SELECT product_id FROM sports.public_collection_products WHERE collection_slug = $${args.length})`); }
+      if (filters.color) { args.push(colorStem(filters.color)); extra.push(`AND position($${args.length} in lower(coalesce(color_label, ''))) > 0`); }
+      // Ordenação por avaliação: junta a média só quando pedida (a view é da migração 017).
+      const rated = filters.order === 'melhor-avaliados';
+      const ratingJoin = rated ? 'LEFT JOIN LATERAL (SELECT avg(r.rating) AS rating_avg, count(*) AS rating_count FROM sports.public_reviews r WHERE r.slug = m0.slug) rv ON true' : '';
       // Novidades: os 24 modelos publicados mais recentemente.
       if (filters.newest) extra.push('AND published_at >= (SELECT min(published_at) FROM (SELECT published_at FROM sports.catalog_items GROUP BY product_id, published_at ORDER BY published_at DESC LIMIT 24) n)');
       const having = filters.soldOnly ? 'HAVING sum(units_sold) > 0' : '';
       const ordering = sortOrders.get(filters.order) ?? sortOrders.get('relevancia');
       const { rows } = await db.query(`
-        WITH matches AS (
-          SELECT product_id, slug, product_name, category_name, brand_name,
+        WITH grouped AS (
+          SELECT product_id, slug, product_name, category_name, brand_name, category_slug,
             published_at, min(current_price_cents) AS price, min(price_cents) FILTER (WHERE sale_price_cents IS NOT NULL) AS list_price, bool_or(available) AS available,
             bool_or(sale_price_cents IS NOT NULL) AS has_sale, sum(units_sold) AS sold,
             CASE WHEN $1 <> '' AND position(lower($1) in lower(product_name)) = 1 THEN 2
@@ -64,15 +90,17 @@ export function catalogRepository(db) {
             AND ($7::int IS NULL OR current_price_cents <= $7)
             AND (NOT $8::boolean OR available) AND (NOT $9::boolean OR sale_price_cents IS NOT NULL)
             ${extra.join(' ')}
-          GROUP BY product_id, slug, product_name, category_name, brand_name, published_at
+          GROUP BY product_id, slug, product_name, category_name, brand_name, category_slug, published_at
           ${having}
+        ), matches AS (
+          SELECT m0.*${rated ? ', rv.rating_avg, rv.rating_count' : ''} FROM grouped m0 ${ratingJoin}
         ), page AS (
           SELECT * FROM matches ORDER BY ${ordering} LIMIT $10 OFFSET $11
         )
         SELECT (SELECT count(*)::int FROM matches) AS total,
         coalesce((SELECT json_agg(card ORDER BY ${ordering}) FROM (
           SELECT page.*, i.storage_key, i.alt_text, colors.color_count,
-            CASE WHEN colors.color_count = 1 THEN colors.first_label END AS color_label
+            CASE WHEN colors.color_count = 1 THEN colors.first_label END AS color_label, ${CARD_EXTRAS('page')}
           FROM page LEFT JOIN LATERAL (
             SELECT storage_key, alt_text FROM sports.catalog_images ci
             WHERE ci.product_id = page.product_id ORDER BY position LIMIT 1
@@ -91,13 +119,13 @@ export function catalogRepository(db) {
       if (!list.length) return [];
       const { rows } = await db.query(`
         SELECT m.*, i.storage_key, i.alt_text, colors.color_count,
-          CASE WHEN colors.color_count = 1 THEN colors.first_label END AS color_label
+          CASE WHEN colors.color_count = 1 THEN colors.first_label END AS color_label, ${CARD_EXTRAS('m')}
         FROM (
-          SELECT product_id, slug, product_name, category_name, brand_name, published_at,
+          SELECT product_id, slug, product_name, category_name, brand_name, category_slug, published_at,
             min(current_price_cents) AS price, min(price_cents) FILTER (WHERE sale_price_cents IS NOT NULL) AS list_price,
             bool_or(available) AS available, bool_or(sale_price_cents IS NOT NULL) AS has_sale, sum(units_sold) AS sold
           FROM sports.catalog_items WHERE slug = ANY($1::text[])
-          GROUP BY product_id, slug, product_name, category_name, brand_name, published_at
+          GROUP BY product_id, slug, product_name, category_name, brand_name, category_slug, published_at
         ) m LEFT JOIN LATERAL (
           SELECT storage_key, alt_text FROM sports.catalog_images ci WHERE ci.product_id = m.product_id ORDER BY position LIMIT 1
         ) i ON true
@@ -121,9 +149,11 @@ export function catalogRepository(db) {
         coalesce((SELECT json_agg(f ORDER BY f.name) FROM (SELECT DISTINCT category_slug AS slug, category_name AS name FROM sports.catalog_items ${scope}) f), '[]'::json) AS categories,
         coalesce((SELECT json_agg(f ORDER BY f.name) FROM (SELECT DISTINCT brand_slug AS slug, brand_name AS name FROM sports.catalog_items ${and} brand_slug IS NOT NULL) f), '[]'::json) AS brands,
         coalesce((SELECT json_agg(f.size_label ORDER BY length(f.size_label), f.size_label) FROM (SELECT DISTINCT size_label FROM sports.catalog_items ${scope}) f), '[]'::json) AS sizes,
-        coalesce((SELECT json_agg(f.pitch ORDER BY f.pitch) FROM (SELECT DISTINCT pitch FROM sports.catalog_items ${and} nullif(pitch, '') IS NOT NULL) f), '[]'::json) AS pitches
+        coalesce((SELECT json_agg(f.pitch ORDER BY f.pitch) FROM (SELECT DISTINCT pitch FROM sports.catalog_items ${and} nullif(pitch, '') IS NOT NULL) f), '[]'::json) AS pitches,
+        coalesce((SELECT string_agg(DISTINCT lower(color_label), ' | ') FROM sports.catalog_items ${and} nullif(color_label, '') IS NOT NULL), '') AS color_text
       `, args);
-      return rows[0];
+      const { color_text: text = '', ...meta } = rows[0];
+      return { ...meta, colors: COLOR_FILTERS.filter(([, , stem]) => text.includes(stem)).map(([key, name]) => ({ key, name })) };
     },
     async product(slug) {
       const { rows } = await db.query(`

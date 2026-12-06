@@ -13,6 +13,9 @@ import { listaGestao, usuarios, integracoes, saude, vitrineTexto } from './gesta
 import { importacao } from './importacao.js';
 import { ferramentas } from './ferramentas.js';
 import { funil } from './funil.js';
+import { whatsapp } from './whatsapp.js';
+import { conversao } from './conversao.js';
+import { atributos } from './atributos.js';
 
 export const GRUPOS = ['Visão geral', 'Vendas', 'Produtos e estoque', 'Aparência da loja', 'Marketing', 'Clientes', 'Avaliações', 'Configurações'];
 const vitrinistas = ['superadmin', 'store_admin', 'gerente', 'marketing'];
@@ -32,6 +35,7 @@ export const VIEWS = [
   { id: 'catalogo', titulo: 'Produtos e SKUs', grupo: 'Produtos e estoque', icone: 'tag', termos: 'variantes sku tamanho', pode: tem('catalogo'), render: skus },
   { id: 'estoque', titulo: 'Saldos de estoque', grupo: 'Produtos e estoque', icone: 'layers', pode: tem('estoque'), render: listaGestao('estoque') },
   { id: 'movimentos', titulo: 'Movimentações', grupo: 'Produtos e estoque', icone: 'swap', termos: 'estoque entrada saida', pode: tem('movimentos'), render: listaGestao('movimentos') },
+  { id: 'atributos', titulo: 'Características por tipo', grupo: 'Produtos e estoque', icone: 'list', termos: 'atributos trava cano capacidade material tamanho bola bolsa garrafa', pode: perfil(...vitrinistas, 'estoque'), render: atributos },
   { id: 'importacao', titulo: 'Importar e exportar CSV', grupo: 'Produtos e estoque', icone: 'upload', termos: 'planilha preco saldo', pode: tem('catalogo'), render: importacao },
   { id: 'arquivos', titulo: 'Imagens do catálogo', grupo: 'Produtos e estoque', icone: 'image', termos: 'fotos', pode: tem('arquivos'), render: listaGestao('arquivos') },
 
@@ -43,6 +47,7 @@ export const VIEWS = [
   { id: 'funil', titulo: 'Funil e conversão', grupo: 'Marketing', icone: 'chart', termos: 'conversao carrinho abandono ticket medio receita visitante busca', pode: perfil(...vitrinistas), render: funil },
   { id: 'promocoes', titulo: 'Promoções', grupo: 'Marketing', icone: 'percent', termos: 'oferta desconto campanha preco', pode: perfil(...vitrinistas), render: promocoes },
   { id: 'brindes', titulo: 'Brindes e descontos', grupo: 'Marketing', icone: 'sparkle', termos: 'brinde garrafa bolsa compre ganhe desconto carrinho campanha premium', pode: perfil(...vitrinistas), render: brindes },
+  { id: 'conversao', titulo: 'Contador e urgência', grupo: 'Marketing', icone: 'clock', termos: 'contador regressivo urgencia escassez ultimas unidades gatilho mensagem', pode: perfil(...vitrinistas), render: conversao },
   { id: 'campanhas', titulo: 'Campanhas (UTM)', grupo: 'Marketing', icone: 'megaphone', termos: 'utm trafego', pode: tem('campanhas'), render: listaGestao('campanhas') },
   { id: 'ferramentas', titulo: 'Ferramentas', grupo: 'Marketing', icone: 'tool', termos: 'link margem calculadora', pode: () => true, render: ferramentas },
 
@@ -51,6 +56,7 @@ export const VIEWS = [
   { id: 'chamados', titulo: 'Atendimento', grupo: 'Clientes', icone: 'chat', termos: 'chamados suporte pos-venda', pode: tem('chamados'), render: listaGestao('chamados') },
 
   { id: 'avaliacoes', titulo: 'Avaliações', grupo: 'Avaliações', icone: 'star', termos: 'moderacao aprovar depoimentos', pode: perfil(...vitrinistas, 'atendimento'), render: avaliacoes },
+  { id: 'avaliacoes-whatsapp', titulo: 'Importar do WhatsApp', grupo: 'Avaliações', icone: 'chat', termos: 'importar avaliacoes whatsapp depoimentos texto clientes', pode: perfil(...vitrinistas, 'atendimento'), render: whatsapp },
 
   { id: 'usuarios', titulo: 'Usuários e acessos', grupo: 'Configurações', icone: 'shield', termos: 'permissoes perfis', pode: tem('usuarios'), render: usuarios },
   { id: 'integracoes', titulo: 'Integrações', grupo: 'Configurações', icone: 'plug', pode: tem('integracoes'), render: integracoes },

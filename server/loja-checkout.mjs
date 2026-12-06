@@ -378,11 +378,14 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   const giftLines = (benefits) => (benefits?.gifts ?? []).map((g) =>
     `<li class="gift-line"><span>${icon('box', 14)} <b>Brinde:</b> ${esc(g.product_name)} <small>${g.size ? esc(g.size) + ' · ' : ''}1× · ${esc(g.campaign)}</small></span><b>Grátis</b></li>`).join('');
   const hintsBox = (benefits) => {
-    const list = (benefits?.hints ?? []).filter((h) => h.missing_cents > 0 || h.missing_quantity > 0).slice(0, 2);
+    const list = (benefits?.hints ?? []).filter((h) => h.missing_cents > 0 || h.missing_quantity > 0 || h.missing_combo).slice(0, 2);
     if (!list.length) return '';
     return '<ul class="benefit-hints">' + list.map((h) => {
       const prize = h.benefit === 'gift' ? `ganhar ${esc(h.gift ?? 'o brinde')}` : 'liberar o desconto';
       const need = [h.missing_cents > 0 ? `mais ${esc(brl(h.missing_cents))} em produtos da campanha` : '', h.missing_quantity > 0 ? `mais ${h.missing_quantity} ${h.missing_quantity === 1 ? 'item' : 'itens'} da campanha` : ''].filter(Boolean).join(' e ');
+      // Combo (migração 021): falta levar o item do segundo grupo (ex.: "uma garrafa").
+      if (h.missing_combo && !need) return `<li>${icon('tag', 16)} <span>Adicione ${esc(h.missing_combo)} para ${prize} <small>(${esc(h.campaign)})</small></span></li>`;
+      if (h.missing_combo) return `<li>${icon('tag', 16)} <span>Faltam ${need} e ${esc(h.missing_combo)} para ${prize} <small>(${esc(h.campaign)})</small></span></li>`;
       return `<li>${icon('tag', 16)} <span>Faltam ${need} para ${prize} <small>(${esc(h.campaign)})</small></span></li>`;
     }).join('') + '</ul>';
   };

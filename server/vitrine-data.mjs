@@ -4,7 +4,7 @@
  * Tudo aqui degrada com segurança: enquanto a migração 017 não roda no banco, a loja usa a
  * configuração padrão, não mostra avaliações e não aplica promoções — nunca quebra a página.
  */
-import { categoryGuide } from './store-markup.mjs';
+import { categoryGuide, shortcutGuide } from './store-markup.mjs';
 import { cardPayments } from './store-config.mjs';
 
 const KEY = /^[A-Za-z0-9][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*){0,3}$/;
@@ -73,7 +73,7 @@ export const defaultHome = () => ({
     cta2: { label: 'Encontre seu modelo', href: '/guia' },
     image_desktop: '', image_mobile: '', product_slug: '',
   }],
-  categories: categoryGuide.map(([slug]) => ({ slug, active: true, image_key: '', product_slug: '', text: '' })),
+  categories: [...categoryGuide, ...shortcutGuide].map(([slug]) => ({ slug, active: true, image_key: '', product_slug: '', text: '' })),
   sections: HOME_SECTIONS.map(([id]) => ({ id, active: true })),
   featured: [],
   promo_banners: [],
@@ -99,7 +99,7 @@ export function normalizeHome(raw) {
     image_mobile: imageKey(b?.image_mobile),
     product_slug: SLUG.test(str(b?.product_slug, 100)) ? str(b.product_slug, 100) : '',
   })).filter((b) => b.title) : d.banners;
-  const known = new Set(categoryGuide.map(([s]) => s));
+  const known = new Set([...categoryGuide, ...shortcutGuide].map(([s]) => s));
   const cats = Array.isArray(raw.categories) ? raw.categories.filter((c) => known.has(c?.slug)).map((c) => ({
     slug: c.slug, active: bool(c.active), image_key: imageKey(c.image_key), text: str(c.text, 40),
     product_slug: SLUG.test(str(c.product_slug, 100)) ? str(c.product_slug, 100) : '',
