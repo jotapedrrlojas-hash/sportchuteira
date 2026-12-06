@@ -1,0 +1,462 @@
+/**
+ * Carrinho, finalização e pagamento Pix (Paradise) da loja publicada.
+ *
+ * Princípios:
+ * - Preço, frete e total são sempre recalculados no servidor; o navegador só envia SKU e quantidade.
+ * - O pedido é montado por sports.assemble_pending_order (migração 006), que é idempotente
+ *   por (escopo do navegador, tentativa) — enviar o formulário duas vezes não duplica o pedido.
+ * - O pedido só vira "confirmado" com um snapshot da Paradise obtido pela API (webhook ou
+ *   consulta da página do pedido), decidido por decideVerifiedPixEvent. O corpo do webhook
+ *   nunca é usado como prova.
+ * - O CPF é enviado à Paradise e não é gravado no banco da loja.
+ */
+import express from 'express';
+import { randomUUID } from 'node:crypto';
+import { rateLimit } from 'express-rate-limit';
+import { orderAssemblyRepository, OrderAssemblyError } from './order-assembly.mjs';
+import { decideVerifiedPixEvent } from './pix-state.mjs';
+import { createParadiseClient, ParadiseError } from './paradise.mjs';
+import { esc, brl } from './store-markup.mjs';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SKU = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const MAX_LINES = 25;
+const MAX_QTY = 10;
+const CART = 'sc_cart';
+const SCOPE = 'sc_ck';
+const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
+const digits = (v) => String(v ?? '').replace(/\D/g, '');
+const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+/** Configuração a partir do ambiente. Retorna { error } quando algo obrigatório falta. */
+export function checkoutSettings(env = process.env, { fetchImpl } = {}) {
+  const missing = ['PARADISE_API_KEY', 'PARADISE_API_BASE_URL', 'PARADISE_STORE_ID', 'PARADISE_WEBHOOK_TOKEN', 'CHECKOUT_SHIPPING_CENTS', 'APP_ORIGIN']
+    .filter((k) => !env[k]);
+  if (missing.length) return { error: 'faltam ' + missing.join(', ') };
+  if (!/^(0|[1-9][0-9]{0,6})$/.test(env.CHECKOUT_SHIPPING_CENTS)) return { error: 'CHECKOUT_SHIPPING_CENTS deve ser um número inteiro de centavos (0 = frete grátis)' };
+  if (env.PARADISE_WEBHOOK_TOKEN.length < 32) return { error: 'PARADISE_WEBHOOK_TOKEN precisa de 32+ caracteres' };
+  const origin = new URL(env.APP_ORIGIN);
+  if (origin.protocol !== 'https:') return { error: 'APP_ORIGIN precisa ser HTTPS para receber o aviso da Paradise' };
+  let client;
+  try {
+    client = createParadiseClient({ apiKey: env.PARADISE_API_KEY, baseUrl: env.PARADISE_API_BASE_URL, storeId: env.PARADISE_STORE_ID, productHash: env.PARADISE_PRODUCT_HASH || '', fetchImpl });
+  } catch (error) { return { error: 'configuração da Paradise inválida (' + (error.code ?? 'erro') + ')' }; }
+  if (!client) return { error: 'PARADISE_API_KEY inválida' };
+  return {
+    client,
+    shippingCents: Number(env.CHECKOUT_SHIPPING_CENTS),
+    origin: origin.origin,
+    webhookToken: env.PARADISE_WEBHOOK_TOKEN,
+  };
+}
+
+/** Confere se o banco tem o que o checkout precisa (migrações 004, 006 e 013). */
+export async function checkoutSchemaReady(db) {
+  const { rows: [r] } = await db.query(`SELECT to_regclass('sports.checkout_catalog') IS NOT NULL AS catalogo,
+    to_regprocedure('sports.assemble_pending_order(uuid,uuid,jsonb,jsonb)') IS NOT NULL AS montagem,
+    EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='sports' AND table_name='payments' AND column_name='pix_code') AS pix`);
+  return Boolean(r?.catalogo && r?.montagem && r?.pix);
+}
+
+// ---------- cookies ----------
+function readCookie(req, name) {
+  const part = req.headers.cookie?.split(';').map((s) => s.trim()).find((s) => s.startsWith(name + '='));
+  if (!part) return '';
+  try { return decodeURIComponent(part.slice(name.length + 1)); } catch { return ''; }
+}
+export function parseCart(value) {
+  const lines = new Map();
+  for (const piece of String(value ?? '').split('~').slice(0, MAX_LINES)) {
+    const [sku, qty] = piece.split('*');
+    const n = Number(qty);
+    if (SKU.test(sku ?? '') && Number.isInteger(n) && n >= 1 && n <= MAX_QTY) lines.set(sku, n);
+  }
+  return lines;
+}
+const serializeCart = (lines) => [...lines].slice(0, MAX_LINES).map(([s, q]) => `${s}*${q}`).join('~');
+
+/** Transação no pg.Pool (produção) ou no PGlite (testes). */
+async function inTransaction(db, fn) {
+  if (typeof db.connect === 'function') {
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const out = await fn(client);
+      await client.query('COMMIT');
+      return out;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally { client.release(); }
+  }
+  return db.transaction(fn);
+}
+
+export function validCpf(value) {
+  const d = digits(value);
+  if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+  for (const len of [9, 10]) {
+    let sum = 0;
+    for (let i = 0; i < len; i++) sum += Number(d[i]) * (len + 1 - i);
+    if (((sum * 10) % 11) % 10 !== Number(d[len])) return false;
+  }
+  return true;
+}
+
+/** Valida o formulário de finalização. Retorna { buyer, errors }. */
+export function parseBuyer(body = {}) {
+  const b = {
+    nome: text(body.nome, 120), email: text(body.email, 160).toLowerCase(), telefone: digits(body.telefone).slice(0, 13),
+    cpf: digits(body.cpf).slice(0, 11), cep: digits(body.cep).slice(0, 8), rua: text(body.rua, 160), numero: text(body.numero, 20),
+    complemento: text(body.complemento, 80), bairro: text(body.bairro, 80), cidade: text(body.cidade, 80), uf: text(body.uf, 2).toUpperCase(),
+    aceite: body.aceite === 'on',
+  };
+  if (b.telefone.length === 13 && b.telefone.startsWith('55')) b.telefone = b.telefone.slice(2);
+  const errors = [];
+  if (b.nome.length < 5 || !b.nome.includes(' ')) errors.push('Informe nome e sobrenome.');
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(b.email)) errors.push('Informe um e-mail válido.');
+  if (b.telefone.length < 10 || b.telefone.length > 11) errors.push('Informe o celular com DDD.');
+  if (!validCpf(b.cpf)) errors.push('Informe um CPF válido.');
+  if (b.cep.length !== 8) errors.push('Informe o CEP com 8 números.');
+  if (b.rua.length < 2) errors.push('Informe a rua.');
+  if (!b.numero) errors.push('Informe o número (ou "S/N").');
+  if (b.bairro.length < 2) errors.push('Informe o bairro.');
+  if (b.cidade.length < 2) errors.push('Informe a cidade.');
+  if (!UFS.includes(b.uf)) errors.push('Escolha o estado.');
+  if (!b.aceite) errors.push('Confirme que leu os Termos de Uso e a Política de Trocas.');
+  return { buyer: b, errors };
+}
+
+/**
+ * @param {object} o
+ * @param o.db           pg.Pool (ou PGlite nos testes)
+ * @param o.client       cliente Paradise (createParadiseClient)
+ * @param o.shippingCents frete fixo em centavos (0 = grátis)
+ * @param o.origin       origem pública HTTPS da loja (APP_ORIGIN)
+ * @param o.webhookToken token secreto da URL do webhook
+ * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
+ */
+export function createLojaCheckout({ db, client, shippingCents, origin, webhookToken, render, now = () => new Date(), log = console.error }) {
+  const assembly = orderAssemblyRepository(db);
+  const secure = origin.startsWith('https:');
+  const cookie = (res, name, value, maxAge) => res.append('Set-Cookie',
+    `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
+  const scopeOf = (req, res) => {
+    let scope = readCookie(req, SCOPE);
+    if (!UUID.test(scope)) { scope = randomUUID(); cookie(res, SCOPE, scope, 60 * 60 * 24 * 90); }
+    return scope.toLowerCase();
+  };
+  const postback = `${origin}/webhooks/paradise/${webhookToken}`;
+  const shippingLabel = shippingCents === 0 ? 'Grátis' : brl(shippingCents);
+
+  async function priced(lines) {
+    if (!lines.size) return { items: [], subtotal: 0 };
+    const { rows } = await db.query(
+      `SELECT c.sku, c.slug, c.product_name, c.size_label, c.color_label, c.unit_price_cents, c.unlimited_stock, c.available_quantity,
+         (SELECT i.storage_key FROM sports.product_images i WHERE i.product_id = p.id ORDER BY i.position LIMIT 1) AS storage_key
+       FROM sports.checkout_catalog c JOIN sports.products p ON p.slug = c.slug WHERE c.sku = ANY($1::text[])`, [[...lines.keys()]]);
+    const bySku = new Map(rows.map((r) => [r.sku, r]));
+    const items = [...lines].filter(([sku]) => bySku.has(sku)).map(([sku, quantity]) => ({ ...bySku.get(sku), quantity }));
+    return { items, subtotal: items.reduce((s, i) => s + i.unit_price_cents * i.quantity, 0), missing: lines.size - items.length };
+  }
+
+  /** Aplica um snapshot verificado da Paradise (webhook ou consulta). */
+  async function applyVerifiedCharge(charge, eventId) {
+    return inTransaction(db, async (tx) => {
+      const { rows: [row] } = await tx.query(
+        `SELECT p.id AS payment_id, p.order_id, p.provider_charge_id, p.amount_cents, p.status AS payment_status, p.expires_at,
+                o.status AS order_status, o.total_cents
+         FROM sports.payments p JOIN sports.orders o ON o.id = p.order_id
+         WHERE p.provider = 'paradise' AND p.provider_charge_id = $1 FOR UPDATE OF p, o`, [charge.chargeId]);
+      if (!row) return { action: 'ignore', reason: 'payment-not-found' };
+      const { rows: [prev] } = await tx.query('SELECT event_id FROM sports.payment_events WHERE provider = $1 AND event_id = $2', ['paradise', eventId]);
+      const decision = decideVerifiedPixEvent({
+        payment: { provider: 'paradise', providerChargeId: row.provider_charge_id, merchantId: charge.merchantId, orderId: row.order_id,
+          amountCents: row.amount_cents, currency: 'BRL', status: row.payment_status, expiresAt: new Date(row.expires_at).toISOString() },
+        order: { id: row.order_id, totalCents: row.total_cents, status: row.order_status, canConfirmPayment: row.order_status === 'awaiting_payment' },
+        charge, eventId, now: now().toISOString(),
+        previousEvent: prev ? { provider: 'paradise', eventId, chargeId: charge.chargeId } : undefined,
+      });
+      if (decision.action === 'reject') { log('checkout.pix.rejeitado', decision.reason); return decision; }
+      if (!decision.event) return decision; // duplicado
+      if (decision.action === 'transition') {
+        await tx.query('UPDATE sports.payments SET status = $2::sports.payment_status, paid_at = coalesce($3::timestamptz, paid_at) WHERE id = $1',
+          [row.payment_id, decision.paymentStatus, decision.paidAt ?? null]);
+        if (decision.orderStatus === 'confirmed') {
+          await tx.query("UPDATE sports.orders SET status = 'confirmed' WHERE id = $1", [row.order_id]);
+          await tx.query("INSERT INTO sports.order_history (order_id, status) VALUES ($1, 'confirmed')", [row.order_id]);
+          // Estoque finito (se houver): a reserva vira baixa definitiva.
+          const { rows: reservations } = await tx.query(
+            "UPDATE sports.stock_reservations SET state = 'consumed' WHERE order_id = $1 AND state = 'active' RETURNING variant_id, quantity", [row.order_id]);
+          for (const r of reservations) {
+            await tx.query('UPDATE sports.inventory SET on_hand = on_hand - $2, reserved = reserved - $2 WHERE variant_id = $1', [r.variant_id, r.quantity]);
+            await tx.query("INSERT INTO sports.stock_movements (variant_id, order_id, quantity_delta, reason) VALUES ($1, $2, $3, 'sale') ON CONFLICT DO NOTHING",
+              [r.variant_id, row.order_id, -r.quantity]);
+          }
+        }
+      }
+      const type = decision.action === 'transition' ? decision.paymentStatus : `${decision.action}:${decision.reason}`;
+      await tx.query('INSERT INTO sports.payment_events (provider, event_id, payment_id, event_type) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING',
+        ['paradise', eventId, row.payment_id, type.slice(0, 80)]);
+      if (decision.action === 'review') log('checkout.pix.revisao', decision.reason, row.order_id);
+      return decision;
+    });
+  }
+
+  /** Garante uma cobrança Pix pendente para o pedido (no máximo uma). */
+  async function ensurePix(order, buyer) {
+    return inTransaction(db, async (tx) => {
+      await tx.query('SELECT id FROM sports.orders WHERE id = $1 FOR UPDATE', [order.order_id]);
+      const { rows: [current] } = await tx.query(
+        "SELECT status FROM sports.payments WHERE order_id = $1 AND status IN ('pending', 'paid') LIMIT 1", [order.order_id]);
+      if (current) return { reused: true };
+      let pix;
+      try {
+        pix = await client.createPix({
+          amountCents: order.total_cents, reference: order.order_id,
+          description: `Pedido ${order.order_number} SportsChuteiras`,
+          customer: { name: buyer.nome, email: buyer.email, document: buyer.cpf, phone: buyer.telefone },
+          address: { street: buyer.rua, number: buyer.numero, complement: buyer.complemento, neighborhood: buyer.bairro, city: buyer.cidade, state: buyer.uf, zipcode: buyer.cep },
+          postbackUrl: postback,
+        });
+      } catch (error) {
+        if (!(error instanceof ParadiseError) || !error.retryable) throw error;
+        // A cobrança pode ter sido criada mesmo sem resposta: nunca criar outra às cegas.
+        const found = await client.findByReference(order.order_id).catch(() => null);
+        if (!found) throw error;
+        pix = { chargeId: found.chargeId, amountCents: found.amountCents, pixCode: null, qrCodeDataUri: null, expiresAt: null };
+      }
+      if (pix.amountCents !== order.total_cents) throw new ParadiseError('AMOUNT_MISMATCH');
+      const expires = pix.expiresAt ?? new Date(now().getTime() + 30 * 60_000).toISOString();
+      await tx.query(
+        `INSERT INTO sports.payments (order_id, provider, provider_charge_id, idempotency_key, amount_cents, status, expires_at, pix_code, pix_qr_data_uri)
+         VALUES ($1, 'paradise', $2, $3, $4, 'pending', $5, $6, $7)`,
+        [order.order_id, pix.chargeId, randomUUID(), pix.amountCents, expires, pix.pixCode, pix.qrCodeDataUri]);
+      return { reused: false };
+    });
+  }
+
+  const router = express.Router();
+  const form = express.urlencoded({ extended: false, limit: '8kb', parameterLimit: 30 });
+  const limiter = (limit) => rateLimit({ windowMs: 60_000, limit, standardHeaders: 'draft-8', legacyHeaders: false,
+    handler: (_req, res) => res.status(429).type('text').send('Muitas tentativas. Aguarde um minuto.') });
+  // Formulários só valem quando enviados pela própria loja.
+  const sameOrigin = (req, res, next) => req.get('origin') === origin ? next() : res.status(403).type('text').send('Envie o formulário pela loja.');
+
+  router.post('/carrinho/adicionar', limiter(60), sameOrigin, form, async (req, res, next) => {
+    try {
+      const slug = text(req.body.slug, 100);
+      const [size, ...color] = String(req.body.variante ?? '').split('|');
+      const qty = Math.min(MAX_QTY, Math.max(1, Number.parseInt(req.body.quantidade, 10) || 1));
+      const { rows: [v] } = await db.query(
+        'SELECT sku, unlimited_stock, available_quantity FROM sports.checkout_catalog WHERE slug = $1 AND size_label = $2 AND color_label = $3',
+        [slug, size, color.join('|')]);
+      if (!v) return res.redirect(303, '/produto/' + encodeURIComponent(slug) + '?erro=numeracao');
+      const lines = parseCart(readCookie(req, CART));
+      lines.set(v.sku, Math.min(MAX_QTY, (lines.get(v.sku) ?? 0) + qty));
+      cookie(res, CART, serializeCart(lines), 60 * 60 * 24 * 30);
+      res.redirect(303, '/carrinho');
+    } catch (error) { next(error); }
+  });
+
+  router.post('/carrinho/atualizar', limiter(60), sameOrigin, form, (req, res) => {
+    const lines = parseCart(readCookie(req, CART));
+    const sku = String(req.body.sku ?? '');
+    const qty = Number.parseInt(req.body.quantidade, 10);
+    if (lines.has(sku)) {
+      if (!qty || qty < 1) lines.delete(sku); else lines.set(sku, Math.min(MAX_QTY, qty));
+    }
+    cookie(res, CART, serializeCart(lines), 60 * 60 * 24 * 30);
+    res.redirect(303, '/carrinho');
+  });
+
+  const summary = (items, subtotal) => '<aside class="checkout-summary"><h2>Resumo</h2><ul class="summary-lines">' +
+    items.map((i) => `<li><span>${esc(i.product_name)} <small>nº ${esc(i.size_label)} · ${i.quantity}×</small></span><b>${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`).join('') +
+    `</ul><dl class="totals"><div><dt>Subtotal</dt><dd>${esc(brl(subtotal))}</dd></div><div><dt>Frete</dt><dd>${esc(shippingLabel)}</dd></div>` +
+    `<div class="total"><dt>Total</dt><dd>${esc(brl(subtotal + shippingCents))}</dd></div></dl></aside>`;
+
+  router.get('/carrinho', async (req, res, next) => {
+    try {
+      const { items, subtotal, missing } = await priced(parseCart(readCookie(req, CART)));
+      const body = !items.length
+        ? '<section class="wrap block"><h1 class="page-title">Seu carrinho está vazio</h1><p>Escolha sua chuteira no catálogo.</p><p><a class="button button--primary" href="/catalogo">Ver chuteiras</a></p></section>'
+        : '<section class="wrap block checkout-page"><h1 class="page-title">Carrinho</h1>' +
+          (missing ? '<p class="notice">Algum item saiu do catálogo e foi removido do carrinho.</p>' : '') +
+          '<div class="checkout-grid"><div class="cart-lines">' + items.map((i) =>
+            `<article class="cart-line"><div><a href="/produto/${esc(i.slug)}"><strong>${esc(i.product_name)}</strong></a>` +
+            `<p class="muted">Numeração ${esc(i.size_label)} · ${esc(i.color_label)}</p><p class="price">${esc(brl(i.unit_price_cents))}</p></div>` +
+            `<form method="post" action="/carrinho/atualizar" class="qty-form"><input type="hidden" name="sku" value="${esc(i.sku)}">` +
+            `<label>Qtd. <input type="number" name="quantidade" min="0" max="${MAX_QTY}" value="${i.quantity}" inputmode="numeric"></label>` +
+            '<button class="button button--ghost">Atualizar</button></form>' +
+            `<form method="post" action="/carrinho/atualizar"><input type="hidden" name="sku" value="${esc(i.sku)}"><input type="hidden" name="quantidade" value="0"><button class="link-button">Remover</button></form></article>`).join('') +
+          '</div>' + summary(items, subtotal) + '</div>' +
+          '<p class="checkout-actions"><a class="button button--primary" href="/finalizar" data-track-begin-checkout>Finalizar compra</a> <a href="/catalogo">Continuar comprando</a></p></section>';
+      render(res, { title: 'Carrinho', description: 'Seu carrinho na SportsChuteiras.', body });
+    } catch (error) { next(error); }
+  });
+
+  // Validade da cotação: fixada quando o formulário é aberto, para que reenviar o mesmo
+  // formulário (duplo clique, botão voltar) gere exatamente a mesma tentativa e o mesmo pedido.
+  // Usa o relógio real (o banco confere com clock_timestamp()).
+  const freshValidity = () => new Date(Math.floor(Date.now() / 1000) * 1000 + 25 * 60_000).toISOString();
+  const keptValidity = (value) => {
+    const ms = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000Z$/.test(value) ? Date.parse(value) : NaN;
+    return ms > Date.now() + 15_000 && ms <= Date.now() + 30 * 60_000 ? value : null;
+  };
+  const field = (name, label, b, extra = '') => `<label>${label}<input name="${name}" value="${esc(b?.[name] ?? '')}" ${extra}></label>`;
+  function checkoutForm(res, { items, subtotal, buyer = {}, errors = [], attempt, validity = freshValidity() }) {
+    render(res, {
+      title: 'Finalizar compra', description: 'Dados para entrega e pagamento via Pix.',
+      body: '<section class="wrap block checkout-page"><h1 class="page-title">Finalizar compra</h1>' +
+        (errors.length ? `<div class="notice notice--error" role="alert"><strong>Confira os dados:</strong><ul>${errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>` : '') +
+        '<div class="checkout-grid"><form method="post" action="/finalizar" class="checkout-form">' +
+        `<input type="hidden" name="tentativa" value="${esc(attempt)}"><input type="hidden" name="validade" value="${esc(validity)}">` +
+        '<fieldset><legend>Seus dados</legend>' +
+        field('nome', 'Nome completo', buyer, 'required maxlength="120" autocomplete="name"') +
+        field('email', 'E-mail', buyer, 'type="email" required maxlength="160" autocomplete="email"') +
+        field('telefone', 'Celular com DDD', buyer, 'type="tel" required maxlength="20" autocomplete="tel-national" inputmode="tel"') +
+        field('cpf', 'CPF', buyer, 'required maxlength="14" inputmode="numeric"') + '</fieldset>' +
+        '<fieldset><legend>Endereço de entrega</legend>' +
+        field('cep', 'CEP', buyer, 'required maxlength="9" inputmode="numeric" autocomplete="postal-code"') +
+        field('rua', 'Rua', buyer, 'required maxlength="160" autocomplete="address-line1"') +
+        field('numero', 'Número', buyer, 'required maxlength="20"') +
+        field('complemento', 'Complemento (opcional)', buyer, 'maxlength="80" autocomplete="address-line2"') +
+        field('bairro', 'Bairro', buyer, 'required maxlength="80"') +
+        field('cidade', 'Cidade', buyer, 'required maxlength="80" autocomplete="address-level2"') +
+        `<label>Estado<select name="uf" required><option value="">Escolha</option>${UFS.map((u) => `<option${buyer.uf === u ? ' selected' : ''}>${u}</option>`).join('')}</select></label></fieldset>` +
+        '<fieldset><legend>Pagamento</legend><p>Pix — o QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.</p></fieldset>' +
+        `<label class="check"><input type="checkbox" name="aceite"${buyer.aceite ? ' checked' : ''} required><span>Li e aceito os <a href="/termos" target="_blank">Termos de Uso</a> e a <a href="/trocas-e-devolucoes" target="_blank">Política de Trocas</a>.</span></label>` +
+        '<p class="muted">Seus dados são usados para entrega, emissão da cobrança e atendimento, conforme a <a href="/privacidade" target="_blank">Política de Privacidade</a>.</p>' +
+        '<button class="button button--primary">Gerar Pix</button></form>' + summary(items, subtotal) + '</div></section>',
+    }, errors.length ? 422 : 200);
+  }
+
+  router.get('/finalizar', async (req, res, next) => {
+    try {
+      scopeOf(req, res);
+      const { items, subtotal } = await priced(parseCart(readCookie(req, CART)));
+      if (!items.length) return res.redirect(303, '/carrinho');
+      checkoutForm(res, { items, subtotal, attempt: randomUUID() });
+    } catch (error) { next(error); }
+  });
+
+  router.post('/finalizar', limiter(10), sameOrigin, form, async (req, res, next) => {
+    try {
+      const scope = scopeOf(req, res);
+      const { items, subtotal } = await priced(parseCart(readCookie(req, CART)));
+      if (!items.length) return res.redirect(303, '/carrinho');
+      let attempt = UUID.test(req.body.tentativa ?? '') ? req.body.tentativa.toLowerCase() : randomUUID();
+      let validity = keptValidity(req.body.validade);
+      if (!validity) { validity = freshValidity(); attempt = randomUUID(); }
+      const { buyer, errors } = parseBuyer(req.body);
+      if (errors.length) return checkoutForm(res, { items, subtotal, buyer: { ...buyer, cpf: '' }, errors, attempt, validity });
+      const quote = () => ({
+        items: items.map((i) => ({ sku: i.sku, quantity: i.quantity, unitPriceCents: i.unit_price_cents })),
+        shipping: { offerId: 'frete-fixo', costCents: shippingCents, expiresAt: validity },
+      });
+      let order;
+      for (let tries = 0; !order; tries++) {
+        try {
+          order = await assembly.assemble({ checkoutScope: scope, attemptId: attempt, acceptedQuote: quote() });
+        } catch (error) {
+          const retry = error instanceof OrderAssemblyError && ['IDEMPOTENCY_CONFLICT', 'SHIPPING_QUOTE_EXPIRED'].includes(error.code);
+          if (!retry || tries) {
+            log('checkout.pedido.erro', error?.code ?? 'SEM_CODIGO');
+            const message = error.code === 'OUT_OF_STOCK' ? 'Uma das numerações acabou. Revise o carrinho.'
+              : error.code === 'PRICE_CHANGED' ? 'O preço de um item mudou. Revise o carrinho.' : 'Não foi possível criar o pedido agora. Tente novamente.';
+            return checkoutForm(res, { items, subtotal, buyer: { ...buyer, cpf: '' }, errors: [message], attempt: randomUUID() });
+          }
+          attempt = randomUUID();
+          validity = freshValidity();
+        }
+      }
+      await db.query(
+        `INSERT INTO sports.order_private_details (order_id, buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, complement, neighborhood, city, state)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,nullif($8,''),$9,$10,$11) ON CONFLICT (order_id) DO NOTHING`,
+        [order.order_id, buyer.nome, buyer.email, buyer.telefone, buyer.cep, buyer.rua, buyer.numero, buyer.complemento, buyer.bairro, buyer.cidade, buyer.uf]);
+      try {
+        await ensurePix(order, buyer);
+      } catch (error) {
+        log('checkout.pix.erro', error?.code ?? 'SEM_CODIGO', order.order_id);
+        // O pedido existe; a página dele permite tentar gerar o Pix de novo.
+      }
+      cookie(res, CART, '', 0);
+      res.redirect(303, '/pedido/' + order.order_id);
+    } catch (error) { next(error); }
+  });
+
+  async function loadOrder(req, id) {
+    if (!UUID.test(id)) return null;
+    const scope = readCookie(req, SCOPE);
+    if (!UUID.test(scope)) return null;
+    const { rows: [o] } = await db.query(
+      `SELECT o.id, o.order_number::text, o.status, o.subtotal_cents, o.shipping_cents, o.total_cents
+       FROM sports.orders o JOIN sports.order_assembly_requests a ON a.order_id = o.id
+       WHERE o.id = $1 AND a.checkout_scope = $2`, [id, scope.toLowerCase()]);
+    if (!o) return null;
+    const { rows: items } = await db.query(
+      'SELECT sku_snapshot AS sku, product_snapshot AS name, size_snapshot AS size, quantity, unit_price_cents FROM sports.order_items WHERE order_id = $1 ORDER BY product_snapshot', [id]);
+    const { rows: [pay] } = await db.query(
+      'SELECT status, pix_code, pix_qr_data_uri, expires_at FROM sports.payments WHERE order_id = $1 ORDER BY created_at DESC LIMIT 1', [id]);
+    return { ...o, items, pay };
+  }
+
+  router.get('/pedido/:id', limiter(60), async (req, res, next) => {
+    try {
+      let o = await loadOrder(req, req.params.id);
+      if (!o) return res.status(404).type('text').send('Pedido não encontrado neste navegador.');
+      if (o.status === 'awaiting_payment' && o.pay?.status === 'pending') {
+        // Não depende só do webhook: consulta a Paradise ao abrir a página.
+        try {
+          const charge = await client.findByReference(o.id);
+          if (charge) await applyVerifiedCharge(charge, `paradise:${charge.chargeId}:${charge.providerStatus}`.slice(0, 200));
+          o = await loadOrder(req, req.params.id);
+        } catch (error) { log('checkout.pix.consulta', error?.code ?? 'SEM_CODIGO'); }
+      }
+      const paid = o.pay?.status === 'paid' && ['confirmed', 'preparing', 'shipped', 'in_transit', 'delivered'].includes(o.status);
+      const pending = o.status === 'awaiting_payment' && o.pay?.status === 'pending' && new Date(o.pay.expires_at) > now();
+      const lines = '<ul class="summary-lines">' + o.items.map((i) => `<li><span>${esc(i.name)} <small>nº ${esc(i.size)} · ${i.quantity}×</small></span><b>${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`).join('') + '</ul>' +
+        `<dl class="totals"><div><dt>Frete</dt><dd>${o.shipping_cents ? esc(brl(o.shipping_cents)) : 'Grátis'}</dd></div><div class="total"><dt>Total</dt><dd>${esc(brl(o.total_cents))}</dd></div></dl>`;
+      let main;
+      if (paid) {
+        main = '<div class="pix-box pix-box--ok"><h2>Pagamento confirmado ✓</h2><p>Recebemos seu Pix. Agora separamos e enviamos seu pedido.</p>' +
+          '<p>Prazo estimado de entrega após a confirmação: consulte <a href="/entrega">Entrega e envio</a>. Acompanhe pelo <a href="/rastrear-pedido">rastreio</a> quando o envio for registrado.</p></div>';
+      } else if (pending && o.pay.pix_code) {
+        main = '<div class="pix-box"><h2>Pague com Pix</h2><p>Abra o app do seu banco, escolha Pix e leia o QR Code ou use o código copia e cola.</p>' +
+          (o.pay.pix_qr_data_uri?.startsWith('data:image/png;base64,') ? `<img class="pix-qr" src="${esc(o.pay.pix_qr_data_uri)}" alt="QR Code Pix do pedido ${esc(o.order_number)}" width="240" height="240">` : '') +
+          `<label>Pix copia e cola<textarea readonly rows="4">${esc(o.pay.pix_code)}</textarea></label>` +
+          `<p class="muted">Válido até ${esc(new Date(o.pay.expires_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}. Esta página se atualiza sozinha.</p>` +
+          `<meta http-equiv="refresh" content="15"><p><a class="button button--ghost" href="/pedido/${esc(o.id)}">Já paguei — atualizar</a></p></div>`;
+      } else if (pending) {
+        main = '<div class="pix-box"><h2>Cobrança criada</h2><p>Não conseguimos exibir o QR Code agora. Atualize em alguns instantes ou fale com o atendimento informando o número do pedido.</p>' +
+          `<meta http-equiv="refresh" content="20"><p><a class="button button--ghost" href="/pedido/${esc(o.id)}">Atualizar</a></p></div>`;
+      } else if (o.status === 'awaiting_payment') {
+        main = '<div class="pix-box"><h2>Pix não disponível</h2><p>' + (o.pay ? 'O Pix deste pedido expirou ou não foi aprovado.' : 'Não foi possível gerar o Pix deste pedido.') +
+          ' Você pode montar o carrinho de novo com os mesmos itens.</p>' +
+          `<form method="post" action="/pedido/${esc(o.id)}/refazer"><button class="button button--primary">Refazer pedido</button></form></div>`;
+      } else {
+        main = '<div class="pix-box"><h2>Pedido encerrado</h2><p>Se tiver dúvidas, fale com o atendimento informando o número do pedido.</p></div>';
+      }
+      render(res, {
+        title: `Pedido ${o.order_number}`, description: 'Acompanhe o pagamento do seu pedido.',
+        analyticsEvent: paid ? { name: 'purchase', payload: { transaction_id: o.order_number, currency: 'BRL', value: o.total_cents / 100 } } : null,
+        body: `<section class="wrap block checkout-page"><p class="kicker">Pedido nº ${esc(o.order_number)}</p><h1 class="page-title">${paid ? 'Obrigado pela compra!' : 'Falta pouco'}</h1>` +
+          `<div class="checkout-grid"><div>${main}</div><aside class="checkout-summary"><h2>Itens</h2>${lines}</aside></div>` +
+          '<p class="muted">Guarde o número do pedido. Esta página fica disponível neste navegador.</p></section>',
+      });
+    } catch (error) { next(error); }
+  });
+
+  router.post('/pedido/:id/refazer', limiter(20), sameOrigin, async (req, res, next) => {
+    try {
+      const o = await loadOrder(req, req.params.id);
+      if (!o) return res.redirect(303, '/carrinho');
+      const lines = parseCart(readCookie(req, CART));
+      for (const i of o.items) lines.set(i.sku, Math.min(MAX_QTY, i.quantity));
+      cookie(res, CART, serializeCart(lines), 60 * 60 * 24 * 30);
+      res.redirect(303, '/carrinho');
+    } catch (error) { next(error); }
+  });
+
+  return { router, applyVerifiedCharge, cartCount: (req) => [...parseCart(readCookie(req, CART)).values()].reduce((a, b) => a + b, 0) };
+}

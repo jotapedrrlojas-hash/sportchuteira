@@ -4,6 +4,8 @@ import express from 'express';
 import { createAdminApp } from './admin-app.mjs';
 import { createStorefront } from './storefront.mjs';
 import { configureCheckoutQuote } from './checkout.mjs';
+import { checkoutSettings, checkoutSchemaReady, createLojaCheckout } from './loja-checkout.mjs';
+import { createParadiseWebhook } from './paradise.mjs';
 
 /**
  * Proxy confiável para req.ip (limites de tentativas).
@@ -57,6 +59,7 @@ export async function createServerApp(env = process.env) {
   const app = express();
   app.disable('x-powered-by');
   const ingressCidrs = proxyTrust(env);
+  app.set('trust proxy', ingressCidrs);
   const checkoutQuote = await configureCheckoutQuote({ db, enabled: env.CHECKOUT_QUOTE_ENABLED });
   if (checkoutQuote) {
     const checkoutApp = express();
@@ -64,7 +67,21 @@ export async function createServerApp(env = process.env) {
     checkoutApp.use(checkoutQuote);
     app.use(checkoutApp);
   }
-  app.use(createStorefront({ db, productMediaBaseUrl: env.PRODUCT_MEDIA_BASE_URL }));
+  // Checkout Pix: só liga com Paradise + frete configurados e o banco com as migrações 004, 006 e 013.
+  let checkout = null;
+  const settings = checkoutSettings(env);
+  if (settings.error) {
+    console.error('Checkout desligado:', settings.error);
+  } else if (!(await checkoutSchemaReady(db).catch(() => true))) { // banco fora do ar na partida: não desliga
+    console.error('Checkout desligado: rode db/checkout-supabase.sql no Supabase (migrações 004, 006 e 013).');
+  } else {
+    let loja;
+    checkout = ({ render }) => (loja = createLojaCheckout({ db, ...settings, render }));
+    app.use(createParadiseWebhook({ client: settings.client, token: settings.webhookToken,
+      onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId),
+      log: (event, data) => console.log(event, JSON.stringify(data)) }));
+  }
+  app.use(createStorefront({ db, productMediaBaseUrl: env.PRODUCT_MEDIA_BASE_URL, checkout }));
   app.use(createAdminApp({ origin: APP_ORIGIN, auth: api, db, trustProxy: ingressCidrs }));
   return app;
 }

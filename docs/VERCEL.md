@@ -35,3 +35,12 @@ Aplicar no Supabase (SQL Editor, na ordem) as migrations de `db/migrations/` que
 ## Domínios
 - **Loja** (este projeto): `www.sportschuteiras.com` como principal (a Vercel redireciona `sportschuteiras.com` para ele); `sportschuteiras.online` e `www.sportschuteiras.online` redirecionam para `www.sportschuteiras.com`. Depois de ativar, `APP_ORIGIN=https://www.sportschuteiras.com` e Redeploy. Atualize também a URL do webhook na Paradise.
 - **Painel** (`admin-web/`): segundo projeto Vercel, importando o mesmo repositório com **Root Directory = `admin-web`** e domínio `www.sportschuteiras.org` (o `.org` sem www redireciona). `admin-web/vercel.json` redireciona `/` para `/admin`, serve os arquivos em `/admin/*` e envia cabeçalhos de segurança (noindex, sem cache, CSP, sem iframe). O endereço da loja usado pelo painel ("Ver loja" e links de campanha) fica em `admin-web/conexao.js` (`loja`).
+
+## Checkout Pix (Paradise)
+O carrinho, a finalização e o Pix ligam sozinhos quando **tudo** abaixo estiver pronto; até lá a loja mostra só o catálogo e o log diz `Checkout desligado: ...`.
+1. Supabase → SQL Editor: rodar `db/checkout-supabase.sql` (pode rodar mais de uma vez). A última consulta deve mostrar três `true`.
+2. Vercel (projeto da loja): `PARADISE_API_KEY`, `PARADISE_API_BASE_URL`, `PARADISE_STORE_ID`, `PARADISE_WEBHOOK_TOKEN`, `CHECKOUT_SHIPPING_CENTS` (centavos; 0 = grátis) e `APP_ORIGIN` HTTPS. Redeploy.
+3. Paradise → Webhooks: `https://www.sportschuteiras.com/webhooks/paradise/<PARADISE_WEBHOOK_TOKEN>` (com www), eventos Venda Aprovada/Pendente/Reembolsada.
+4. Fazer uma compra real de valor baixo e conferir: QR Code aparece, pagamento confirma sozinho, pedido aparece no painel como confirmado.
+
+Como funciona: preços e frete são recalculados no servidor; o pedido é criado uma única vez por formulário (duplo clique não duplica); o CPF vai só para a Paradise (não fica no banco); o pedido só é confirmado com a consulta à API da Paradise (webhook ou abertura da página do pedido) — o conteúdo do aviso não é usado como prova; a página do pedido só abre no navegador que fez a compra.
