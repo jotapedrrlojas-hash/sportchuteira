@@ -705,3 +705,23 @@ body.buybar-on .whatsapp { bottom: 5.4rem; }
 .pix-box label { display: grid; gap: .35rem; width: 100%; font-weight: 600; }
 .pix-box--ok { border-left: 4px solid var(--green); }
 .pix-qr { width: min(240px, 100%); height: auto; image-rendering: pixelated; border: 1px solid var(--line); }
+
+/* ---------- Checkout: acabamento ---------- */
+.cart-line { grid-template-columns: 84px 1fr; align-items: start; }
+.cart-line > form { grid-column: 2; }
+@media (min-width: 640px) { .cart-line { grid-template-columns: 96px 1fr auto auto; align-items: center; } .cart-line > form { grid-column: auto; } }
+.cart-thumb { display: block; aspect-ratio: 1; border-radius: var(--r-sm); overflow: hidden; background: #f1f1ee; }
+.cart-thumb img { width: 100%; height: 100%; object-fit: contain; }
+.cart-thumb .placeholder { display: grid; place-items: center; height: 100%; font-size: .65rem; text-align: center; color: var(--gray); }
+.cart-thumb .placeholder svg { width: 32px; height: 32px; }
+.checkout-form fieldset { padding: 1.1rem 1rem 1rem; }
+.checkout-form legend { float: left; width: 100%; padding: 0; margin: 0 0 .1rem; font-size: 1rem; }
+.checkout-form legend + * { clear: both; }
+.checkout-form label small { font-weight: 400; color: var(--gray); }
+.checkout-form input[aria-busy="true"] { background-image: linear-gradient(90deg, transparent, rgba(0,0,0,.06), transparent); }
+.pay-total { display: flex; justify-content: space-between; align-items: baseline; margin: 0; padding: .9rem 1rem; background: var(--ink); color: var(--white); border-radius: var(--r-sm); font-weight: 600; }
+.pay-total strong { font-size: 1.25rem; color: var(--lime); }
+@media (max-width: 899px) {
+  .checkout-grid--finalizar .checkout-summary { order: -1; position: static; }
+  .checkout-grid--finalizar .checkout-summary .summary-lines { font-size: .85rem; }
+}

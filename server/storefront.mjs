@@ -7,12 +7,14 @@ import {
 } from './store-markup.mjs';
 import { shippingOptions, site, needsConsent, hasAnalytics, analytics, rastrocode, whatsappLink, publicOrigin } from './store-config.mjs';
 import { registerStorePages, storePageSlugs } from './store-pages.mjs';
+import { cartItemCount } from './loja-checkout.mjs';
 
 const css = readFileSync(new URL('./assets/store.css', import.meta.url), 'utf8');
 const storeJs = readFileSync(new URL('./assets/store.js', import.meta.url), 'utf8');
+const uiJs = readFileSync(new URL('./assets/ui.js', import.meta.url), 'utf8');
 const trackerJs = readFileSync(new URL('./assets/rastro-widget.js', import.meta.url), 'utf8');
 
-const baseScripts = (needsConsent || hasAnalytics) ? ['/assets/store.js'] : [];
+const baseScripts = [...((needsConsent || hasAnalytics) ? ['/assets/store.js'] : []), '/assets/ui.js'];
 const layout = ({ scripts = [], cart = null, ...options }) => pageLayout({ scripts: [...baseScripts, ...scripts], ...options, cart, preview: false });
 
 /** Origens externas liberadas na CSP apenas quando configuradas. */
@@ -35,7 +37,7 @@ function filtersForm(f, meta) {
   <label>Tipo<select name="categoria">${opt([...cats], f.category, 'Todos')}</select></label>
   <label>Marca<select name="marca">${opt(meta.brands.map((x) => [x.slug, x.name]), f.brand, 'Todas')}</select></label>
   <label>Numeração<select name="numero">${opt(meta.sizes.map((x) => [x, x]), f.size, 'Todas')}</select></label>
-  <label>Tipo de piso<select name="campo">${opt(meta.pitches.map((x) => [x, x]), f.pitch, 'Todos')}</select></label>
+  ${meta.pitches.length ? `<label>Tipo de piso<select name="campo">${opt(meta.pitches.map((x) => [x, x]), f.pitch, 'Todos')}</select></label>` : ''}
   <label>Preço mínimo (R$)<input name="min" value="${val(f.min)}" inputmode="decimal" placeholder="0,00" maxlength="10"></label>
   <label>Preço máximo (R$)<input name="max" value="${val(f.max)}" inputmode="decimal" placeholder="Sem limite" maxlength="10"></label>
   <label>Ordenar<select name="ordem">${opt(labelSort, f.order, 'Relevância')}</select></label></div>
@@ -108,7 +110,7 @@ function catalog(f, data, meta, base, ui = {}) {
       [['', 'Todas'], ...categoryGuide.map(([slug, name]) => [slug, name])]
         .map(([slug, name]) => `<a href="${esc(pageHref({ ...f, category: slug }, 1))}"${f.category === slug ? ' aria-current="page"' : ''}>${esc(name)}</a>`).join('') +
       '</nav></div>' +
-      '<div class="catalog-layout"><details class="filter-panel" open><summary>Filtros e ordenação</summary>' + filtersForm(f, meta) + '</details>' +
+      `<div class="catalog-layout"><details class="filter-panel" open data-collapse-mobile data-active-filters="${f.q || f.brand || f.size || f.pitch || f.min != null || f.max != null || f.available || f.sale ? 1 : 0}"><summary>` + 'Filtros e ordenação</summary>' + filtersForm(f, meta) + '</details>' +
       `<div class="catalog-results"><p class="results">${data.total} ${data.total === 1 ? 'produto encontrado' : 'produtos encontrados'}</p>` +
       (data.products.length
         ? `<div class="grid">${data.products.map((p) => productCard(p, base)).join('')}</div>`
@@ -188,12 +190,14 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
   const page = (options) => layout({ cart: ui.cart, ...options });
 
   async function send(res, html, status = 200) {
-    const body = withSeo(html, res.req, publicOrigin);
+    let body = withSeo(html, res.req, publicOrigin);
+    // Contador do carrinho no cabeçalho (o cookie do carrinho é HttpOnly; contamos no servidor).
+    if (ui.cart) body = body.replace('data-cart-count></b>', `data-cart-count>${cartItemCount(res.req) || ''}</b>`);
     const hashes = (await inlineScriptHashes(body)).join(' ');
     const trackerPage = body.includes('data-widget-src');
     const trackerOrigin = trackerPage ? new URL(rastrocode.widgetSrc ?? rastrocode.baseUrl).origin : null;
     const scriptSrc = ["'self'", hashes, trackerOrigin].filter(Boolean).join(' ');
-    const connectSrc = [analyticsOrigins, trackerOrigin].filter(Boolean).join(' ');
+    const connectSrc = ["'self'", analyticsOrigins, trackerOrigin].filter(Boolean).join(' ');
     res.status(status).set({
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'same-origin',
@@ -217,6 +221,7 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
   const asset = (res, body, type) => res.type(type).set('Cache-Control', 'public, max-age=3600').send(body);
   router.get('/assets/store.css', (_, r) => asset(r, css, 'text/css'));
   router.get('/assets/store.js', (_, r) => asset(r, storeJs, 'application/javascript'));
+  router.get('/assets/ui.js', (_, r) => asset(r, uiJs, 'application/javascript'));
   router.get('/assets/rastro-widget.js', (_, r) => asset(r, trackerJs, 'application/javascript'));
   router.get('/assets/favicon.svg', (_, r) => r.type('image/svg+xml').set('Cache-Control', 'public, max-age=86400').send(favicon));
 
@@ -263,7 +268,7 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
     const p = await repo.product(slug);
     return p ? send(r, product(p, base, { ...ui, sizeError: q.query.erro === 'numeracao' })) : notFound(r);
   });
-  if (checkout) router.use(checkout({ render: (res, options, status) => send(res, page(options), status) }).router);
+  if (checkout) router.use(checkout({ render: (res, options, status) => send(res, page(options), status), thumb: (row) => imageFor(row, base) }).router);
   router.use((error, _req, res, next) => {
     if (res.headersSent) return next(error);
     console.error('Catálogo indisponível.', /^[A-Z0-9_]{1,40}$/.test(error.code ?? '') ? error.code : 'SEM_CODIGO');

@@ -60,6 +60,10 @@ function fakeOmega() {
   return { charges, calls, fetchImpl };
 }
 
+const viaCep = async (url) => url.endsWith('/01001000/json/')
+  ? { ok: true, json: async () => ({ cep: '01001-000', logradouro: 'Praça da Sé', bairro: 'Sé', localidade: 'São Paulo', uf: 'SP' }) }
+  : { ok: true, json: async () => ({ erro: 'true' }) };
+
 async function setup({ withParadise = true, withOmega = false } = {}) {
   const db = new PGlite();
   for (const n of ['001_base.sql', '002_catalogo.sql', '003_estoque_ilimitado.sql']) {
@@ -91,7 +95,7 @@ async function setup({ withParadise = true, withOmega = false } = {}) {
     app.use(createOmegaPayWebhook({ client: omegaClient, token: omegaToken, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id) }));
   }
   app.use(createStorefront({ db, checkout: ({ render }) => (loja = createLojaCheckout({
-    db, gateways, origin, render, now: () => clock, log: (...a) => logs.push(a) })) }));
+    db, gateways, origin, render, fetchImpl: viaCep, now: () => clock, log: (...a) => logs.push(a) })) }));
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const jar = new Map();
@@ -332,4 +336,27 @@ test('with only OmegaPay, orders above R$ 200 are refused before creating anythi
   assert.match(res.html, /pedidos de até R\$\s?200,00/);
   assert.equal(s.omega.calls.length, 0);
   assert.equal((await s.db.query('SELECT count(*)::int n FROM sports.orders')).rows[0].n, 0);
+});
+
+test('screens: cart counter and photo, live total on checkout, CEP lookup', async (t) => {
+  const s = await setup();
+  t.after(s.close);
+  assert.ok((await s.request('/catalogo')).html.includes('data-cart-count></b>'), 'empty cart shows no number');
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca', quantidade: '2' } });
+  const cart = await s.request('/carrinho');
+  assert.ok(cart.html.includes('data-cart-count>2</b>'));
+  assert.match(cart.html, /class="cart-thumb"/);
+  const checkout = await s.request('/finalizar');
+  assert.match(checkout.html, /data-subtotal="29800"/);
+  assert.match(checkout.html, /data-cents="3000" data-name="Frete expresso"/);
+  assert.match(checkout.html, /Total a pagar <strong data-checkout-total>R\$\s?298,00/);
+  assert.doesNotMatch(checkout.html, /Total sem frete/);
+  assert.ok(checkout.html.includes('src="/assets/ui.js"'));
+  const cep = await s.request('/cep/01001-000');
+  assert.deepEqual(JSON.parse(cep.html), { rua: 'Praça da Sé', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP' });
+  assert.equal((await s.request('/cep/99999999')).res.status, 404);
+  assert.equal((await s.request('/cep/123')).res.status, 400);
+  const catalog = await s.request('/catalogo');
+  assert.doesNotMatch(catalog.html, /Tipo de piso/, 'empty filter is hidden');
+  assert.match(catalog.html, /data-collapse-mobile data-active-filters="0"/);
 });

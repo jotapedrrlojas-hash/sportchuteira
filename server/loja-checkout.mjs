@@ -78,6 +78,11 @@ export async function checkoutSchemaReady(db) {
   return Boolean(r?.catalogo && r?.montagem && r?.pix);
 }
 
+/** Quantidade de itens no carrinho do navegador (para o contador do cabeçalho). */
+export function cartItemCount(req) {
+  return [...parseCart(readCookie(req, CART)).values()].reduce((a, b) => a + b, 0);
+}
+
 // ---------- cookies ----------
 function readCookie(req, name) {
   const part = req.headers.cookie?.split(';').map((s) => s.trim()).find((s) => s.startsWith(name + '='));
@@ -157,7 +162,7 @@ export function parseBuyer(body = {}) {
  * @param o.webhookToken (compatibilidade) token do webhook da Paradise
  * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
  */
-export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, now = () => new Date(), log = console.error }) {
+export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', fetchImpl = fetch, now = () => new Date(), log = console.error }) {
   const gw = {};
   for (const [provider, g] of Object.entries(gateways ?? (client ? { paradise: { client, webhookToken } } : {}))) {
     if (g?.client) gw[provider] = { provider, client: g.client, postback: `${origin}/webhooks/${provider}/${g.webhookToken}` };
@@ -305,8 +310,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
 
   const summary = (items, subtotal, option = null) => '<aside class="checkout-summary"><h2>Resumo</h2><ul class="summary-lines">' +
     items.map((i) => `<li><span>${esc(i.product_name)} <small>nº ${esc(i.size_label)} · ${i.quantity}×</small></span><b>${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`).join('') +
-    `</ul><dl class="totals"><div><dt>Subtotal</dt><dd>${esc(brl(subtotal))}</dd></div>${option ? `<div><dt>${esc(option.name)}</dt><dd>${esc(price(option.cents))}</dd></div>` : `<div><dt>Frete</dt><dd>${esc(shipping.map((o) => price(o.cents)).join(' ou '))}</dd></div>`}` +
-    `<div class="total"><dt>Total${option ? '' : ' sem frete'}</dt><dd>${esc(brl(subtotal + (option?.cents ?? 0)))}</dd></div></dl>` +
+    `</ul><dl class="totals"><div><dt>Subtotal</dt><dd>${esc(brl(subtotal))}</dd></div>${option ? `<div><dt data-shipping-name>${esc(option.name)}</dt><dd data-shipping-price>${esc(price(option.cents))}</dd></div>` : `<div><dt>Frete</dt><dd>${esc(shipping.map((o) => price(o.cents)).join(' ou '))}</dd></div>`}` +
+    `<div class="total"><dt>Total${option ? '' : ' sem frete'}</dt><dd${option ? ' data-checkout-total' : ''}>${esc(brl(subtotal + (option?.cents ?? 0)))}</dd></div></dl>` +
     (option ? '' : `<p class="muted">${shipping.map((o) => `${esc(o.name)}: entrega em até ${o.days} dias${o.cents ? ' (' + esc(brl(o.cents)) + ')' : ''}`).join('. ')}. Escolha na finalização.</p>`) + '</aside>';
 
   router.get('/carrinho', async (req, res, next) => {
@@ -317,7 +322,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         : '<section class="wrap block checkout-page"><h1 class="page-title">Carrinho</h1>' +
           (missing ? '<p class="notice">Algum item saiu do catálogo e foi removido do carrinho.</p>' : '') +
           '<div class="checkout-grid"><div class="cart-lines">' + items.map((i) =>
-            `<article class="cart-line"><div><a href="/produto/${esc(i.slug)}"><strong>${esc(i.product_name)}</strong></a>` +
+            `<article class="cart-line"><a class="cart-thumb" href="/produto/${esc(i.slug)}" tabindex="-1" aria-hidden="true">${thumb({ storage_key: i.storage_key, alt_text: '' })}</a><div><a href="/produto/${esc(i.slug)}"><strong>${esc(i.product_name)}</strong></a>` +
             `<p class="muted">Numeração ${esc(i.size_label)} · ${esc(i.color_label)}</p><p class="price">${esc(brl(i.unit_price_cents))}</p></div>` +
             `<form method="post" action="/carrinho/atualizar" class="qty-form"><input type="hidden" name="sku" value="${esc(i.sku)}">` +
             `<label>Qtd. <input type="number" name="quantidade" min="0" max="${MAX_QTY}" value="${i.quantity}" inputmode="numeric"></label>` +
@@ -339,11 +344,12 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   };
   const field = (name, label, b, extra = '') => `<label>${label}<input name="${name}" value="${esc(b?.[name] ?? '')}" ${extra}></label>`;
   function checkoutForm(res, { items, subtotal, buyer = {}, errors = [], attempt, validity = freshValidity() }) {
+    const chosen = shipping.find((o) => o.id === buyer.frete) ?? shipping[0];
     render(res, {
       title: 'Finalizar compra', description: 'Dados para entrega e pagamento via Pix.',
       body: '<section class="wrap block checkout-page"><h1 class="page-title">Finalizar compra</h1>' +
         (errors.length ? `<div class="notice notice--error" role="alert"><strong>Confira os dados:</strong><ul>${errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>` : '') +
-        '<div class="checkout-grid"><form method="post" action="/finalizar" class="checkout-form">' +
+        `<div class="checkout-grid checkout-grid--finalizar"><form method="post" action="/finalizar" class="checkout-form" data-subtotal="${subtotal}">` +
         `<input type="hidden" name="tentativa" value="${esc(attempt)}"><input type="hidden" name="validade" value="${esc(validity)}">` +
         '<fieldset><legend>Seus dados</legend>' +
         field('nome', 'Nome completo', buyer, 'required maxlength="120" autocomplete="name"') +
@@ -351,7 +357,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         field('telefone', 'Celular com DDD', buyer, 'type="tel" required maxlength="20" autocomplete="tel-national" inputmode="tel"') +
         field('cpf', 'CPF', buyer, 'required maxlength="14" inputmode="numeric"') + '</fieldset>' +
         '<fieldset><legend>Endereço de entrega</legend>' +
-        field('cep', 'CEP', buyer, 'required maxlength="9" inputmode="numeric" autocomplete="postal-code"') +
+        field('cep', 'CEP', buyer, 'placeholder="Digite o CEP e o endereço se preenche" required maxlength="9" inputmode="numeric" autocomplete="postal-code"') +
         field('rua', 'Rua', buyer, 'required maxlength="160" autocomplete="address-line1"') +
         field('numero', 'Número', buyer, 'required maxlength="20"') +
         field('complemento', 'Complemento (opcional)', buyer, 'maxlength="80" autocomplete="address-line2"') +
@@ -359,13 +365,29 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         field('cidade', 'Cidade', buyer, 'required maxlength="80" autocomplete="address-level2"') +
         `<label>Estado<select name="uf" required><option value="">Escolha</option>${UFS.map((u) => `<option${buyer.uf === u ? ' selected' : ''}>${u}</option>`).join('')}</select></label></fieldset>` +
         '<fieldset class="shipping-choice"><legend>Entrega</legend>' + shipping.map((o) =>
-          `<label class="check"><input type="radio" name="frete" value="${esc(o.id)}"${(buyer.frete ?? shipping[0].id) === o.id ? ' checked' : ''} required><span><strong>${esc(o.name)}</strong> — ${esc(price(o.cents))} · entrega em até ${o.days} dias<br><small>Total: ${esc(brl(subtotal + o.cents))}</small></span></label>`).join('') + '</fieldset>' +
+          `<label class="check"><input type="radio" name="frete" value="${esc(o.id)}" data-cents="${o.cents}" data-name="${esc(o.name)}"${(buyer.frete ?? shipping[0].id) === o.id ? ' checked' : ''} required><span><strong>${esc(o.name)}</strong> — ${esc(price(o.cents))} · entrega em até ${o.days} dias<br><small>Total: ${esc(brl(subtotal + o.cents))}</small></span></label>`).join('') + '</fieldset>' +
         '<fieldset><legend>Pagamento</legend><p>Pix — o QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.</p></fieldset>' +
         `<label class="check"><input type="checkbox" name="aceite"${buyer.aceite ? ' checked' : ''} required><span>Li e aceito os <a href="/termos" target="_blank">Termos de Uso</a> e a <a href="/trocas-e-devolucoes" target="_blank">Política de Trocas</a>.</span></label>` +
         '<p class="muted">Seus dados são usados para entrega, emissão da cobrança e atendimento, conforme a <a href="/privacidade" target="_blank">Política de Privacidade</a>.</p>' +
-        '<button class="button button--primary">Gerar Pix</button></form>' + summary(items, subtotal) + '</div></section>',
+        `<p class="pay-total">Total a pagar <strong data-checkout-total>${esc(brl(subtotal + chosen.cents))}</strong></p>` +
+        '<button class="button button--primary">Gerar Pix</button></form>' + summary(items, subtotal, chosen) + '</div></section>',
     }, errors.length ? 422 : 200);
   }
+
+  // CEP → endereço, consultado pelo servidor (o navegador não fala com terceiros). Só preenche campos vazios.
+  router.get('/cep/:cep', limiter(30), async (req, res) => {
+    const cep = digits(req.params.cep);
+    if (cep.length !== 8) return res.status(400).json({ erro: true });
+    try {
+      const r = await fetchImpl(`https://viacep.com.br/ws/${cep}/json/`, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(4000) });
+      const d = r.ok ? await r.json() : null;
+      if (!d || d.erro) return res.status(404).json({ erro: true });
+      const uf = String(d.uf ?? '').toUpperCase();
+      res.set('Cache-Control', 'public, max-age=86400').json({
+        rua: text(d.logradouro, 160), bairro: text(d.bairro, 80), cidade: text(d.localidade, 80), uf: UFS.includes(uf) ? uf : '',
+      });
+    } catch { res.status(502).json({ erro: true }); }
+  });
 
   router.get('/finalizar', async (req, res, next) => {
     try {
