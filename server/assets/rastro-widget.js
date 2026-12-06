@@ -30,20 +30,6 @@
       else if (check > 24) { clearInterval(timer); showFallback(); }
     }, 500);
   }
-  // O widget da Rastrocode monta a URL da consulta com http://, que o navegador bloqueia
-  // numa página https (conteúdo misto). Reescreve só chamadas a esse host para https.
-  var trackerHost = '';
-  try { trackerHost = new URL(src, location.href).host; } catch (error) { trackerHost = ''; }
-  if (trackerHost && window.fetch && !window.fetch.scHttps) {
-    var originalFetch = window.fetch;
-    var insecure = 'http://' + trackerHost + '/';
-    window.fetch = function (input, init) {
-      if (typeof input === 'string' && input.indexOf(insecure) === 0) input = 'https://' + input.slice(7);
-      return originalFetch.call(this, input, init);
-    };
-    window.fetch.scHttps = true;
-  }
-
   function load() {
     var script = document.createElement('script');
     script.src = src;

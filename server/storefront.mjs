@@ -203,9 +203,10 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
     const trackerPage = body.includes('data-widget-src');
     const trackerOrigin = trackerPage ? new URL(rastrocode.widgetSrc ?? rastrocode.baseUrl).origin : null;
     const scriptSrc = ["'self'", hashes, trackerOrigin].filter(Boolean).join(' ');
-    // O widget da Rastrocode chama a API por http://; o Chrome confere a CSP antes do upgrade-insecure-requests,
-    // então o mesmo host em http também é liberado (a requisição em si sai como https).
-    const connectSrc = ["'self'", analyticsOrigins, trackerOrigin, trackerOrigin?.replace(/^https:/, 'http:')].filter(Boolean).join(' ');
+    // Atenção (auditoria 06/12/2026): o widget da Rastrocode GERA a linha do tempo no navegador
+    // (horários pseudoaleatórios e eventos calculados por prazo), não mostra movimentações reais.
+    // Não liberar contornos para ele funcionar; ver docs/AUDITORIA.md.
+    const connectSrc = ["'self'", analyticsOrigins, trackerOrigin].filter(Boolean).join(' ');
     res.status(status).set({
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'same-origin',
