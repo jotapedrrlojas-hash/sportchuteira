@@ -1,10 +1,11 @@
+import {loja} from './conexao.js'
 export function ferramentas(box){
  box.innerHTML='<h2>Ferramentas</h2><form class="panel" id="utm"><h3>Link de campanha</h3><label>Página da loja<input type="url" name="destino" required></label><label>Origem<input name="origem" required maxlength="100"></label><label>Mídia<input name="meio" required maxlength="100"></label><label>Campanha<input name="campanha" required maxlength="120"></label><button>Gerar link</button><output></output></form><form class="panel" id="margem"><h3>Estimativa de margem por unidade</h3><label>Preço de venda (R$)<input name="preco" type="number" min="0.01" step="0.01" required></label><label>Custo do produto (R$)<input name="custo" type="number" min="0" step="0.01" required></label><label>Outras despesas por unidade (R$)<input name="despesas" type="number" min="0" step="0.01" required></label><button>Calcular estimativa</button><output></output></form>';
- const utm=box.querySelector('#utm');utm.destino.value=location.origin+'/';
+ const utm=box.querySelector('#utm');utm.destino.value=loja+'/';
  utm.onsubmit=e=>{
   e.preventDefault();
   const url=new URL(utm.destino.value),out=utm.querySelector('output');
-  if(url.origin!==location.origin||url.username||url.password){out.textContent='Use uma página desta loja.';return}
+  if(url.origin!==loja||url.username||url.password){out.textContent='Use uma página desta loja.';return}
   for(const [k,v] of [['utm_source',utm.origem.value],['utm_medium',utm.meio.value],['utm_campaign',utm.campanha.value]])url.searchParams.set(k,v.trim());
   const link=document.createElement('a');link.href=url.href;link.textContent=url.href;out.replaceChildren(link);
  };

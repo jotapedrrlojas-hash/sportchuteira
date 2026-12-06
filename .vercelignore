@@ -3,7 +3,6 @@
 .env.*
 !.env.example
 previa/
-admin-web/
 rastrear-pedido/
 tests/
 docs/

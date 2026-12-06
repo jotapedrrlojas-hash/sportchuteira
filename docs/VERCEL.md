@@ -30,5 +30,8 @@ Aplicar no Supabase (SQL Editor, na ordem) as migrations de `db/migrations/` que
 ## Limitações conhecidas
 - O limite de tentativas de login/cotação fica na memória de cada instância; na Vercel ele é mais fraco que num servidor único.
 - A **prévia local** (`previa/`, carrinho e checkout simulados, painel com upload em disco) não roda na Vercel: ela grava arquivos e a Vercel não tem disco permanente.
-- O painel estático `admin-web/` não é publicado por este projeto (ele também usa `/admin`). Para publicá-lo, crie um segundo projeto Vercel com Root Directory = `admin-web`.
 - Deploys de pré-visualização (`*-git-*.vercel.app`) têm outro endereço; o login do `/admin` só funciona no endereço igual a `APP_ORIGIN`.
+
+## Domínios
+- **Loja** (este projeto): `sportschuteiras.com` como principal; `www.sportschuteiras.com` e `sportschuteiras.online` redirecionam para ele. Depois de ativar, `APP_ORIGIN=https://sportschuteiras.com` e Redeploy. Atualize também a URL do webhook na Paradise.
+- **Painel** (`admin-web/`): segundo projeto Vercel, importando o mesmo repositório com **Root Directory = `admin-web`** e domínio `sportschuteiras.org`. `admin-web/vercel.json` redireciona `/` para `/admin`, serve os arquivos em `/admin/*` e envia cabeçalhos de segurança (noindex, sem cache, CSP, sem iframe). O endereço da loja usado pelo painel ("Ver loja" e links de campanha) fica em `admin-web/conexao.js` (`loja`).
