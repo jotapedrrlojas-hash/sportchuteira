@@ -39,7 +39,7 @@ Aplicar no Supabase (SQL Editor, na ordem) as migrations de `db/migrations/` que
 ## Checkout Pix (Paradise)
 O carrinho, a finalização e o Pix ligam sozinhos quando **tudo** abaixo estiver pronto; até lá a loja mostra só o catálogo e o log diz `Checkout desligado: ...`.
 1. Supabase → SQL Editor: rodar `db/checkout-supabase.sql` (pode rodar mais de uma vez). A última consulta deve mostrar três `true`.
-2. Vercel (projeto da loja): `PARADISE_API_KEY`, `PARADISE_API_BASE_URL`, `PARADISE_STORE_ID`, `PARADISE_WEBHOOK_TOKEN`, `CHECKOUT_SHIPPING_CENTS` (centavos; 0 = grátis) e `APP_ORIGIN` HTTPS. Redeploy.
+2. Vercel (projeto da loja): `PARADISE_API_KEY`, `PARADISE_API_BASE_URL`, `PARADISE_STORE_ID`, `PARADISE_WEBHOOK_TOKEN`, `CHECKOUT_ENABLED=true` e `APP_ORIGIN` HTTPS. Redeploy.
 3. Paradise → Webhooks: `https://www.sportschuteiras.com/webhooks/paradise/<PARADISE_WEBHOOK_TOKEN>` (com www), eventos Venda Aprovada/Pendente/Reembolsada.
 4. Fazer uma compra real de valor baixo e conferir: QR Code aparece, pagamento confirma sozinho, pedido aparece no painel como confirmado.
 

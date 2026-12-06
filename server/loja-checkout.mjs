@@ -17,6 +17,7 @@ import { orderAssemblyRepository, OrderAssemblyError } from './order-assembly.mj
 import { decideVerifiedPixEvent } from './pix-state.mjs';
 import { createParadiseClient, ParadiseError } from './paradise.mjs';
 import { esc, brl } from './store-markup.mjs';
+import { shippingOptions } from './store-config.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SKU = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -30,10 +31,10 @@ const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, ma
 
 /** Configuração a partir do ambiente. Retorna { error } quando algo obrigatório falta. */
 export function checkoutSettings(env = process.env, { fetchImpl } = {}) {
-  const missing = ['PARADISE_API_KEY', 'PARADISE_API_BASE_URL', 'PARADISE_STORE_ID', 'PARADISE_WEBHOOK_TOKEN', 'CHECKOUT_SHIPPING_CENTS', 'APP_ORIGIN']
+  const missing = ['PARADISE_API_KEY', 'PARADISE_API_BASE_URL', 'PARADISE_STORE_ID', 'PARADISE_WEBHOOK_TOKEN', 'CHECKOUT_ENABLED', 'APP_ORIGIN']
     .filter((k) => !env[k]);
   if (missing.length) return { error: 'faltam ' + missing.join(', ') };
-  if (!/^(0|[1-9][0-9]{0,6})$/.test(env.CHECKOUT_SHIPPING_CENTS)) return { error: 'CHECKOUT_SHIPPING_CENTS deve ser um número inteiro de centavos (0 = frete grátis)' };
+  if (env.CHECKOUT_ENABLED !== 'true') return { error: 'CHECKOUT_ENABLED não é true' };
   if (env.PARADISE_WEBHOOK_TOKEN.length < 32) return { error: 'PARADISE_WEBHOOK_TOKEN precisa de 32+ caracteres' };
   const origin = new URL(env.APP_ORIGIN);
   if (origin.protocol !== 'https:') return { error: 'APP_ORIGIN precisa ser HTTPS para receber o aviso da Paradise' };
@@ -44,7 +45,6 @@ export function checkoutSettings(env = process.env, { fetchImpl } = {}) {
   if (!client) return { error: 'PARADISE_API_KEY inválida' };
   return {
     client,
-    shippingCents: Number(env.CHECKOUT_SHIPPING_CENTS),
     origin: origin.origin,
     webhookToken: env.PARADISE_WEBHOOK_TOKEN,
   };
@@ -131,12 +131,12 @@ export function parseBuyer(body = {}) {
  * @param {object} o
  * @param o.db           pg.Pool (ou PGlite nos testes)
  * @param o.client       cliente Paradise (createParadiseClient)
- * @param o.shippingCents frete fixo em centavos (0 = grátis)
+ * @param o.shipping     opções de frete [{ id, name, cents, days }] (padrão: store-config)
  * @param o.origin       origem pública HTTPS da loja (APP_ORIGIN)
  * @param o.webhookToken token secreto da URL do webhook
  * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
  */
-export function createLojaCheckout({ db, client, shippingCents, origin, webhookToken, render, now = () => new Date(), log = console.error }) {
+export function createLojaCheckout({ db, client, shipping = shippingOptions, origin, webhookToken, render, now = () => new Date(), log = console.error }) {
   const assembly = orderAssemblyRepository(db);
   const secure = origin.startsWith('https:');
   const cookie = (res, name, value, maxAge) => res.append('Set-Cookie',
@@ -147,7 +147,8 @@ export function createLojaCheckout({ db, client, shippingCents, origin, webhookT
     return scope.toLowerCase();
   };
   const postback = `${origin}/webhooks/paradise/${webhookToken}`;
-  const shippingLabel = shippingCents === 0 ? 'Grátis' : brl(shippingCents);
+  const price = (cents) => cents === 0 ? 'Grátis' : brl(cents);
+  const optionByCents = (cents) => shipping.find((o) => o.cents === cents);
 
   async function priced(lines) {
     if (!lines.size) return { items: [], subtotal: 0 };
@@ -270,10 +271,11 @@ export function createLojaCheckout({ db, client, shippingCents, origin, webhookT
     res.redirect(303, '/carrinho');
   });
 
-  const summary = (items, subtotal) => '<aside class="checkout-summary"><h2>Resumo</h2><ul class="summary-lines">' +
+  const summary = (items, subtotal, option = null) => '<aside class="checkout-summary"><h2>Resumo</h2><ul class="summary-lines">' +
     items.map((i) => `<li><span>${esc(i.product_name)} <small>nº ${esc(i.size_label)} · ${i.quantity}×</small></span><b>${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`).join('') +
-    `</ul><dl class="totals"><div><dt>Subtotal</dt><dd>${esc(brl(subtotal))}</dd></div><div><dt>Frete</dt><dd>${esc(shippingLabel)}</dd></div>` +
-    `<div class="total"><dt>Total</dt><dd>${esc(brl(subtotal + shippingCents))}</dd></div></dl></aside>`;
+    `</ul><dl class="totals"><div><dt>Subtotal</dt><dd>${esc(brl(subtotal))}</dd></div>${option ? `<div><dt>${esc(option.name)}</dt><dd>${esc(price(option.cents))}</dd></div>` : `<div><dt>Frete</dt><dd>${esc(shipping.map((o) => price(o.cents)).join(' ou '))}</dd></div>`}` +
+    `<div class="total"><dt>Total${option ? '' : ' sem frete'}</dt><dd>${esc(brl(subtotal + (option?.cents ?? 0)))}</dd></div></dl>` +
+    (option ? '' : `<p class="muted">${shipping.map((o) => `${esc(o.name)}: entrega em até ${o.days} dias${o.cents ? ' (' + esc(brl(o.cents)) + ')' : ''}`).join('. ')}. Escolha na finalização.</p>`) + '</aside>';
 
   router.get('/carrinho', async (req, res, next) => {
     try {
@@ -324,6 +326,8 @@ export function createLojaCheckout({ db, client, shippingCents, origin, webhookT
         field('bairro', 'Bairro', buyer, 'required maxlength="80"') +
         field('cidade', 'Cidade', buyer, 'required maxlength="80" autocomplete="address-level2"') +
         `<label>Estado<select name="uf" required><option value="">Escolha</option>${UFS.map((u) => `<option${buyer.uf === u ? ' selected' : ''}>${u}</option>`).join('')}</select></label></fieldset>` +
+        '<fieldset class="shipping-choice"><legend>Entrega</legend>' + shipping.map((o) =>
+          `<label class="check"><input type="radio" name="frete" value="${esc(o.id)}"${(buyer.frete ?? shipping[0].id) === o.id ? ' checked' : ''} required><span><strong>${esc(o.name)}</strong> — ${esc(price(o.cents))} · entrega em até ${o.days} dias<br><small>Total: ${esc(brl(subtotal + o.cents))}</small></span></label>`).join('') + '</fieldset>' +
         '<fieldset><legend>Pagamento</legend><p>Pix — o QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.</p></fieldset>' +
         `<label class="check"><input type="checkbox" name="aceite"${buyer.aceite ? ' checked' : ''} required><span>Li e aceito os <a href="/termos" target="_blank">Termos de Uso</a> e a <a href="/trocas-e-devolucoes" target="_blank">Política de Trocas</a>.</span></label>` +
         '<p class="muted">Seus dados são usados para entrega, emissão da cobrança e atendimento, conforme a <a href="/privacidade" target="_blank">Política de Privacidade</a>.</p>' +
@@ -349,10 +353,13 @@ export function createLojaCheckout({ db, client, shippingCents, origin, webhookT
       let validity = keptValidity(req.body.validade);
       if (!validity) { validity = freshValidity(); attempt = randomUUID(); }
       const { buyer, errors } = parseBuyer(req.body);
+      const option = shipping.find((o) => o.id === req.body.frete);
+      buyer.frete = option?.id;
+      if (!option) errors.push('Escolha o tipo de entrega.');
       if (errors.length) return checkoutForm(res, { items, subtotal, buyer: { ...buyer, cpf: '' }, errors, attempt, validity });
       const quote = () => ({
         items: items.map((i) => ({ sku: i.sku, quantity: i.quantity, unitPriceCents: i.unit_price_cents })),
-        shipping: { offerId: 'frete-fixo', costCents: shippingCents, expiresAt: validity },
+        shipping: { offerId: option.id, costCents: option.cents, expiresAt: validity },
       });
       let order;
       for (let tries = 0; !order; tries++) {
@@ -416,11 +423,11 @@ export function createLojaCheckout({ db, client, shippingCents, origin, webhookT
       const paid = o.pay?.status === 'paid' && ['confirmed', 'preparing', 'shipped', 'in_transit', 'delivered'].includes(o.status);
       const pending = o.status === 'awaiting_payment' && o.pay?.status === 'pending' && new Date(o.pay.expires_at) > now();
       const lines = '<ul class="summary-lines">' + o.items.map((i) => `<li><span>${esc(i.name)} <small>nº ${esc(i.size)} · ${i.quantity}×</small></span><b>${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`).join('') + '</ul>' +
-        `<dl class="totals"><div><dt>Frete</dt><dd>${o.shipping_cents ? esc(brl(o.shipping_cents)) : 'Grátis'}</dd></div><div class="total"><dt>Total</dt><dd>${esc(brl(o.total_cents))}</dd></div></dl>`;
+        `<dl class="totals"><div><dt>${esc(optionByCents(o.shipping_cents)?.name ?? 'Frete')}</dt><dd>${esc(price(o.shipping_cents))}</dd></div><div class="total"><dt>Total</dt><dd>${esc(brl(o.total_cents))}</dd></div></dl>`;
       let main;
       if (paid) {
         main = '<div class="pix-box pix-box--ok"><h2>Pagamento confirmado ✓</h2><p>Recebemos seu Pix. Agora separamos e enviamos seu pedido.</p>' +
-          '<p>Prazo estimado de entrega após a confirmação: consulte <a href="/entrega">Entrega e envio</a>. Acompanhe pelo <a href="/rastrear-pedido">rastreio</a> quando o envio for registrado.</p></div>';
+          (optionByCents(o.shipping_cents) ? `<p>${esc(optionByCents(o.shipping_cents).name)}: entrega em até ${optionByCents(o.shipping_cents).days} dias após a confirmação do pagamento.</p>` : '') + '<p>Veja <a href="/entrega">Entrega e envio</a>. Acompanhe pelo <a href="/rastrear-pedido">rastreio</a> quando o envio for registrado.</p></div>';
       } else if (pending && o.pay.pix_code) {
         main = '<div class="pix-box"><h2>Pague com Pix</h2><p>Abra o app do seu banco, escolha Pix e leia o QR Code ou use o código copia e cola.</p>' +
           (o.pay.pix_qr_data_uri?.startsWith('data:image/png;base64,') ? `<img class="pix-qr" src="${esc(o.pay.pix_qr_data_uri)}" alt="QR Code Pix do pedido ${esc(o.order_number)}" width="240" height="240">` : '') +

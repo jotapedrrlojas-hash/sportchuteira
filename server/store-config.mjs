@@ -57,11 +57,17 @@ export const publicOrigin = (() => {
   } catch { return null; }
 })();
 
+/** Opções de frete informadas pela operação em 06/12/2026. Prazos contados após a confirmação do pagamento. */
+export const shippingOptions = Object.freeze([
+  Object.freeze({ id: 'gratis', name: 'Frete grátis', cents: 0, days: 10 }),
+  Object.freeze({ id: 'expresso', name: 'Frete expresso', cents: 3000, days: 3 }),
+]);
+
 export const site = {
   name: 'SportsChuteiras',
   slogan: 'O futebol começa nos seus pés.',
   description: 'Chuteiras de campo, society, futsal e trava mista para quem leva o jogo a sério.',
-  deliveryEstimate: env('DELIVERY_ESTIMATE') || '6 a 12 dias úteis',
+  deliveryEstimate: env('DELIVERY_ESTIMATE') || 'até 10 dias (frete grátis) ou até 3 dias (frete expresso)',
   whatsapp: whatsappNumber(process.env.WHATSAPP_NUMBER),
   email: email || null,
   company: {

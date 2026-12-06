@@ -56,7 +56,7 @@ async function setup() {
   const app = express();
   app.use(createParadiseWebhook({ client, token, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id) }));
   app.use(createStorefront({ db, checkout: ({ render }) => (loja = createLojaCheckout({
-    db, client, shippingCents: 1990, origin, webhookToken: token, render, now: () => clock, log: (...a) => logs.push(a) })) }));
+    db, client, origin, webhookToken: token, render, now: () => clock, log: (...a) => logs.push(a) })) }));
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const jar = new Map();
@@ -86,10 +86,10 @@ test('helpers: CPF, buyer form and cart cookie are validated', () => {
   assert.deepEqual([...parseCart('SC-a*2~bad sku*1~SC-b*99~SC-c*1')], [['SC-a', 2], ['SC-c', 1]]);
   assert.match(checkoutSettings({}).error, /PARADISE_API_KEY/);
   assert.match(checkoutSettings({ PARADISE_API_KEY: 'k'.repeat(40), PARADISE_API_BASE_URL: 'https://g.example.test', PARADISE_STORE_ID: '1',
-    PARADISE_WEBHOOK_TOKEN: token, CHECKOUT_SHIPPING_CENTS: '19,90', APP_ORIGIN: origin }).error, /CENTAVOS|centavos/);
+    PARADISE_WEBHOOK_TOKEN: token, CHECKOUT_ENABLED: 'sim', APP_ORIGIN: origin }).error, /CHECKOUT_ENABLED/);
   const ok = checkoutSettings({ PARADISE_API_KEY: 'k'.repeat(40), PARADISE_API_BASE_URL: 'https://g.example.test', PARADISE_STORE_ID: '1',
-    PARADISE_WEBHOOK_TOKEN: token, CHECKOUT_SHIPPING_CENTS: '0', APP_ORIGIN: origin });
-  assert.equal(ok.shippingCents, 0);
+    PARADISE_WEBHOOK_TOKEN: token, CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin });
+  assert.equal(ok.error, undefined);
   assert.equal(ok.origin, origin);
 });
 
@@ -112,15 +112,18 @@ test('cart → checkout → Pix → verified payment confirms the order once', a
 
   const cart = await s.request('/carrinho');
   assert.match(cart.html, /Numeração 40/);
-  assert.match(cart.html, /R\$\s?317,90/, '2 × 149,00 + frete 19,90');
+  assert.match(cart.html, /R\$\s?298,00/, '2 × 149,00');
+  assert.match(cart.html, /Frete expresso: entrega em até 3 dias \(R\$\s?30,00\)/);
 
   const checkout = await s.request('/finalizar');
   assert.ok(s.jar.has('sc_ck'), 'checkout scope cookie');
   const attempt = /name="tentativa" value="([^"]+)"/.exec(checkout.html)[1];
   const validade = /name="validade" value="([^"]+)"/.exec(checkout.html)[1];
   const buyer = { tentativa: attempt, validade, nome: 'Cliente Teste', email: 'cliente@example.test', telefone: '(11) 90000-0000', cpf,
-    cep: '01001-000', rua: 'Praça da Sé', numero: '1', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP', aceite: 'on' };
+    cep: '01001-000', rua: 'Praça da Sé', numero: '1', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP', aceite: 'on', frete: 'expresso' };
 
+  const noShipping = await s.request('/finalizar', { method: 'POST', form: { ...buyer, frete: 'teletransporte' } });
+  assert.match(noShipping.html, /Escolha o tipo de entrega/);
   const invalid = await s.request('/finalizar', { method: 'POST', form: { ...buyer, cpf: '123' } });
   assert.equal(invalid.res.status, 422);
   assert.match(invalid.html, /CPF válido/);
@@ -133,7 +136,7 @@ test('cart → checkout → Pix → verified payment confirms the order once', a
   const orderId = orderPath.split('/').pop();
   assert.ok(!s.jar.has('sc_cart'), 'cart is cleared after the order');
   const create = s.paradise.calls.find((c) => c.path === '/api/v1/transaction');
-  assert.equal(create.body.amount, 31790);
+  assert.equal(create.body.amount, 32800, '298,00 + expresso 30,00');
   assert.equal(create.body.reference, orderId);
   assert.equal(create.body.customer.document, '52998224725');
   assert.equal(create.body.postback_url, `${origin}/webhooks/paradise/${token}`);
@@ -156,7 +159,7 @@ test('cart → checkout → Pix → verified payment confirms the order once', a
   assert.equal(stranger.res.status, 404, 'only the browser that placed the order can see it');
 
   // Webhook falso dizendo "aprovado": a API ainda diz pendente → nada muda.
-  const forged = await s.request('/webhooks/paradise/' + token, { method: 'POST', json: { external_id: orderId, status: 'approved', amount: 31790 } });
+  const forged = await s.request('/webhooks/paradise/' + token, { method: 'POST', json: { external_id: orderId, status: 'approved', amount: 32800 } });
   assert.equal(forged.res.status, 200);
   assert.equal((await s.db.query('SELECT status FROM sports.orders WHERE id = $1', [orderId])).rows[0].status, 'awaiting_payment');
 
@@ -171,6 +174,7 @@ test('cart → checkout → Pix → verified payment confirms the order once', a
 
   const paid = await s.request(orderPath);
   assert.match(paid.html, /Pagamento confirmado/);
+  assert.match(paid.html, /Frete expresso: entrega em até 3 dias/);
   assert.match(paid.html, /data-analytics-event="purchase"/);
 });
 
@@ -182,7 +186,7 @@ test('order page checks Paradise itself (no webhook needed) and never trusts a w
   const attempt = /name="tentativa" value="([^"]+)"/.exec(checkout.html)[1];
   const validade = /name="validade" value="([^"]+)"/.exec(checkout.html)[1];
   const done = await s.request('/finalizar', { method: 'POST', form: { tentativa: attempt, validade, nome: 'Cliente Teste', email: 'c@example.test',
-    telefone: '11900000000', cpf, cep: '01001000', rua: 'Rua A', numero: '10', bairro: 'Centro', cidade: 'São Paulo', uf: 'SP', aceite: 'on' } });
+    telefone: '11900000000', cpf, cep: '01001000', rua: 'Rua A', numero: '10', bairro: 'Centro', cidade: 'São Paulo', uf: 'SP', aceite: 'on', frete: 'gratis' } });
   const orderPath = done.res.headers.get('location');
   const orderId = orderPath.split('/').pop();
 
@@ -191,7 +195,7 @@ test('order page checks Paradise itself (no webhook needed) and never trusts a w
   assert.match(tampered.html, /Pague com Pix/, 'amount mismatch is not accepted');
   assert.ok(s.logs.some((l) => l[1] === 'amount-mismatch'));
 
-  Object.assign(s.paradise.charges.get(orderId), { amount: 16890, updated_at: '2026-12-06 10:04:30' });
+  Object.assign(s.paradise.charges.get(orderId), { amount: 14900, updated_at: '2026-12-06 10:04:30' });
   const ok = await s.request(orderPath);
   assert.match(ok.html, /Pagamento confirmado/);
 });
@@ -204,7 +208,7 @@ test('expired Pix lets the buyer rebuild the cart from the order', async (t) => 
   const attempt = /name="tentativa" value="([^"]+)"/.exec(checkout.html)[1];
   const validade = /name="validade" value="([^"]+)"/.exec(checkout.html)[1];
   const done = await s.request('/finalizar', { method: 'POST', form: { tentativa: attempt, validade, nome: 'Cliente Teste', email: 'c@example.test',
-    telefone: '11900000000', cpf, cep: '01001000', rua: 'Rua A', numero: '10', bairro: 'Centro', cidade: 'São Paulo', uf: 'SP', aceite: 'on' } });
+    telefone: '11900000000', cpf, cep: '01001000', rua: 'Rua A', numero: '10', bairro: 'Centro', cidade: 'São Paulo', uf: 'SP', aceite: 'on', frete: 'gratis' } });
   const orderPath = done.res.headers.get('location');
   Object.assign(s.paradise.charges.get(orderPath.split('/').pop()), { status: 'failed' });
   s.setClock(new Date('2026-12-07T05:00:00.000Z'));

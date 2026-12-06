@@ -5,7 +5,7 @@ import {
   brl, esc, icon, imageFor, mediaBase, pageLayout, productCard, emptyState, favicon, guideBody,
   categoryGuide, categoryLink, route, benefitsStrip, categorySample, inlineScriptHashes, brandStatement, trustGrid, withSeo, siteJsonLd, productJsonLd, robotsTxt, sitemapXml, staticSitemapPaths,
 } from './store-markup.mjs';
-import { site, needsConsent, hasAnalytics, analytics, rastrocode, whatsappLink, publicOrigin } from './store-config.mjs';
+import { shippingOptions, site, needsConsent, hasAnalytics, analytics, rastrocode, whatsappLink, publicOrigin } from './store-config.mjs';
 import { registerStorePages, storePageSlugs } from './store-pages.mjs';
 
 const css = readFileSync(new URL('./assets/store.css', import.meta.url), 'utf8');
@@ -134,7 +134,7 @@ function buyForm(p, variants, ui) {
       `<option value="${esc(v.size + '|' + v.color)}">${esc(v.size)}${new Set(options.map((o) => o.color)).size > 1 ? ' · ' + esc(v.color) : ''} — ${esc(brl(v.sale ?? v.price))}</option>`).join('')}</select></label>` +
     '<label>Quantidade<input type="number" name="quantidade" min="1" max="10" value="1" inputmode="numeric"></label>' +
     '<button class="button button--primary">Adicionar ao carrinho</button>' +
-    '<p class="muted">Pagamento via Pix. Prazo estimado de ' + esc(site.deliveryEstimate) + ' após a confirmação.</p></form>';
+    '<p class="muted">Pagamento via Pix. ' + shippingOptions.map((o) => `${esc(o.name)}: entrega em até ${o.days} dias${o.cents ? ' (' + esc(brl(o.cents)) + ')' : ''}`).join(' · ') + ', após a confirmação do pagamento.</p></form>';
 }
 
 function product(p, base, ui = {}) {

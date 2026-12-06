@@ -13,7 +13,7 @@ Atualizado em 05/12/2026. Nada abaixo foi preenchido com dados inventados: enqua
 | E-mail oficial | `COMPANY_EMAIL` | Contato mostra só o WhatsApp/horário |
 | Encarregado de dados (LGPD) | `DPO_EMAIL` | Privacidade orienta usar o canal de atendimento |
 | Horário de atendimento | `SUPPORT_HOURS` | Usa "Segunda a sexta, das 9h às 18h" — **confirme ou altere** |
-| Prazo de entrega | `DELIVERY_ESTIMATE` | Usa "6 a 12 dias úteis" (informado pela operação) |
+| Prazo de entrega | `DELIVERY_ESTIMATE` | Usa "até 10 dias (frete grátis) ou até 3 dias (frete expresso)" (informado pela operação em 06/12/2026) |
 | Redes sociais | `SOCIAL_INSTAGRAM_URL`, `SOCIAL_TIKTOK_URL` | Bloco não aparece no rodapé |
 | Meta Pixel / TikTok Pixel / GA4 | `META_PIXEL_ID`, `TIKTOK_PIXEL_ID`, `GA4_MEASUREMENT_ID` | Nenhuma medição e nenhum aviso de cookies |
 | Rastrocode (nova chave) | `RASTROCODE_API_KEY` | Envio de pedidos desativado (`not_configured`) |

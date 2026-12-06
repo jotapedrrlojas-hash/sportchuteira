@@ -1,7 +1,7 @@
 /**
  * Páginas institucionais, FAQ, contato e rastreamento.
  * Os textos são operacionais: usam apenas fatos confirmados da operação
- * (estoque próprio, fornecedores nacionais, prazo de 6 a 12 dias úteis) e
+ * (estoque próprio, fornecedores nacionais, frete grátis em até 10 dias ou expresso em até 3 dias) e
  * campos de configuração reais. Dados empresariais ausentes não são inventados.
  */
 import { site, whatsappLink, rastrocode, pendingConfiguration } from './store-config.mjs';
