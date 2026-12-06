@@ -1,20 +1,25 @@
 import {stock} from './pedidos-local.mjs';
-import {header,footer} from './storefront-redesign.mjs';
 import {registerPreviewCheckout} from './finalizacao-ceps.mjs';
+import {pageLayout, brandLockup, icon} from '../server/store-markup.mjs';
 import { randomBytes } from 'node:crypto';
 const brl=n=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(n/100);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const hidden=(n,v)=>'<input type="hidden" name="'+n+'" value="'+esc(v)+'">';
 const qty=n=>'<label>Quantidade <input name="qty" type="number" min="1" max="99" value="'+n+'" required></label>';
-function previewProductForm(p){
-  return '<form class="filters" method="post" action="/carrinho/adicionar"><div class="controls"><input type="hidden" name="slug" value="'+esc(p.slug)+'"><label>Tamanho <select name="size" required><option value="">Selecione</option>'+p.variants.filter(v=>v.available).map(v=>'<option value="'+esc(v.size)+'">'+esc(v.size)+'</option>').join('')+'</select></label><label>Quantidade <input name="qty" type="number" min="1" max="99" value="1" required></label></div><div class="filter-actions"><button type="submit" class="button lime">Adicionar ao carrinho</button></div></form>';
-}
-export function addCartNavigation(source){
-  const anchor='<div class="variants">', end='</nav></div></header>';
-  if(!source.includes(anchor)||!source.includes(end))throw Error('Missing preview form anchor');
-  return source.replace(end,'<a href="/carrinho">Carrinho</a>'+end).replace(anchor,()=>'$'+'{previewProductForm(p)}'+anchor)+'\n'+previewProductForm.toString()+'\n';
-}
-const shell=(body,checkout=false)=>'<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Carrinho e compra de teste | Sports Chuteiras</title><link rel="stylesheet" href="/assets/store.css"><link rel="stylesheet" href="/assets/preview-cart.css"></head><body><a class="skip" href="#conteudo">Ir para o conteúdo</a>'+(checkout?'<header class="checkout-head"><div class="wrap"><a href="/">Sports Chuteiras</a><a href="/carrinho">Voltar ao carrinho</a></div></header>':header())+'<main id="conteudo" class="wrap block flow" tabindex="-1">'+body+'</main>'+(checkout?'':footer())+'</body></html>';
+const CSP="default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+/** Moldura do carrinho (com cabeçalho e rodapé da loja). */
+const shell=body=>pageLayout({
+  title:'Carrinho',
+  description:'Revise os itens do carrinho de teste.',
+  preview:true,
+  cart:{href:'/carrinho',drawer:true,count:''},
+  scripts:['/assets/cart-drawer.js'],
+  body,
+});
+/** Moldura enxuta do checkout: uma saída clara para o carrinho. */
+const checkoutShell=body=>'<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Finalizar compra | SportsChuteiras</title><link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/store.css"></head><body><a class="skip" href="#conteudo">Ir ao conteúdo</a><header class="checkout-head"><div class="wrap">'+brandLockup()+'<a href="/carrinho">← Voltar ao carrinho</a></div></header><main id="conteudo" class="wrap block flow" tabindex="-1">'+body+'</main></body></html>';
+
 export function registerCart(app,express,cards,sizes,integration){
   const data=new Map(cards.map(p=>[p.slug,p])), sessions=new Map(), ttl=10800000;
   function current(req){
@@ -36,14 +41,16 @@ export function registerCart(app,express,cards,sizes,integration){
     const lines=[...(current(req)?.lines.values()??[])].map(({slug,size,quantity,product})=>{
       const p=product??data.get(slug), amount=p.price*quantity;
       total+=amount;
-      return '<article class="preview-cart-item">'+(product?'':'<img src="/preview-media/'+esc(p.storage_key)+'" alt="'+esc(p.alt_text)+'">')+'<div><h2><a href="'+(product?'/catalogo/publicado':'/produto/'+slug)+'">'+esc(p.product_name)+'</a></h2><p>Tamanho '+esc(size)+' · '+esc(p.color)+'</p><p>'+brl(p.price)+' por par · Subtotal: <strong>'+brl(amount)+'</strong></p><form class="preview-cart-controls" action="/carrinho/editar" method="post">'+hidden('slug',slug)+hidden('size',size)+qty(quantity)+'<button class="button" name="op" value="menos" aria-label="Diminuir quantidade"'+(quantity===1?' disabled':'')+'>−</button><button class="button" name="op" value="mais" aria-label="Aumentar quantidade"'+(quantity===99?' disabled':'')+'>+</button><label>Tamanho BR <select name="novoTamanho">'+(product?[size]:sizes).map(n=>'<option value="'+esc(n)+'"'+(n===size?' selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label><button class="button" name="op" value="atualizar">Atualizar</button><button class="button" name="op" value="remover" formnovalidate>Remover</button></form></div></article>';
+      const photo=product?'':'<img src="/preview-media/'+esc(p.storage_key)+'" alt="'+esc(p.alt_text)+'">';
+      const name=esc(p.product_name);
+      return '<article class="preview-cart-item">'+photo+'<div><h2><a href="'+(product?'/catalogo/publicado':'/produto/'+slug)+'">'+name+'</a></h2><p>Tamanho '+esc(size)+' · '+esc(p.color)+'</p><p>'+brl(p.price)+' por par · Subtotal: <strong>'+brl(amount)+'</strong></p><form class="preview-cart-controls" action="/carrinho/editar" method="post">'+hidden('slug',slug)+hidden('size',size)+qty(quantity)+'<button class="button" name="op" value="menos" aria-label="Diminuir quantidade"'+(quantity===1?' disabled':'')+'>−</button><button class="button" name="op" value="mais" aria-label="Aumentar quantidade"'+(quantity===99?' disabled':'')+'>+</button><label>Tamanho BR <select name="novoTamanho">'+(product?[size]:sizes).map(n=>'<option value="'+esc(n)+'"'+(n===size?' selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label><button class="button" name="op" value="atualizar">Atualizar</button><button class="button" name="op" value="remover" formnovalidate>Remover</button></form></div></article>';
     });
-    res.set('Content-Security-Policy',"default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
-    return res.status(status).type('html').send(shell('<p class="kicker">PRÉVIA LOCAL</p><h1 class="page-title">Seu carrinho</h1><p class="notice">Só para teste. Nenhum pedido ou pagamento será enviado.</p>'+'<div data-cart-content>'+(warning?'<p role="alert" class="notice">'+warning+'</p>':'')+(lines.length?'<div class="basket"><section aria-label="Itens do carrinho">'+lines.join('')+'</section><aside class="basket-summary"><h2>Resumo do pedido</h2><p>Produtos <strong>'+brl(total)+'</strong></p><p>Frete <strong>A calcular</strong></p><a class="button lime" href="/carrinho/finalizar">Simular frete e finalizar</a></aside></div>':'<p>Seu carrinho está vazio.</p>')+'<p><a class="back-shopping" href="/catalogo">← Continuar comprando</a></p></div>'));
+    const empty='<div class="empty"><h2>Seu carrinho está vazio</h2><p>Escolha uma chuteira e selecione a numeração para começar.</p><a class="button lime" href="/catalogo">Ver chuteiras</a></div>';
+    res.set('Content-Security-Policy',CSP);
+    return res.status(status).type('html').send(shell('<section class="wrap block flow"><h1 class="page-title">Seu carrinho</h1><p class="notice">Só para teste. Nenhum pedido ou pagamento será enviado.</p>'+'<div data-cart-content>'+(warning?'<p role="alert" class="alert-error">'+warning+'</p>':'')+(lines.length?'<div class="basket"><section aria-label="Itens do carrinho">'+lines.join('')+'</section><aside class="basket-summary"><h2>Resumo do pedido</h2><p>Produtos <strong>'+brl(total)+'</strong></p><p>Frete <strong>A calcular</strong></p><a class="button lime" href="/carrinho/finalizar" data-track-begin-checkout>Simular frete e finalizar '+icon('arrow')+'</a></aside></div>':empty)+'<p class="cart-continue"><a class="back-shopping" href="/catalogo">← Continuar comprando</a></p></div></section>'));
   }
   const origin=(req,res,next)=>req.get('origin')==='http://'+req.get('host')?next():res.sendStatus(403);
   const form=express.urlencoded({extended:false,limit:'2kb',parameterLimit:12});
-  app.get('/assets/preview-cart.css',(_,res)=>res.type('text/css').send('.preview-cart-item{display:grid;grid-template-columns:8rem minmax(0,1fr);gap:1rem;padding-block:1rem;border-bottom:1px solid #888}.preview-cart-item img{width:100%;border-radius:.45rem}.preview-cart-item h2,.preview-cart-item p{margin:.35rem 0}.preview-cart-controls{display:flex;align-items:end;flex-wrap:wrap;gap:.6rem}.preview-cart-controls input{display:block;width:6rem;padding:.5rem;background:#fff;color:#171717;border-radius:.3rem}@media(max-width:550px){.preview-cart-item{grid-template-columns:5rem minmax(0,1fr)}.preview-cart-item h2{font-size:1.05rem}}'));
   app.get('/carrinho/quantidade',(req,res)=>res.json({count:[...(current(req)?.lines.values()??[])].reduce((sum,line)=>sum+line.quantity,0)}));
   app.get('/carrinho',(req,res)=>page(req,res));
   app.post('/carrinho/sku',origin,form,async(req,res)=>{
@@ -59,7 +66,7 @@ export function registerCart(app,express,cards,sizes,integration){
     session.previewQuote=null;
     return res.redirect(303,'/carrinho');
   });
-  registerPreviewCheckout(app,{current,data,shell,origin,form,integration});
+  registerPreviewCheckout(app,{current,data,shell:checkoutShell,origin,form,integration});
   for(const [path,adding] of [['/carrinho/adicionar',true],['/carrinho/editar',false]]){
     app.post(path,origin,form,async(req,res)=>{
       const {slug,size,qty:quantityInput,op}=req.body??{};
@@ -96,4 +103,3 @@ export function registerCart(app,express,cards,sizes,integration){
     });
   }
 }
-

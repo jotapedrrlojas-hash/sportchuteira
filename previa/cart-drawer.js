@@ -45,8 +45,23 @@ if (drawer && window.HTMLDialogElement) {
   refreshCount().catch(() => {});
 }
 
+// Barra fixa de compra: aparece só quando o botão real sai da tela.
+const buy = document.querySelector('.buy');
+const buybar = document.querySelector('.buybar');
+if (buy && buybar) {
+  let ticking = false;
+  const sync = () => {
+    ticking = false;
+    document.body.classList.toggle('buybar-on', buy.getBoundingClientRect().top > innerHeight);
+  };
+  addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(sync); } }, { passive: true });
+  addEventListener('resize', sync, { passive: true });
+  sync();
+}
+
+// No desktop o painel de filtros fica sempre visível; no celular começa recolhido.
 const filters = document.querySelector('.filter-panel');
-if (filters && matchMedia('(min-width: 921px)').matches) filters.open = true;
+if (filters && matchMedia('(max-width: 899px)').matches) filters.open = false;
 
 const searchBox=document.querySelector('.header-search input');
 const choices=document.querySelector('#sugestoes-busca');

@@ -1,9 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 
-const folder = join(process.env.LOCALAPPDATA || homedir(), 'SportsChuteirasPrevia3002');
+import { fileURLToPath } from 'node:url';
+const folder = fileURLToPath(new URL('../.dados-previa/',import.meta.url));
 mkdirSync(folder,{recursive:true});
 const db = new DatabaseSync(join(folder,'pedidos.sqlite'));
 db.exec(`

@@ -41,7 +41,7 @@ export function previewEstimate(raw) {
 export function registerPreviewCheckout(app, {current,data,shell,origin,form,integration}) {
   function send(res,status,body){
     res.set('Content-Security-Policy',"default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
-    return res.status(status).type('html').send(shell('<p class="kicker">PRÉVIA LOCAL</p>'+body,true));
+    return res.status(status).type('html').send(shell('<p class="kicker">Ambiente local · checkout simulado, sem cobrança</p>'+body));
   }
   function summaryItems(lines){
     return lines.map(({slug,size,quantity,product})=>{
@@ -132,7 +132,7 @@ export function registerPreviewCheckout(app, {current,data,shell,origin,form,int
         for(const line of cart){
           const item=line.sku?await integration.lookup(line.source,line.sku):{sku:'demo-'+lines.length,size_label:line.size,color_label:data.get(line.slug).color,unit_price_cents:data.get(line.slug).price,unlimited_stock:true};
           if(!item||item.size_label!==line.size||(line.product&&(item.unit_price_cents!==line.product.price||item.color_label!==line.product.color))||(!item.unlimited_stock&&item.available_quantity<line.quantity))return render(req,res,{status:409,notice:'Preço, variante ou saldo mudou. Atualize o item no carrinho antes de confirmar.'});
-          lines.push({item,quantity:line.quantity});
+          lines.push({item:{...item,sku:'item-'+lines.length},quantity:line.quantity});
         }
         const assembled=await integration.simulateBasket(lines,delivery.cents);
         if(session.previewReceipt?.quoteId===id)return res.redirect(303,path+'/confirmacao');

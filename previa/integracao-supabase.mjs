@@ -1,11 +1,11 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 
-const root = join(import.meta.dirname,'..');
+const root = fileURLToPath(new URL('../',import.meta.url));
 const require = createRequire(join(root,'package.json'));
 const service = name => import(pathToFileURL(join(root,'server',name+'.mjs')));
 const {checkoutRepository,createCheckoutRouter} = await service('checkout');
@@ -14,7 +14,7 @@ const {customerTrackingRepository,createCustomerTrackingRouter} = await service(
 const {createAdminCatalogHandler} = await service('admin-catalog');
 const escape = value => String(value).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const money = value => (value/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-const html = (title,content) => '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>'+title+'</title><main style="max-width:60rem;margin:auto;padding:1rem;font:1rem/1.6 system-ui"><a href="/">Sports Chuteiras</a><h1>'+title+'</h1>'+content+'</main></html>';
+const html = (title,content) => '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>'+title+'</title><main style="max-width:60rem;margin:auto;padding:1rem;font:1rem/1.6 system-ui"><a href="/">SportsChuteiras</a><h1>'+title+'</h1>'+content+'</main></html>';
 
 let simulation;
 async function localSchema(){
@@ -54,7 +54,10 @@ function cartForm(item,source){
   return '<form method="post" action="/carrinho/sku"><input type="hidden" name="sku" value="'+escape(item.sku)+'"><input type="hidden" name="source" value="'+source+'"><label>Pares <input type="number" name="qty" value="1" min="1" max="99" required></label> <button>Adicionar ao carrinho</button></form>';
 }
 export function registerIntegration(app,express){
-  if(!process.env.DATABASE_URL) process.loadEnvFile(join(root,'.env'));
+  if (process.env.SPORTS_ENABLE_SUPABASE_PREVIEW !== '1') {
+    app.get('/catalogo/publicado', (_,res)=>res.status(503).send('Catálogo Supabase desativado nesta prévia local.'));
+    return {lookup:async(source,sku)=>source==='local' && sku===sample.sku ? sample : null,simulateBasket};
+  }
   const url = new URL(process.env.DATABASE_URL);
   for(const key of ['sslmode','sslcert','sslkey','sslrootcert','uselibpqcompat']) url.searchParams.delete(key);
   const db = new (require('pg').Pool)({connectionString:url.href,ssl:{rejectUnauthorized:true,ca:process.env.DATABASE_CA_PEM?.replace(/\\n/g,'\n')},max:3,connectionTimeoutMillis:4000,statement_timeout:5000,options:'-c default_transaction_read_only=on'});
@@ -69,7 +72,7 @@ export function registerIntegration(app,express){
     try{
       const {rows}=await db.query('SELECT sku,product_name,size_label,color_label,unit_price_cents FROM sports.checkout_catalog ORDER BY sku LIMIT 51 OFFSET $1',[(page-1)*50]);
       const entries=rows.slice(0,50).map(i=>'<li><strong>'+escape(i.product_name)+'</strong> · '+escape(i.color_label)+' · BR '+escape(i.size_label)+' · '+money(i.unit_price_cents)+cartForm(i,'publicado')+'</li>');
-      res.send(html('Catálogo publicado', (entries.length?'<p>Simulação local com frete de '+money(1990)+'.</p><ul>'+entries.join('')+'</ul>':'<p>Nenhum SKU publicado nesta página.</p>')+'<section><h2>Teste local</h2><p>Chuteira de homologação · BR 36 · R$ 149,00 · 3 pares fictícios.</p>'+cartForm(sample,'local')+'</section>'+(page>1?'<a href="?pagina='+(page-1)+'">Anterior</a> ':'')+(rows.length>50?'<a href="?pagina='+(page+1)+'">Próxima</a>':'')));
+      res.send(html('Catálogo publicado', (entries.length?'<p>Simulação local com frete de '+money(1990)+'.</p><ul>'+entries.join('')+'</ul>':'<p>Nenhum SKU publicado nesta página.</p>')+'<section><h2>Teste local</h2><p>Chuteira de homologação · BR 36 · R$ 149,00 · 3 pares fictícios.</p>'+cartForm(sample,'local')+'</section>'+('')+(page>1?'<a href="?pagina='+(page-1)+'">Anterior</a> ':'')+(rows.length>50?'<a href="?pagina='+(page+1)+'">Próxima</a>':'')));
     }catch{res.status(503).send('Catálogo temporariamente indisponível.')}
   });
   app.post('/checkout/simular-pedido',express.urlencoded({extended:false,limit:'1kb'}),async(req,res)=>{

@@ -76,7 +76,7 @@ const db={async query(sql,args=[],color){
 const app=express();
 app.disable('x-powered-by');
 app.use((req,res,next)=>{
-  if(!['127.0.0.1:3002','localhost:3002'].includes(req.headers.host)) return res.sendStatus(421);
+  if(!['127.0.0.1:3017','localhost:3017'].includes(req.headers.host)) return res.sendStatus(421);
   res.set({'X-Robots-Tag':'noindex, nofollow','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
   next();
 });
@@ -87,6 +87,6 @@ app.get('/preview-media/:file',(req,res)=> {
 const integration=registerIntegration(app,express);
 registerCart(app,express,cards,sizes,integration);
 const homeSettings = registerLocalAdmin(app,express,cards,integration.admin);
-app.use(createStorefront({db,previewProducts:cards,homeSettings,productMediaBaseUrl:'https://127.0.0.1:3002/preview-media/'}));
-app.listen(3002,'127.0.0.1',()=>console.log('Local preview ready'));
+app.use(createStorefront({db,previewProducts:cards,homeSettings,productMediaBaseUrl:'https://127.0.0.1:3017/preview-media/'}));
+app.listen(3017,'127.0.0.1',()=>console.log('Local preview ready'));
 

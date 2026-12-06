@@ -57,3 +57,27 @@ Com a atualização do catálogo aplicada, execute `db/migrations/003_estoque_il
 A revisão de catálogo entra como JSON, um item por versão visual de produto, com `slug`, `categoria`, `modelo`, `cor`, `revisado: true` e `faixaPreco` (`padrao` ou `especial-confirmado`). A faixa especial exige conferência da versão e da cor; o nome da família não a define. Informe `marca` e `marcaSlug` juntos, se conhecidos. `imagens`, quando preenchido, contém objetos com `chave` e `descricao` para imagens já aprovadas e hospedadas. Não inclua URLs privadas nem fotos ainda não conferidas.
 
 Execute `node scripts/catalogo-rascunhos.mjs arquivo.json` para validar sem gravar. Depois da revisão, use `--importar-rascunhos` com `CATALOG_OPERATOR_DATABASE_URL` fornecida no ambiente privado. O script cria apenas rascunhos, com a grade do 32 ao 46, não sobrescreve cadastros existentes e não se conecta com a credencial restrita do painel.
+
+## Identidade visual da loja
+
+A vitrine, a prévia com carrinho e o painel local compartilham um único sistema visual:
+
+- `server/assets/store.css` reúne os tokens (carvão `#171717`, off-white `#F7F7F5`, laranja `#F26A21`, cinza `#737373`, verde de confirmação `#16834A`), a tipografia, os componentes (botões, campos, cards, selos, modais, alertas, estados vazios, etapas, tabelas) e as faixas responsivas em 640, 860, 900, 1100 e 1200 px.
+- `server/store-markup.mjs` concentra o cabeçalho, o rodapé, o card de produto, o guia de modalidades e a moldura de página usados pela vitrine publicada (`server/storefront.mjs`) e pela prévia (`previa/storefront-redesign.mjs`). Mudar um componente nesse arquivo atualiza as duas superfícies.
+- O laranja é reservado a ações e ao produto em destaque; o verde aparece só em confirmações e estados positivos. Títulos usam uma família display pesada do próprio sistema (`Arial Black`/`Segoe UI Black`) com fallback para `system-ui`, sem fontes externas — a CSP não permite requisições a terceiros.
+- Fotos de produto ficam sobre área branca com `object-fit: contain`, sem *blend modes*, para manter o mesmo enquadramento em qualquer navegador e com qualquer origem de imagem.
+
+Acessibilidade e desempenho: link "pular para o conteúdo", foco visível em todos os controles, rótulos em campos de busca e CEP, `aria-current` nas etapas do checkout e na navegação ativa, imagens com `loading="lazy"` (exceto a principal) e `alt` vindo do cadastro, apenas CSS e um único JS de 3 KB na prévia (a vitrine publicada não usa JavaScript).
+
+## Prévia local com carrinho e checkout
+
+`node previa/previa-ceps.mjs` sobe a prévia em `http://127.0.0.1:3017` com as fotos aprovadas em `catalogo-previa/` e um catálogo em memória. Ela reproduz a vitrine com carrinho, drawer lateral, cálculo de frete por cenário e checkout em três etapas. Os testes de `previa/*.test.mjs` exigem esse processo no ar.
+
+Tudo o que é simulação continua declarado na tela: frete por dois CEPs de exemplo, pagamento sem cobrança, pedido de teste com código fictício e acompanhamento ilustrativo. Nenhum dado é enviado a transportadora ou gateway.
+
+## Limitações conhecidas
+
+- A vitrine publicada ainda não tem carrinho, frete ou pagamento: `CHECKOUT_QUOTE_ENABLED` cota valores pelo servidor, mas não cria pedido nem cobra. O aviso "Compras online ainda não estão abertas" permanece na página de produto.
+- Produtos relacionados e cálculo de frete na página de produto existem apenas na prévia; o repositório do catálogo não expõe consulta de relacionados.
+- Não há avaliações, contagem de compradores, estoque escasso nem selos de segurança cadastrados. A interface não inventa esses dados.
+- O rodapé e o guia usam apenas páginas que existem. Políticas de troca e devolução precisam de texto comercial aprovado antes de virarem páginas.
