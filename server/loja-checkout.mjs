@@ -25,6 +25,7 @@ class CheckoutPixError extends Error {
 }
 import { esc, brl, icon } from './store-markup.mjs';
 import { shippingOptions } from './store-config.mjs';
+import { merchRepository, noBenefits } from './catalogo-comercial.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SKU = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -162,7 +163,9 @@ export function parseBuyer(body = {}) {
  * @param o.webhookToken (compatibilidade) token do webhook da Paradise
  * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
  */
-export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', fetchImpl = fetch, now = () => new Date(), log = console.error }) {
+export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null }) {
+  // Campanhas de brinde/desconto (migração 020). Sem ela, nenhum benefício e o fluxo é o mesmo de antes.
+  const promo = merch ?? merchRepository(db, { log });
   const gw = {};
   for (const [provider, g] of Object.entries(gateways ?? (client ? { paradise: { client, webhookToken } } : {}))) {
     if (g?.client) gw[provider] = { provider, client: g.client, postback: `${origin}/webhooks/${provider}/${g.webhookToken}` };
@@ -212,7 +215,9 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
        FROM sports.checkout_catalog c JOIN sports.products p ON p.slug = c.slug WHERE c.sku = ANY($1::text[])`, [[...lines.keys()]]);
     const bySku = new Map(rows.map((r) => [r.sku, r]));
     const items = [...lines].filter(([sku]) => bySku.has(sku)).map(([sku, quantity]) => ({ ...bySku.get(sku), quantity }));
-    return { items, subtotal: items.reduce((s, i) => s + i.unit_price_cents * i.quantity, 0), missing: lines.size - items.length };
+    // Brindes e desconto de campanha: calculados pelo banco a cada tela (somem se a condição deixar de valer).
+    const benefits = items.length ? await promo.cartBenefits(new Map(items.map((i) => [i.sku, i.quantity]))) : noBenefits();
+    return { items, subtotal: items.reduce((s, i) => s + i.unit_price_cents * i.quantity, 0), missing: lines.size - items.length, benefits };
   }
 
   /** Aplica um snapshot verificado do gateway (webhook ou consulta). */
@@ -268,7 +273,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       const g = gatewayFor(order.total_cents);
       if (!g) throw new CheckoutPixError('NO_GATEWAY_FOR_AMOUNT');
       const { rows: lines } = await tx.query(
-        'SELECT sku_snapshot AS id, product_snapshot AS name, quantity, unit_price_cents AS "unitCents" FROM sports.order_items WHERE order_id = $1 ORDER BY sku_snapshot', [order.order_id]);
+        // Brindes (preço zero) não vão para o gateway: ele não aceita item sem valor e o total não muda.
+        'SELECT sku_snapshot AS id, product_snapshot AS name, quantity, unit_price_cents AS "unitCents" FROM sports.order_items WHERE order_id = $1 AND unit_price_cents > 0 ORDER BY sku_snapshot', [order.order_id]);
       const { rows: [totals] } = await tx.query('SELECT shipping_cents FROM sports.orders WHERE id = $1', [order.order_id]);
       let pix;
       try {
@@ -340,17 +346,41 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     `<li>${icon('lock', 16)} Pagamento via Pix, confirmado pelo banco</li>` +
     `<li>${icon('shield', 16)} Preços e frete conferidos pela loja antes da cobrança</li>` +
     `<li>${icon('swap', 16)} <span>Troca de numeração conforme a <a href="/trocas-e-devolucoes">política de trocas</a></span></li></ul>`;
-  const summary = (items, subtotal, option = null, coupon = null, extra = '') => '<aside class="checkout-summary"><h2>Resumo do pedido</h2><ul class="summary-lines">' +
+  /** Linhas de brinde (preço zero) e avisos de "quanto falta" para ganhar um benefício. */
+  const giftLines = (benefits) => (benefits?.gifts ?? []).map((g) =>
+    `<li class="gift-line"><span>${icon('box', 14)} <b>Brinde:</b> ${esc(g.product_name)} <small>${g.size ? esc(g.size) + ' · ' : ''}1× · ${esc(g.campaign)}</small></span><b>Grátis</b></li>`).join('');
+  const hintsBox = (benefits) => {
+    const list = (benefits?.hints ?? []).filter((h) => h.missing_cents > 0 || h.missing_quantity > 0).slice(0, 2);
+    if (!list.length) return '';
+    return '<ul class="benefit-hints">' + list.map((h) => {
+      const prize = h.benefit === 'gift' ? `ganhar ${esc(h.gift ?? 'o brinde')}` : 'liberar o desconto';
+      const need = [h.missing_cents > 0 ? `mais ${esc(brl(h.missing_cents))} em produtos da campanha` : '', h.missing_quantity > 0 ? `mais ${h.missing_quantity} ${h.missing_quantity === 1 ? 'item' : 'itens'} da campanha` : ''].filter(Boolean).join(' e ');
+      return `<li>${icon('tag', 16)} <span>Faltam ${need} para ${prize} <small>(${esc(h.campaign)})</small></span></li>`;
+    }).join('') + '</ul>';
+  };
+  /** Total = produtos − desconto da campanha − cupom + frete (o mesmo cálculo que o banco faz no pedido). */
+  const summary = (items, subtotal, option = null, coupon = null, extra = '', benefits = noBenefits()) => {
+    const campaign = benefits?.discount_cents ?? 0;
+    return '<aside class="checkout-summary"><h2>Resumo do pedido</h2><ul class="summary-lines">' +
     items.map((i) => `<li><span>${esc(i.product_name)} <small>nº ${esc(i.size_label)} · ${i.quantity}×</small></span><b>${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`).join('') +
+    giftLines(benefits) +
     `</ul><dl class="totals"><div><dt>Subtotal</dt><dd>${esc(brl(subtotal))}</dd></div>` +
+    (campaign ? `<div class="discount"><dt>${esc(benefits.discount?.campaign ?? 'Promoção')}</dt><dd>− ${esc(brl(campaign))}</dd></div>` : '') +
     (coupon?.discount ? `<div class="discount"><dt>Cupom ${esc(coupon.code)}</dt><dd>− ${esc(brl(coupon.discount))}</dd></div>` : '') +
     `${option ? `<div><dt data-shipping-name>${esc(option.name)}</dt><dd data-shipping-price>${esc(price(option.cents))}</dd></div>` : `<div><dt>Frete</dt><dd>${esc(shipping.map((o) => price(o.cents)).join(' ou '))}</dd></div>`}` +
-    `<div class="total"><dt>Total${option ? '' : ' sem frete'}</dt><dd${option ? ' data-checkout-total' : ''}>${esc(brl(subtotal - (coupon?.discount ?? 0) + (option?.cents ?? 0)))}</dd></div></dl>` +
+    `<div class="total"><dt>Total${option ? '' : ' sem frete'}</dt><dd${option ? ' data-checkout-total' : ''}>${esc(brl(subtotal - campaign - (coupon?.discount ?? 0) + (option?.cents ?? 0)))}</dd></div></dl>` +
+    (campaign || coupon?.discount ? `<p class="summary-saving">${icon('tag', 16)} Você economiza <b>${esc(brl(campaign + (coupon?.discount ?? 0)))}</b> nesta compra</p>` : '') +
+    hintsBox(benefits) +
     (option ? '' : `<p class="muted">${shipping.map((o) => `${esc(o.name)}: entrega em até ${o.days} dias${o.cents ? ' (' + esc(brl(o.cents)) + ')' : ''}`).join('. ')}. Escolha na finalização.</p>`) + extra + safe + '</aside>';
+  };
 
   router.get('/carrinho', async (req, res, next) => {
     try {
-      const { items, subtotal, missing } = await priced(parseCart(readCookie(req, CART)));
+      const { items, subtotal, missing, benefits } = await priced(parseCart(readCookie(req, CART)));
+      const giftCards = (benefits.gifts ?? []).map((g) =>
+        `<article class="cart-line cart-line--gift"><span class="cart-thumb" aria-hidden="true">${thumb({ storage_key: g.storage_key, alt_text: '' })}</span><div><p class="gift-flag">${icon('box', 14)} Brinde da promoção ${esc(g.campaign)}</p><strong>${esc(g.product_name)}</strong>` +
+        `<p class="muted">${g.size ? 'Tamanho ' + esc(g.size) + ' · ' : ''}${esc(g.color ?? '')} · 1 unidade</p><p class="price"><b>Grátis</b></p></div>` +
+        '<div class="cart-line-actions"><small class="muted">Incluído automaticamente enquanto a compra cumprir a condição.</small></div></article>').join('');
       const body = !items.length
         ? `<section class="wrap block"><div class="empty">${icon('bag', 40)}<h1 class="page-title">Seu carrinho está vazio</h1><p>Escolha sua chuteira por tipo de campo, marca ou numeração.</p><p><a class="button button--primary button--lg" href="/catalogo">Ver chuteiras ${icon('arrow')}</a></p></div></section>`
         : '<section class="wrap block checkout-page">' + steps(0) +
@@ -366,9 +396,9 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
             `<button type="button" class="icon-btn" data-step="1" aria-label="Aumentar quantidade">${icon('plus', 16)}</button></span>` +
             '<noscript><button class="button button--ghost">Atualizar</button></noscript></form>' +
             `<form method="post" action="/carrinho/atualizar" class="remove-form"><input type="hidden" name="sku" value="${esc(i.sku)}"><input type="hidden" name="quantidade" value="0"><button class="link-button">Remover</button></form></div></article>`).join('') +
-          '</div>' + summary(items, subtotal, null, null,
+          giftCards + '</div>' + summary(items, subtotal, null, null,
             `<p class="checkout-actions"><a class="button button--primary button--lg" href="/finalizar">Finalizar compra ${icon('arrow')}</a></p>` +
-            '') + '</div></section>';
+            '', benefits) + '</div></section>';
       render(res, { title: 'Carrinho', description: 'Seu carrinho na SportsChuteiras.', body, robots: 'noindex' });
     } catch (error) { next(error); }
   });
@@ -382,9 +412,9 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     return ms > Date.now() + 15_000 && ms <= Date.now() + 30 * 60_000 ? value : null;
   };
   const field = (name, label, b, extra = '') => `<label>${label}<input name="${name}" value="${esc(b?.[name] ?? '')}" ${extra}></label>`;
-  function checkoutForm(res, { items, subtotal, buyer = {}, errors = [], attempt, validity = freshValidity(), coupon = null, couponsOn = false }) {
+  function checkoutForm(res, { items, subtotal, buyer = {}, errors = [], attempt, validity = freshValidity(), coupon = null, couponsOn = false, benefits = noBenefits() }) {
     const chosen = shipping.find((o) => o.id === buyer.frete) ?? shipping[0];
-    const discount = coupon?.discount ?? 0;
+    const discount = (coupon?.discount ?? 0) + (benefits?.discount_cents ?? 0);
     render(res, {
       title: 'Finalizar compra', description: 'Dados para entrega e pagamento via Pix.',
       minimal: true, robots: 'noindex',
@@ -417,7 +447,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `<label class="check"><input type="checkbox" name="aceite"${buyer.aceite ? ' checked' : ''} required><span>Li e aceito os <a href="/termos" target="_blank">Termos de Uso</a> e a <a href="/trocas-e-devolucoes" target="_blank">Política de Trocas</a>.</span></label>` +
         '<p class="muted">Seus dados são usados para entrega, emissão da cobrança e atendimento, conforme a <a href="/privacidade" target="_blank">Política de Privacidade</a>.</p>' +
         `<p class="pay-total">Total a pagar <strong data-checkout-total>${esc(brl(subtotal - discount + chosen.cents))}</strong></p>` +
-        `<button class="button button--primary button--lg">${icon('lock', 18)} Gerar Pix e finalizar</button></form>` + summary(items, subtotal, chosen, coupon?.discount ? coupon : null) + '</div></section>',
+        `<button class="button button--primary button--lg">${icon('lock', 18)} Gerar Pix e finalizar</button></form>` + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, '', benefits) + '</div></section>',
     }, errors.length ? 422 : 200);
   }
   // "Aplicar" e "Remover" recarregam a tela sem criar pedido (formnovalidate: não exige o resto do formulário).
@@ -449,16 +479,20 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   router.get('/finalizar', async (req, res, next) => {
     try {
       scopeOf(req, res);
-      const { items, subtotal } = await priced(parseCart(readCookie(req, CART)));
+      const { items, subtotal, benefits } = await priced(parseCart(readCookie(req, CART)));
       if (!items.length) return res.redirect(303, '/carrinho');
-      checkoutForm(res, { items, subtotal, attempt: randomUUID(), couponsOn: await couponsReady() });
+      checkoutForm(res, { items, subtotal, benefits, attempt: randomUUID(), couponsOn: await couponsReady() });
     } catch (error) { next(error); }
   });
+
+  /** Mesmos benefícios que o cliente viu? (desconto da campanha e SKUs dos brindes) */
+  const sameBenefits = (quoted, applied) => (quoted?.discount_cents ?? 0) === (applied?.discount_cents ?? 0) &&
+    JSON.stringify((quoted?.gifts ?? []).map((g) => g.sku).sort()) === JSON.stringify([...(applied?.gifts ?? [])].sort());
 
   router.post('/finalizar', limiter(10), sameOrigin, form, async (req, res, next) => {
     try {
       const scope = scopeOf(req, res);
-      const { items, subtotal } = await priced(parseCart(readCookie(req, CART)));
+      const { items, subtotal, benefits } = await priced(parseCart(readCookie(req, CART)));
       if (!items.length) return res.redirect(303, '/carrinho');
       let attempt = UUID.test(req.body.tentativa ?? '') ? req.body.tentativa.toLowerCase() : randomUUID();
       let validity = keptValidity(req.body.validade);
@@ -468,16 +502,19 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       buyer.frete = option?.id;
       const couponsOn = await couponsReady();
       const action = req.body.acao;
-      const coupon = couponsOn && action !== 'remover_cupom' ? await quoteCoupon(couponCode(req.body.cupom), subtotal) : null;
+      // O cupom vale sobre o valor dos produtos já com o desconto da campanha (mesma regra do banco).
+      const campaignCents = benefits.discount_cents ?? 0;
+      const coupon = couponsOn && action !== 'remover_cupom' ? await quoteCoupon(couponCode(req.body.cupom), subtotal - campaignCents) : null;
+      const again = (extra) => checkoutForm(res, { items, subtotal, benefits, buyer: { ...buyer, cpf: '' }, couponsOn, ...extra });
       if (action === 'cupom' || action === 'remover_cupom') {
         // Só atualiza a tela; nova tentativa para o pedido refletir o cupom escolhido.
-        return checkoutForm(res, { items, subtotal, buyer: { ...buyer, cpf: '' }, attempt: randomUUID(), coupon, couponsOn });
+        return again({ attempt: randomUUID(), coupon });
       }
       if (coupon?.error) errors.push(coupon.error + ' Remova o cupom ou use outro.');
-      const discount = coupon?.discount ?? 0;
+      const discount = (coupon?.discount ?? 0) + campaignCents;
       if (!option) errors.push('Escolha o tipo de entrega.');
       else if (!gatewayFor(subtotal - discount + option.cents)) errors.push('No momento o Pix está disponível para pedidos de até ' + brl(gw.omegapay?.client.maxCents ?? 0) + '. Divida a compra em pedidos menores ou fale com o atendimento.');
-      if (errors.length) return checkoutForm(res, { items, subtotal, buyer: { ...buyer, cpf: '' }, errors, attempt, validity, coupon: coupon?.error ? { code: coupon.code } : coupon, couponsOn });
+      if (errors.length) return again({ errors, attempt, validity, coupon: coupon?.error ? { code: coupon.code } : coupon });
       const quote = () => ({
         items: items.map((i) => ({ sku: i.sku, quantity: i.quantity, unitPriceCents: i.unit_price_cents })),
         shipping: { offerId: option.id, costCents: option.cents, expiresAt: validity },
@@ -492,10 +529,28 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
             log('checkout.pedido.erro', error?.code ?? 'SEM_CODIGO');
             const message = error.code === 'OUT_OF_STOCK' ? 'Uma das numerações acabou. Revise o carrinho.'
               : error.code === 'PRICE_CHANGED' ? 'O preço de um item mudou. Revise o carrinho.' : 'Não foi possível criar o pedido agora. Tente novamente.';
-            return checkoutForm(res, { items, subtotal, buyer: { ...buyer, cpf: '' }, errors: [message], attempt: randomUUID(), coupon, couponsOn });
+            return again({ errors: [message], attempt: randomUUID(), coupon });
           }
           attempt = randomUUID();
           validity = freshValidity();
+        }
+      }
+      if (await promo.isReady()) {
+        // Brindes e desconto de campanha: o banco confere tudo de novo e reserva o estoque do brinde.
+        try {
+          const { rows: [r] } = await db.query('SELECT sports.apply_order_campaigns($1::uuid) AS r', [order.order_id]);
+          order = { ...order, discount_cents: r.r.discount_cents, total_cents: r.r.total_cents };
+          if (!sameBenefits(benefits, r.r)) {
+            // A promoção mudou entre a tela e o pedido (terminou, começou ou o brinde acabou). O pedido sem
+            // cobrança expira sozinho; o cliente confere as novas condições antes de pagar.
+            log('checkout.campanha.mudou', order.order_id);
+            const fresh = await priced(parseCart(readCookie(req, CART)));
+            return checkoutForm(res, { ...fresh, buyer: { ...buyer, cpf: '' }, couponsOn, attempt: randomUUID(), coupon: coupon?.code ? { code: coupon.code } : null,
+              errors: ['As condições da promoção mudaram agora há pouco. Confira o resumo atualizado e finalize de novo.'] });
+          }
+        } catch (error) {
+          log('checkout.campanha.erro', error?.code ?? 'SEM_CODIGO');
+          return again({ errors: ['Não foi possível aplicar a promoção agora. Tente novamente.'], attempt: randomUUID(), coupon });
         }
       }
       if (coupon?.discount) {
@@ -506,7 +561,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         } catch (error) {
           log('checkout.cupom.erro', error?.code ?? 'SEM_CODIGO');
           // O pedido sem desconto fica sem cobrança e expira sozinho; o cliente refaz com outro cupom.
-          return checkoutForm(res, { items, subtotal, buyer: { ...buyer, cpf: '' }, attempt: randomUUID(), couponsOn,
+          return again({ attempt: randomUUID(),
             coupon: { code: coupon.code, error: 'O cupom deixou de valer agora há pouco (limite ou validade).' }, errors: ['O cupom não pôde ser aplicado. Remova-o ou tente outro.'] });
         }
       }
@@ -545,11 +600,17 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
        FROM sports.orders o JOIN sports.order_assembly_requests a ON a.order_id = o.id
        WHERE o.id = $1 AND a.checkout_scope = $2`, [id, scope.toLowerCase()]);
     if (!o) return null;
+    const merchOn = await promo.isReady();
     const { rows: items } = await db.query(
-      'SELECT sku_snapshot AS sku, product_snapshot AS name, size_snapshot AS size, quantity, unit_price_cents FROM sports.order_items WHERE order_id = $1 ORDER BY product_snapshot', [id]);
+      `SELECT sku_snapshot AS sku, product_snapshot AS name, size_snapshot AS size, quantity, unit_price_cents, ${merchOn ? 'is_gift' : 'false AS is_gift'}
+       FROM sports.order_items WHERE order_id = $1 ORDER BY is_gift, product_snapshot`, [id]);
     const { rows: [pay] } = await db.query(
       'SELECT id, provider, status, pix_code, pix_qr_data_uri, expires_at, created_at FROM sports.payments WHERE order_id = $1 ORDER BY created_at DESC LIMIT 1', [id]);
-    return { ...o, items, pay };
+    // Descontos gravados no pedido: campanha (migração 020) e o restante é do cupom.
+    const { rows: campaigns } = merchOn
+      ? await db.query("SELECT campaign_name, discount_cents FROM sports.order_campaigns WHERE order_id = $1 AND benefit = 'discount'", [id])
+      : { rows: [] };
+    return { ...o, items, pay, campaigns };
   }
 
   router.get('/pedido/:id', limiter(60), async (req, res, next) => {
@@ -567,8 +628,15 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       }
       const paid = o.pay?.status === 'paid' && ['confirmed', 'preparing', 'shipped', 'in_transit', 'delivered'].includes(o.status);
       const pending = o.status === 'awaiting_payment' && o.pay?.status === 'pending' && new Date(o.pay.expires_at) > now();
-      const lines = '<ul class="summary-lines">' + o.items.map((i) => `<li><span>${esc(i.name)} <small>nº ${esc(i.size)} · ${i.quantity}×</small></span><b>${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`).join('') + '</ul>' +
-        `<dl class="totals">${o.discount_cents > 0 ? `<div class="discount"><dt>Desconto do cupom</dt><dd>− ${esc(brl(o.discount_cents))}</dd></div>` : ''}<div><dt>${esc(optionByCents(o.shipping_cents)?.name ?? 'Frete')}</dt><dd>${esc(price(o.shipping_cents))}</dd></div><div class="total"><dt>Total</dt><dd>${esc(brl(o.total_cents))}</dd></div></dl>`;
+      const campaignCents = o.campaigns.reduce((s, c) => s + c.discount_cents, 0);
+      const couponCents = o.discount_cents - campaignCents;
+      const lines = '<ul class="summary-lines">' + o.items.map((i) => i.is_gift
+        ? `<li class="gift-line"><span>${icon('box', 14)} ${esc(i.name)} <small>${i.size ? esc(i.size) + ' · ' : ''}${i.quantity}×</small></span><b>Grátis</b></li>`
+        : `<li><span>${esc(i.name)} <small>nº ${esc(i.size)} · ${i.quantity}×</small></span><b>${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`).join('') + '</ul>' +
+        `<dl class="totals"><div><dt>Subtotal</dt><dd>${esc(brl(o.subtotal_cents))}</dd></div>` +
+        o.campaigns.map((c) => `<div class="discount"><dt>${esc(c.campaign_name)}</dt><dd>− ${esc(brl(c.discount_cents))}</dd></div>`).join('') +
+        (couponCents > 0 ? `<div class="discount"><dt>Desconto do cupom</dt><dd>− ${esc(brl(couponCents))}</dd></div>` : '') +
+        `<div><dt>${esc(optionByCents(o.shipping_cents)?.name ?? 'Frete')}</dt><dd>${esc(price(o.shipping_cents))}</dd></div><div class="total"><dt>Total</dt><dd>${esc(brl(o.total_cents))}</dd></div></dl>`;
       let main;
       if (paid) {
         main = '<div class="pix-box pix-box--ok"><h2>Pagamento confirmado ✓</h2><p>Recebemos seu Pix. Agora separamos e enviamos seu pedido.</p>' +
@@ -605,7 +673,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       const o = await loadOrder(req, req.params.id);
       if (!o) return res.redirect(303, '/carrinho');
       const lines = parseCart(readCookie(req, CART));
-      for (const i of o.items) lines.set(i.sku, Math.min(MAX_QTY, i.quantity));
+      // Brinde não volta como item comprado: ele é recalculado pelo carrinho.
+      for (const i of o.items) if (!i.is_gift) lines.set(i.sku, Math.min(MAX_QTY, i.quantity));
       cookie(res, CART, serializeCart(lines), 60 * 60 * 24 * 30);
       res.redirect(303, '/carrinho');
     } catch (error) { next(error); }

@@ -3,7 +3,8 @@
 // A loja revalida tudo no servidor (server/vitrine-data.mjs → normalizeHome): links só internos, imagens seguras.
 import { esc, icon, carregando, confirmar } from './ui.js';
 
-export const SECOES = [['beneficios', 'Barra de benefícios'], ['categorias', 'Escolha seu campo (categorias)'], ['destaques', 'Seleção da loja (produtos em destaque)'], ['ofertas', 'Ofertas'], ['mais-vendidos', 'Mais vendidos'], ['novidades', 'Novidades'], ['promo', 'Banners promocionais'], ['editorial', 'Para cada jogo, uma escolha'], ['avaliacoes', 'Avaliações de clientes'], ['confianca', 'Compra segura e políticas'], ['chamada', 'Chamada final para compra']];
+// Mesma ordem de server/vitrine-data.mjs → HOME_SECTIONS. Seções vazias não aparecem na loja.
+export const SECOES = [['beneficios', 'Barra de benefícios'], ['categorias', 'Compre por modalidade (categorias)'], ['destaques', 'Chuteiras em destaque (seleção da loja)'], ['premium', 'Chuteiras Premium (coleção)'], ['ofertas', 'Ofertas'], ['promocoes-especiais', 'Promoções especiais (brindes e descontos)'], ['mais-vendidos', 'Mais vendidos'], ['novidades', 'Novidades'], ['bolas-acessorios', 'Bolas e acessórios'], ['promo', 'Banners promocionais'], ['editorial', 'Para cada jogo, uma escolha'], ['avaliacoes', 'Avaliações de clientes'], ['confianca', 'Compra segura e políticas'], ['chamada', 'Chamada final para compra']];
 export const CATS = [['campo', 'Campo'], ['society', 'Society'], ['futsal', 'Futsal'], ['trava-mista', 'Trava mista']];
 export const LIMITE = { banners: 4, promo_banners: 2 };
 
@@ -24,7 +25,13 @@ export function completar(c) {
   c.banners = (Array.isArray(c.banners) && c.banners.length ? c.banners : d.banners).map((b) => ({ ...novoBanner(), ...b, cta1: { ...novoBanner().cta1, ...(b.cta1 || {}) }, cta2: { label: '', href: '', ...(b.cta2 || {}) } }));
   c.categories = CATS.map(([slug]) => ({ slug, active: true, image_key: '', product_slug: '', ...((c.categories || []).find((x) => x.slug === slug) || {}) }));
   const sec = (c.sections || []).filter((s) => SECOES.some(([id]) => id === s.id));
-  for (const [id] of SECOES) if (!sec.some((s) => s.id === id)) sec.push({ id, active: true });
+  // Seção nova entra logo depois da que a precede na ordem padrão (não no fim da página).
+  SECOES.forEach(([id], i) => {
+    if (sec.some((s) => s.id === id)) return;
+    let at = 0;
+    for (let j = i - 1; j >= 0; j--) { const k = sec.findIndex((s) => s.id === SECOES[j][0]); if (k >= 0) { at = k + 1; break; } }
+    sec.splice(at, 0, { id, active: true });
+  });
   c.sections = sec;
   c.featured = Array.isArray(c.featured) ? c.featured : [];
   c.promo_banners = (Array.isArray(c.promo_banners) ? c.promo_banners : []).map((p) => ({ ...novoPromo(), ...p }));

@@ -56,6 +56,19 @@ if (withSamples) {
   await db.query(`INSERT INTO sports.promotions (name, percent, starts_at, ends_at, category_slug, product_slugs, show_countdown)
     VALUES ('Exemplo local: semana do society', 15, now() - interval '1 hour', now() + interval '3 days', 'society', '{}', true)`);
   await db.query('SELECT sports.sync_promotions()');
+  // Migração 020 (exemplo local): 4 chuteiras na coleção Premium e uma regra "chuteira + brinde" com um brinde
+  // fictício em rascunho (fora da vitrine), só para ver menu, faixa Premium, carrinho e pedido com brinde.
+  await db.exec(`
+    INSERT INTO sports.collection_products (collection_slug, product_id, position)
+      SELECT 'premium', id, row_number() OVER (ORDER BY slug) FROM (SELECT id, slug FROM sports.products WHERE published_at IS NOT NULL ORDER BY slug DESC LIMIT 4) p;
+    INSERT INTO sports.products (category_id, slug, name, description)
+      SELECT id, 'exemplo-local-garrafa', 'Garrafa (exemplo local)', 'Produto fictício do ambiente local.' FROM sports.categories WHERE slug = 'garrafas-hidratacao';
+    INSERT INTO sports.variants (product_id, sku, size_label, color_label, price_cents, unlimited_stock)
+      SELECT id, 'EXEMPLO-GARRAFA', 'Único', 'Azul', 4900, false FROM sports.products WHERE slug = 'exemplo-local-garrafa';
+    INSERT INTO sports.inventory (variant_id, on_hand) SELECT id, 5 FROM sports.variants WHERE sku = 'EXEMPLO-GARRAFA';
+    INSERT INTO sports.campaigns (name, headline, benefit, gift_variant_id, scope, scope_value, starts_at, ends_at)
+      SELECT 'Exemplo local: chuteira + garrafa', 'Exemplo local: compre uma chuteira e ganhe uma garrafa', 'gift', id, 'department', 'chuteiras', now() - interval '1 hour', now() + interval '7 days'
+      FROM sports.variants WHERE sku = 'EXEMPLO-GARRAFA';`);
 }
 
 const app = express();

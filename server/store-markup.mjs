@@ -120,11 +120,29 @@ export function stars(avg, { size = 14, label = true } = {}) {
   return `<span class="stars"${label ? ` role="img" aria-label="Nota ${esc(String(avg).replace('.', ','))} de 5"` : ' aria-hidden="true"'}>${items}</span>`;
 }
 
-const navItems = () => [
-  ...categoryGuide.map(([slug, name]) => [categoryLink(slug), name, slug]),
-  ['/catalogo?promocao=1', 'Ofertas', 'ofertas'],
-  ['/guia', 'Guia de chuteiras', 'guia'],
-];
+/**
+ * Menu da loja. `menu` vem do banco (server/catalogo-comercial.mjs) e já chega sem categorias/coleções vazias.
+ * Sem ele (prévia local, banco sem a migração 020), usa o menu fixo de chuteiras de antes.
+ */
+const staticMenu = () => ({
+  departments: [{ key: 'chuteiras', name: 'Chuteiras', href: '/catalogo', categories: categoryGuide.map(([slug, name]) => ({ slug, short: name, href: categoryLink(slug) })) }],
+  collections: [{ slug: 'ofertas', name: 'Ofertas', href: '/catalogo?promocao=1' }],
+});
+const navItems = (menu) => {
+  const m = menu?.departments?.length ? menu : staticMenu();
+  const groups = m.departments.map((d) => ({
+    key: d.key, label: d.name, href: d.href,
+    links: d.categories.length > 1 ? [...d.categories.map((c) => [c.href, c.short, c.slug]), [d.href, d.key === 'chuteiras' ? 'Todas as chuteiras' : 'Ver tudo', d.key]] : [],
+  }));
+  const cols = (m.collections ?? []).filter((c) => c.slug !== 'ofertas');
+  if (cols.length) groups.push({ key: 'colecoes', label: 'Coleções', href: cols[0].href, links: cols.map((c) => [c.href, c.name, 'colecao-' + c.slug]) });
+  const offers = (m.collections ?? []).find((c) => c.slug === 'ofertas');
+  if (offers) groups.push({ key: 'ofertas', label: 'Ofertas', href: offers.href, links: [] });
+  groups.push({ key: 'guia', label: 'Guia', href: '/guia', links: [] });
+  return groups;
+};
+/** Links do menu achatados (rodapé e testes). */
+export const menuLinks = (menu) => navItems(menu).flatMap((g) => g.links.length ? g.links : [[g.href, g.label, g.key]]);
 
 export function topBar(topbar) {
   if (!topbar?.active || !topbar.text) return '';
@@ -132,9 +150,19 @@ export function topBar(topbar) {
   return `<div class="topbar">${topbar.href ? `<a href="${esc(topbar.href)}">${inner}</a>` : `<p>${inner}</p>`}</div>`;
 }
 
-export function siteHeader({ q = '', cart = null, preview = false, active = '', topbar = null } = {}) {
-  const items = navItems();
-  const link = ([href, label, key]) => `<a href="${esc(href)}"${active && active === key ? ' aria-current="page"' : ''}>${esc(label)}</a>`;
+export function siteHeader({ q = '', cart = null, preview = false, active = '', topbar = null, menu = null } = {}) {
+  const groups = navItems(menu);
+  const current = (key) => active && active === key ? ' aria-current="page"' : '';
+  const inGroup = (g) => g.key === active || g.links.some(([, , key]) => key === active);
+  // Desktop: grupos com submenu abrem no passar do mouse ou no foco do teclado (sem JavaScript).
+  const desktop = groups.map((g) => g.links.length
+    ? `<div class="nav-group${inGroup(g) ? ' is-current' : ''}"><a class="nav-top" href="${esc(g.href)}" aria-haspopup="true"${current(g.key)}>${esc(g.label)}${icon('down', 14)}</a>` +
+      `<div class="nav-drop"><ul>${g.links.map(([href, label, key]) => `<li><a href="${esc(href)}"${current(key)}>${esc(label)}</a></li>`).join('')}</ul></div></div>`
+    : `<a class="nav-top" href="${esc(g.href)}"${current(g.key)}>${esc(g.label)}</a>`).join('');
+  // Celular: cada grupo é um bloco com subtítulo e seus links.
+  const mobile = groups.map((g) => g.links.length
+    ? `<details class="mnav-group"${inGroup(g) ? ' open' : ''}><summary>${esc(g.label)}${icon('down', 18)}</summary>${g.links.map(([href, label, key]) => `<a href="${esc(href)}"${current(key)}>${esc(label)}${icon('chevron', 16)}</a>`).join('')}</details>`
+    : `<a href="${esc(g.href)}"${current(g.key)}>${esc(g.label)}${icon('chevron', 18)}</a>`).join('');
   return `${topBar(topbar)}<header class="site-head" data-site-head>
   <div class="wrap head">
     <details class="mnav" data-mnav>
@@ -143,12 +171,12 @@ export function siteHeader({ q = '', cart = null, preview = false, active = '', 
         <div class="mnav-top">${brandLockup()}<button class="icon-btn" type="button" data-close-mnav aria-label="Fechar menu">${icon('close', 22)}</button></div>
         <form class="mnav-search" action="/catalogo" method="get" role="search"><label class="visually-hidden" for="busca-m">Buscar chuteiras</label>
           <input id="busca-m" name="q" type="search" maxlength="100" placeholder="Buscar modelo ou marca" value="${esc(q)}"><button aria-label="Buscar">${icon('search')}</button></form>
-        <nav aria-label="Menu">${items.map((item) => `<a href="${esc(item[0])}"${active === item[2] ? ' aria-current="page"' : ''}>${esc(item[1])}${icon('chevron', 18)}</a>`).join('')}</nav>
+        <nav aria-label="Menu">${mobile}</nav>
         <div class="mnav-help"><a href="/rastrear-pedido">${icon('box')} Rastrear pedido</a><a href="/contato">${icon('chat')} Atendimento</a><a href="/trocas-e-devolucoes">${icon('swap')} Trocas e devoluções</a></div>
       </div>
     </details>
     ${brandLockup()}
-    <nav class="nav" aria-label="Navegação principal">${items.slice(0, 5).map(link).join('')}</nav>
+    <nav class="nav" aria-label="Navegação principal">${desktop}</nav>
     <form class="search" action="/catalogo" method="get" role="search">
       <label class="visually-hidden" for="busca">Buscar chuteiras</label>
       <input id="busca" name="q" type="search" maxlength="100" placeholder="Buscar modelo, marca ou cor" value="${esc(q)}" autocomplete="off">
@@ -196,7 +224,11 @@ const consentBanner = () => needsConsent ? `<div class="consent" role="dialog" a
   </form>
 </dialog>` : '';
 
-export function siteFooter({ preview = false, cart = true } = {}) {
+export function siteFooter({ preview = false, cart = true, menu = null } = {}) {
+  const m = menu?.departments?.length ? menu : staticMenu();
+  const boots = m.departments.find((d) => d.key === 'chuteiras');
+  const others = m.departments.filter((d) => d.key !== 'chuteiras');
+  const shopCol = [...(boots?.categories ?? []).map((c) => [c.href, c.short]), ...(m.collections ?? []).map((c) => [c.href, c.name]), [boots?.href ?? '/catalogo', 'Todas as chuteiras']];
   const col = (title, items) => `<nav aria-label="${esc(title)}"><strong>${esc(title)}</strong>${items.map(([href, label]) => `<a href="${href}">${esc(label)}</a>`).join('')}</nav>`;
   const company = [site.company.legalName, site.company.cnpj ? 'CNPJ ' + site.company.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : null, site.company.address].filter(Boolean);
   const social = [site.social.instagram && ['Instagram', site.social.instagram], site.social.tiktok && ['TikTok', site.social.tiktok]].filter(Boolean);
@@ -216,7 +248,8 @@ export function siteFooter({ preview = false, cart = true } = {}) {
       <p>Loja especializada em chuteiras de campo, society, futsal e trava mista. Numeração do 32 ao 46, estoque próprio e fornecedores nacionais.</p>
       ${social.length ? `<p class="social">${social.map(([name, href]) => `<a href="${esc(href)}" rel="noopener" target="_blank">${esc(name)}</a>`).join('')}</p>` : ''}
     </div>
-    ${col('Chuteiras', [...categoryGuide.map(([slug, name]) => [categoryLink(slug), name]), ['/catalogo?promocao=1', 'Ofertas'], ['/catalogo', 'Todas as chuteiras']])}
+    ${col('Chuteiras', shopCol)}
+    ${others.length ? col('Bolas e acessórios', others.map((d) => [d.href, d.name])) : ''}
     ${col('Atendimento', [['/contato', 'Fale conosco'], ['/faq', 'Perguntas frequentes'], ['/rastrear-pedido', 'Rastrear pedido'], ['/guia#tamanhos', 'Guia de tamanhos'], ...(cart ? [['/carrinho', 'Meu carrinho']] : [])])}
     ${col('Políticas', [['/trocas-e-devolucoes', 'Trocas e devoluções'], ['/reembolso', 'Reembolso'], ['/entrega', 'Entrega e envio'], ['/privacidade', 'Privacidade'], ['/termos', 'Termos de uso'], ['/cookies', 'Cookies']])}
     <div class="footer-info">
@@ -239,7 +272,7 @@ const drawer = `<dialog id="cart-drawer" class="cart-drawer" aria-labelledby="dr
   <div class="drawer-head"><h2 id="drawer-title">Seu carrinho</h2><form method="dialog"><button class="button">Fechar</button></form></div>
   <p role="status"></p><div data-drawer-content></div></dialog>`;
 
-export function pageLayout({ title, description = site.description, body, cart = null, preview = false, scripts = [], active = '', bodyClass = '', whatsappContext = '', cspHash = null, analyticsEvent = null, image = null, jsonLd = null, topbar = null, robots = null, minimal = false }) {
+export function pageLayout({ title, description = site.description, body, cart = null, preview = false, scripts = [], active = '', bodyClass = '', whatsappContext = '', cspHash = null, analyticsEvent = null, image = null, jsonLd = null, topbar = null, robots = null, minimal = false, menu = null }) {
   const scriptTags = scripts.map((src) => `<script defer src="${esc(src)}"></script>`).join('');
   return `<!doctype html><html lang="pt-BR"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -256,9 +289,9 @@ ${hasAnalytics ? `<meta name="sports-analytics" content="ga4=${encodeURIComponen
 ${preview || robots ? `<meta name="robots" content="${esc(robots ?? 'noindex,nofollow')}">` : ''}
 <link rel="icon" href="/assets/favicon-64.png" type="image/png" sizes="64x64"><link rel="apple-touch-icon" href="/assets/logo-320.webp"><link rel="stylesheet" href="/assets/store.css"></head>
 <body${bodyClass ? ` class="${esc(bodyClass)}"` : ''}${analyticsEvent ? ` data-analytics-event="${esc(analyticsEvent.name)}" data-analytics-payload="${esc(JSON.stringify(analyticsEvent.payload ?? {}))}"` : ''}><a class="skip" href="#conteudo">Ir para o conteúdo</a>
-${minimal ? `<header class="site-head site-head--minimal"><div class="wrap head">${brandLockup()}<p class="secure-flag">${icon('lock', 16)} Compra segura</p></div></header>` : siteHeader({ cart, preview, active, topbar })}
+${minimal ? `<header class="site-head site-head--minimal"><div class="wrap head">${brandLockup()}<p class="secure-flag">${icon('lock', 16)} Compra segura</p></div></header>` : siteHeader({ cart, preview, active, topbar, menu })}
 <main id="conteudo" tabindex="-1">${body}</main>
-${minimal ? `<footer class="foot foot--minimal"><div class="wrap footnote"><span>© ${new Date().getFullYear()} SportsChuteiras</span><span><a href="/trocas-e-devolucoes">Trocas</a> · <a href="/privacidade">Privacidade</a> · <a href="/termos">Termos</a> · <a href="/contato">Atendimento</a></span></div></footer>` : siteFooter({ preview, cart: Boolean(cart) })}
+${minimal ? `<footer class="foot foot--minimal"><div class="wrap footnote"><span>© ${new Date().getFullYear()} SportsChuteiras</span><span><a href="/trocas-e-devolucoes">Trocas</a> · <a href="/privacidade">Privacidade</a> · <a href="/termos">Termos</a> · <a href="/contato">Atendimento</a></span></div></footer>` : siteFooter({ preview, cart: Boolean(cart), menu })}
 ${whatsappButton(whatsappContext)}
 ${cart?.drawer ? drawer : ''}
 <div class="toast" role="status" aria-live="polite" data-toast hidden></div>
@@ -279,12 +312,14 @@ export function discountPercent(list, current) {
 export const savings = (list, current) => (Number(list) > Number(current) && Number(current) > 0 ? Math.round(list - current) : 0);
 
 /** Um único formato de card para vitrine, catálogo e produtos relacionados. O produto é o protagonista. */
-export function productCard(p, base, { local = false, eager = false, href = null, rating = null, promo = null } = {}) {
+export function productCard(p, base, { local = false, eager = false, href = null, rating = null, promo = null, tags = [] } = {}) {
   const color = cardColor(p);
   const off = p.has_sale ? discountPercent(p.list_price, p.price) : 0;
+  // tags: selos reais vindos do banco (coleção Premium, campanha de brinde/desconto vigente).
   const flags = [
     off ? `<span class="badge badge--sale">−${off}%</span>` : p.has_sale ? '<span class="badge badge--sale">Oferta</span>' : '',
     promo?.name ? `<span class="badge badge--dark">${esc(promo.name)}</span>` : '',
+    ...tags.slice(0, 2).map((t) => `<span class="badge badge--${t.tone === 'premium' ? 'premium' : 'gift'}">${esc(t.label)}</span>`),
   ].filter(Boolean).join('');
   const out = p.available === false;
   return `<article class="card${out ? ' is-out' : ''}"><a href="${esc(href ?? route(p.slug))}"><div class="card-media">` +
