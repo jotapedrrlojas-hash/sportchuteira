@@ -384,7 +384,7 @@ export function createLojaCheckout({ db, client, shipping = shippingOptions, ori
       try {
         await ensurePix(order, buyer);
       } catch (error) {
-        log('checkout.pix.erro', error?.code ?? 'SEM_CODIGO', order.order_id);
+        log('checkout.pix.erro', error?.code ?? 'SEM_CODIGO', error?.detail || '', order.order_id);
         // O pedido existe; a página dele permite tentar gerar o Pix de novo.
       }
       cookie(res, CART, '', 0);

@@ -88,3 +88,14 @@ test('Brasília timestamps are converted to UTC', () => {
   assert.equal(parseBrasiliaTime('2025-08-22 21:30:00'), '2025-08-23T00:30:00.000Z');
   assert.equal(parseBrasiliaTime('ontem'), null);
 });
+
+test('HTTP errors keep Paradise reason for the log, without personal data', async () => {
+  const { providerDetail } = await import('../server/paradise.mjs');
+  assert.equal(providerDetail({ message: 'O campo customer.document é inválido: 529.982.247-25 (cliente@example.test)' }),
+    'O campo customer.document é inválido: [n] ([email])');
+  assert.equal(providerDetail({ errors: { phone: ['obrigatório'] } }), '{"phone":["obrigatório"]}');
+  const client = createParadiseClient({ apiKey: key, baseUrl: base, storeId: '8475',
+    fetchImpl: fakeFetch([{ status: 400, body: { error: 'productHash obrigatório' } }]) });
+  await assert.rejects(client.createPix({ amountCents: 16890, reference: 'ord_abc123', customer }),
+    (e) => e.code === 'HTTP_400' && e.detail === 'productHash obrigatório' && !e.retryable);
+});

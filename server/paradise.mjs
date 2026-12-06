@@ -33,12 +33,21 @@ const referencePattern = /^[A-Za-z0-9_-]{6,64}$/;
 const keyPattern = /^[\x21-\x7e]{16,256}$/;
 
 export class ParadiseError extends Error {
-  constructor(code, { status = null, retryable = false } = {}) {
+  constructor(code, { status = null, retryable = false, detail = '' } = {}) {
     super('Paradise: ' + code);
     this.code = code;
     this.status = status;
     this.retryable = retryable;
+    this.detail = detail; // motivo informado pela Paradise, já sem dados pessoais
   }
+}
+
+/** Motivo do erro devolvido pela Paradise, seguro para log: sem e-mails, sem sequências de números, curto. */
+export function providerDetail(json) {
+  const raw = json?.message ?? json?.error ?? json?.errors ?? json?.msg ?? json?.detail ?? '';
+  const text = typeof raw === 'string' ? raw : JSON.stringify(raw);
+  return String(text ?? '').replace(/[^\s@"()]+@[^\s@"()]+/g, '[email]').replace(/\d[\d.\-/ ]{4,}\d/g, '[n]')
+    .replace(/[^\p{L}\p{N} .,:;_()[\]'"{}-]/gu, '').slice(0, 200);
 }
 
 /** "AAAA-MM-DD HH:MM:SS" sem fuso → horário de Brasília (UTC−3, sem horário de verão desde 2019). */
@@ -116,7 +125,7 @@ export function createParadiseClient({ apiKey, baseUrl, storeId, productHash = '
     }
     let json = null;
     try { json = await res.json(); } catch { json = null; }
-    if (!res.ok) throw new ParadiseError('HTTP_' + res.status, { status: res.status, retryable: res.status >= 500 });
+    if (!res.ok) throw new ParadiseError('HTTP_' + res.status, { status: res.status, retryable: res.status >= 500, detail: providerDetail(json) });
     return json;
   }
 
