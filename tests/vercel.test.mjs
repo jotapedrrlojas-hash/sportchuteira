@@ -43,3 +43,8 @@ test('vercel.json routes everything to the function and publishes no repository 
   assert.deepEqual(config.rewrites, [{ source: '/(.*)', destination: '/api' }]);
   assert.ok(config.functions['api/index.mjs']);
 });
+
+test('the static output folder is not empty (Vercel refuses an empty one) and holds no app files', async () => {
+  const { readdir } = await import('node:fs/promises');
+  assert.deepEqual(await readdir(new URL('../public/', import.meta.url)), ['healthz.txt']);
+});
