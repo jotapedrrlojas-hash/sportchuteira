@@ -5,10 +5,12 @@ import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
 import { createStorefront } from '../server/storefront.mjs';
 import { createParadiseClient, createParadiseWebhook } from '../server/paradise.mjs';
+import { createOmegaPayClient, createOmegaPayWebhook } from '../server/omegapay.mjs';
 import { createLojaCheckout, checkoutSchemaReady, checkoutSettings, validCpf, parseBuyer, parseCart } from '../server/loja-checkout.mjs';
 
 const origin = 'https://loja.example.test';
 const token = 'w'.repeat(40);
+const omegaToken = 'o'.repeat(40);
 const cpf = '529.982.247-25';
 
 /** Paradise simulada: guarda as cobranças criadas e responde às consultas. */
@@ -35,7 +37,30 @@ function fakeParadise() {
   return { charges, calls, fetchImpl };
 }
 
-async function setup() {
+/** OmegaPay simulada: valores em reais, consulta por id ou clientIdentifier. */
+function fakeOmega() {
+  const charges = new Map();
+  const calls = [];
+  let next = 1;
+  const fetchImpl = async (url, options) => {
+    const u = new URL(url);
+    calls.push({ path: u.pathname, method: options.method, headers: options.headers, body: options.body ? JSON.parse(options.body) : null, query: Object.fromEntries(u.searchParams) });
+    if (u.pathname === '/api/v1/gateway/pix/receive') {
+      const body = JSON.parse(options.body);
+      const id = 'omg' + next++;
+      charges.set(body.identifier, { id, clientIdentifier: body.identifier, currency: 'BRL', amount: body.amount, chargeAmount: body.amount, status: 'PENDING', paymentMethod: 'PIX', payedAt: null });
+      return { ok: true, status: 200, json: async () => ({ transactionId: id, status: 'OK', fee: 1, order: { id: 'x' }, pix: { code: '00020126OMEGA' + id, image: 'https://img.example/qr', base64: '', expiresAt: '2099-01-01T00:00:00.000Z' } }) };
+    }
+    if (u.pathname === '/api/v1/gateway/transactions') {
+      const row = u.searchParams.get('id') ? [...charges.values()].find((c) => c.id === u.searchParams.get('id')) : charges.get(u.searchParams.get('clientIdentifier'));
+      return row ? { ok: true, status: 200, json: async () => ({ ...row }) } : { ok: false, status: 404, json: async () => ({ statusCode: 404, errorCode: 'NOT_FOUND' }) };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  return { charges, calls, fetchImpl };
+}
+
+async function setup({ withParadise = true, withOmega = false } = {}) {
   const db = new PGlite();
   for (const n of ['001_base.sql', '002_catalogo.sql', '003_estoque_ilimitado.sql']) {
     await db.exec(await readFile(new URL('../db/migrations/' + n, import.meta.url), 'utf8'));
@@ -50,13 +75,23 @@ async function setup() {
       SELECT id, 'SC-campo-teste-' || n, n::text, 'Preta, branca', 14900, true FROM sports.products CROSS JOIN generate_series(39, 41) n;`);
   const paradise = fakeParadise();
   const client = createParadiseClient({ apiKey: 'k'.repeat(40), baseUrl: 'https://gateway.example.test', storeId: '8475', fetchImpl: paradise.fetchImpl });
+  const omega = fakeOmega();
+  const omegaClient = createOmegaPayClient({ publicKey: 'pk_' + 'p'.repeat(30), secretKey: 'sk_' + 's'.repeat(30), fetchImpl: omega.fetchImpl });
   let clock = new Date('2026-12-06T13:05:00.000Z');
   let loja;
   const logs = [];
   const app = express();
-  app.use(createParadiseWebhook({ client, token, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id) }));
+  const gateways = {};
+  if (withParadise) {
+    gateways.paradise = { client, webhookToken: token };
+    app.use(createParadiseWebhook({ client, token, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id) }));
+  }
+  if (withOmega) {
+    gateways.omegapay = { client: omegaClient, webhookToken: omegaToken };
+    app.use(createOmegaPayWebhook({ client: omegaClient, token: omegaToken, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id) }));
+  }
   app.use(createStorefront({ db, checkout: ({ render }) => (loja = createLojaCheckout({
-    db, client, origin, webhookToken: token, render, now: () => clock, log: (...a) => logs.push(a) })) }));
+    db, gateways, origin, render, now: () => clock, log: (...a) => logs.push(a) })) }));
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const jar = new Map();
@@ -75,7 +110,7 @@ async function setup() {
     }
     return { res, html: await res.text() };
   };
-  return { db, paradise, request, jar, logs, setClock: (d) => { clock = d; }, close: async () => { server.close(); await db.close(); } };
+  return { db, paradise, omega, request, jar, logs, setClock: (d) => { clock = d; }, close: async () => { server.close(); await db.close(); } };
 }
 
 test('helpers: CPF, buyer form and cart cookie are validated', () => {
@@ -84,13 +119,19 @@ test('helpers: CPF, buyer form and cart cookie are validated', () => {
   assert.ok(!validCpf('529.982.247-24'));
   assert.equal(parseBuyer({}).errors.length, 11);
   assert.deepEqual([...parseCart('SC-a*2~bad sku*1~SC-b*99~SC-c*1')], [['SC-a', 2], ['SC-c', 1]]);
-  assert.match(checkoutSettings({}).error, /PARADISE_API_KEY/);
+  assert.match(checkoutSettings({}).error, /CHECKOUT_ENABLED/);
+  assert.match(checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin }).error, /PARADISE_\* ou OMEGAPAY_\*/);
+  assert.match(checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin, OMEGAPAY_PUBLIC_KEY: 'pk_' + 'p'.repeat(30) }).error, /OMEGAPAY_SECRET_KEY, OMEGAPAY_WEBHOOK_TOKEN/);
+  assert.match(checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin, OMEGAPAY_PUBLIC_KEY: 'pk_' + 'p'.repeat(30), OMEGAPAY_SECRET_KEY: 'sk_' + 's'.repeat(30), OMEGAPAY_WEBHOOK_TOKEN: 'curto' }).error, /32\+/);
+  const onlyOmega = checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin, OMEGAPAY_PUBLIC_KEY: 'pk_' + 'p'.repeat(30), OMEGAPAY_SECRET_KEY: 'sk_' + 's'.repeat(30), OMEGAPAY_WEBHOOK_TOKEN: omegaToken });
+  assert.deepEqual(Object.keys(onlyOmega.gateways), ['omegapay']);
   assert.match(checkoutSettings({ PARADISE_API_KEY: 'k'.repeat(40), PARADISE_API_BASE_URL: 'https://g.example.test', PARADISE_STORE_ID: '1',
     PARADISE_WEBHOOK_TOKEN: token, CHECKOUT_ENABLED: 'sim', APP_ORIGIN: origin }).error, /CHECKOUT_ENABLED/);
   const ok = checkoutSettings({ PARADISE_API_KEY: 'k'.repeat(40), PARADISE_API_BASE_URL: 'https://g.example.test', PARADISE_STORE_ID: '1',
     PARADISE_WEBHOOK_TOKEN: token, CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin });
   assert.equal(ok.error, undefined);
   assert.equal(ok.origin, origin);
+  assert.deepEqual(Object.keys(ok.gateways), ['paradise']);
 });
 
 test('cart → checkout → Pix → verified payment confirms the order once', async (t) => {
@@ -217,4 +258,78 @@ test('expired Pix lets the buyer rebuild the cart from the order', async (t) => 
   const redo = await s.request(orderPath + '/refazer', { method: 'POST', form: {} });
   assert.equal(redo.res.headers.get('location'), '/carrinho');
   assert.match((await s.request('/carrinho')).html, /Numeração 39/);
+});
+
+const buyerFor = (html, frete = 'gratis') => ({ tentativa: /name="tentativa" value="([^"]+)"/.exec(html)[1], validade: /name="validade" value="([^"]+)"/.exec(html)[1],
+  nome: 'Cliente Teste', email: 'c@example.test', telefone: '11900000000', cpf, cep: '01001000', rua: 'Rua A', numero: '10', bairro: 'Centro',
+  cidade: 'São Paulo', uf: 'SP', aceite: 'on', frete });
+
+test('orders up to R$ 200 go to OmegaPay; larger ones to Paradise', async (t) => {
+  const s = await setup({ withOmega: true });
+  t.after(s.close);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca' } });
+  const done = await s.request('/finalizar', { method: 'POST', form: buyerFor((await s.request('/finalizar')).html) });
+  const orderPath = done.res.headers.get('location');
+  const orderId = orderPath.split('/').pop();
+  assert.equal(s.paradise.calls.length, 0, 'R$ 149,00 does not touch Paradise');
+  const create = s.omega.calls.find((c) => c.path === '/api/v1/gateway/pix/receive');
+  assert.equal(create.body.amount, 149, 'OmegaPay takes reais');
+  assert.equal(create.body.identifier, orderId);
+  assert.equal(create.body.client.document, '52998224725');
+  assert.deepEqual(create.body.products.map((p) => [p.quantity, p.price]), [[1, 149]]);
+  assert.equal(create.body.shippingFee, 0);
+  assert.equal(create.body.callbackUrl, `${origin}/webhooks/omegapay/${omegaToken}`);
+  assert.equal(create.headers['x-secret-key'], 'sk_' + 's'.repeat(30));
+  const { rows: [pay] } = await s.db.query('SELECT provider, provider_charge_id, amount_cents, pix_qr_data_uri FROM sports.payments WHERE order_id = $1', [orderId]);
+  assert.deepEqual([pay.provider, pay.provider_charge_id, pay.amount_cents], ['omegapay', 'omg1', 14900]);
+  assert.match(pay.pix_qr_data_uri, /^data:image\/png;base64,/, 'QR is generated locally from the Pix code');
+
+  const page = await s.request(orderPath);
+  assert.match(page.html, /00020126OMEGAomg1/);
+  assert.match(page.html, /<img class="pix-qr" src="data:image\/png;base64,/);
+  const queries = () => s.omega.calls.filter((c) => c.path === '/api/v1/gateway/transactions').length;
+  assert.equal(queries(), 0, 'no polling right after the charge is created');
+
+  // Webhook forjado: a consulta diz pendente → nada muda.
+  const forged = await s.request('/webhooks/omegapay/' + omegaToken, { method: 'POST', json: { event: 'TRANSACTION_PAID', transaction: { id: 'omg1', status: 'COMPLETED' } } });
+  assert.equal(forged.res.status, 200);
+  assert.equal((await s.db.query('SELECT status FROM sports.orders WHERE id = $1', [orderId])).rows[0].status, 'awaiting_payment');
+  assert.equal((await s.request('/webhooks/omegapay/errado', { method: 'POST', json: {} })).res.status, 404);
+
+  Object.assign(s.omega.charges.get(orderId), { status: 'COMPLETED', payedAt: '2026-12-06T13:04:00.000Z' });
+  await s.request('/webhooks/omegapay/' + omegaToken, { method: 'POST', json: { event: 'TRANSACTION_PAID', transaction: { id: 'omg1' } } });
+  const { rows: [o] } = await s.db.query('SELECT o.status, p.status AS pay FROM sports.orders o JOIN sports.payments p ON p.order_id = o.id WHERE o.id = $1', [orderId]);
+  assert.deepEqual([o.status, o.pay], ['confirmed', 'paid']);
+  assert.match((await s.request(orderPath)).html, /Pagamento confirmado/);
+
+  // Acima de R$ 200 → Paradise.
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '41|Preta, branca', quantidade: '2' } });
+  await s.request('/finalizar', { method: 'POST', form: buyerFor((await s.request('/finalizar')).html) });
+  assert.equal(s.paradise.calls.find((c) => c.path === '/api/v1/transaction').body.amount, 29800);
+  assert.equal(s.omega.calls.filter((c) => c.path === '/api/v1/gateway/pix/receive').length, 1);
+});
+
+test('OmegaPay is only re-queried as a fallback when the webhook is late', async (t) => {
+  const s = await setup({ withOmega: true });
+  t.after(s.close);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '39|Preta, branca' } });
+  const orderPath = (await s.request('/finalizar', { method: 'POST', form: buyerFor((await s.request('/finalizar')).html) })).res.headers.get('location');
+  const orderId = orderPath.split('/').pop();
+  await s.db.query("UPDATE sports.payments SET created_at = created_at - interval '3 minutes' WHERE order_id = $1", [orderId]);
+  Object.assign(s.omega.charges.get(orderId), { status: 'COMPLETED', payedAt: new Date(Date.now() - 60_000).toISOString().replace(/\.\d{3}Z$/, '.000Z') });
+  s.setClock(new Date(Date.now()));
+  const page = await s.request(orderPath);
+  assert.match(page.html, /Pagamento confirmado/);
+  assert.deepEqual(s.omega.calls.filter((c) => c.path === '/api/v1/gateway/transactions').map((c) => c.query), [{ clientIdentifier: orderId }]);
+});
+
+test('with only OmegaPay, orders above R$ 200 are refused before creating anything', async (t) => {
+  const s = await setup({ withParadise: false, withOmega: true });
+  t.after(s.close);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca', quantidade: '2' } });
+  const res = await s.request('/finalizar', { method: 'POST', form: buyerFor((await s.request('/finalizar')).html) });
+  assert.equal(res.res.status, 422);
+  assert.match(res.html, /pedidos de até R\$\s?200,00/);
+  assert.equal(s.omega.calls.length, 0);
+  assert.equal((await s.db.query('SELECT count(*)::int n FROM sports.orders')).rows[0].n, 0);
 });

@@ -36,11 +36,15 @@ Aplicar no Supabase (SQL Editor, na ordem) as migrations de `db/migrations/` que
 - **Loja** (este projeto): `www.sportschuteiras.com` como principal (a Vercel redireciona `sportschuteiras.com` para ele); `sportschuteiras.online` e `www.sportschuteiras.online` redirecionam para `www.sportschuteiras.com`. Depois de ativar, `APP_ORIGIN=https://www.sportschuteiras.com` e Redeploy. Atualize também a URL do webhook na Paradise.
 - **Painel** (`admin-web/`): segundo projeto Vercel, importando o mesmo repositório com **Root Directory = `admin-web`** e domínio `www.sportschuteiras.org` (o `.org` sem www redireciona). `admin-web/vercel.json` redireciona `/` para `/admin`, serve os arquivos em `/admin/*` e envia cabeçalhos de segurança (noindex, sem cache, CSP, sem iframe). O endereço da loja usado pelo painel ("Ver loja" e links de campanha) fica em `admin-web/conexao.js` (`loja`).
 
-## Checkout Pix (Paradise)
+## Checkout Pix (OmegaPay até R$ 200 + Paradise acima)
 O carrinho, a finalização e o Pix ligam sozinhos quando **tudo** abaixo estiver pronto; até lá a loja mostra só o catálogo e o log diz `Checkout desligado: ...`.
 1. Supabase → SQL Editor: rodar `db/checkout-supabase.sql` (pode rodar mais de uma vez). A última consulta deve mostrar três `true`.
-2. Vercel (projeto da loja): `PARADISE_API_KEY`, `PARADISE_API_BASE_URL`, `PARADISE_STORE_ID`, `PARADISE_WEBHOOK_TOKEN`, `CHECKOUT_ENABLED=true` e `APP_ORIGIN` HTTPS. Redeploy.
+2. Vercel (projeto da loja): `CHECKOUT_ENABLED=true`, `APP_ORIGIN` HTTPS e pelo menos um gateway completo:
+   - **OmegaPay** (pedidos de até R$ 200,00): `OMEGAPAY_PUBLIC_KEY`, `OMEGAPAY_SECRET_KEY`, `OMEGAPAY_WEBHOOK_TOKEN` (32+ caracteres aleatórios). A URL do aviso vai junto com cada cobrança (`/webhooks/omegapay/<token>`); não precisa cadastrar no painel.
+   - **Paradise** (pedidos acima de R$ 200,00): `PARADISE_API_KEY`, `PARADISE_API_BASE_URL`, `PARADISE_STORE_ID`, `PARADISE_WEBHOOK_TOKEN`.
+   - Só com a OmegaPay, pedidos acima de R$ 200,00 recebem um aviso na finalização e não são criados. Só com a Paradise, ela atende todos os valores.
+   Redeploy. O log mostra `Checkout Pix ligado: paradise + omegapay`.
 3. Paradise → Webhooks: `https://www.sportschuteiras.com/webhooks/paradise/<PARADISE_WEBHOOK_TOKEN>` (com www), eventos Venda Aprovada/Pendente/Reembolsada.
 4. Fazer uma compra real de valor baixo e conferir: QR Code aparece, pagamento confirma sozinho, pedido aparece no painel como confirmado.
 
-Como funciona: preços e frete são recalculados no servidor; o pedido é criado uma única vez por formulário (duplo clique não duplica); o CPF vai só para a Paradise (não fica no banco); o pedido só é confirmado com a consulta à API da Paradise (webhook ou abertura da página do pedido) — o conteúdo do aviso não é usado como prova; a página do pedido só abre no navegador que fez a compra.
+Como funciona: preços e frete são recalculados no servidor; o pedido é criado uma única vez por formulário (duplo clique não duplica); o CPF vai só para o gateway (não fica no banco); o pedido só é confirmado com a consulta à API do gateway (webhook ou abertura da página do pedido; na OmegaPay, que bloqueia consultas repetidas, a página só consulta se o aviso atrasar mais de 2 minutos) — o conteúdo do aviso não é usado como prova; a página do pedido só abre no navegador que fez a compra.

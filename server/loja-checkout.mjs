@@ -1,21 +1,28 @@
 /**
- * Carrinho, finalização e pagamento Pix (Paradise) da loja publicada.
+ * Carrinho, finalização e pagamento Pix da loja publicada.
+ * Gateways: OmegaPay para pedidos de até R$ 200,00 (limite dela) e Paradise acima disso.
+ * Se só um estiver configurado, ele atende o que conseguir.
  *
  * Princípios:
  * - Preço, frete e total são sempre recalculados no servidor; o navegador só envia SKU e quantidade.
  * - O pedido é montado por sports.assemble_pending_order (migração 006), que é idempotente
  *   por (escopo do navegador, tentativa) — enviar o formulário duas vezes não duplica o pedido.
- * - O pedido só vira "confirmado" com um snapshot da Paradise obtido pela API (webhook ou
+ * - O pedido só vira "confirmado" com um snapshot do gateway obtido pela API (webhook ou
  *   consulta da página do pedido), decidido por decideVerifiedPixEvent. O corpo do webhook
  *   nunca é usado como prova.
- * - O CPF é enviado à Paradise e não é gravado no banco da loja.
+ * - O CPF é enviado ao gateway e não é gravado no banco da loja.
  */
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { rateLimit } from 'express-rate-limit';
 import { orderAssemblyRepository, OrderAssemblyError } from './order-assembly.mjs';
 import { decideVerifiedPixEvent } from './pix-state.mjs';
-import { createParadiseClient, ParadiseError } from './paradise.mjs';
+import { createParadiseClient } from './paradise.mjs';
+import { createOmegaPayClient } from './omegapay.mjs';
+
+class CheckoutPixError extends Error {
+  constructor(code) { super('Pix: ' + code); this.code = code; }
+}
 import { esc, brl } from './store-markup.mjs';
 import { shippingOptions } from './store-config.mjs';
 
@@ -29,25 +36,38 @@ const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', '
 const digits = (v) => String(v ?? '').replace(/\D/g, '');
 const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
-/** Configuração a partir do ambiente. Retorna { error } quando algo obrigatório falta. */
+/**
+ * Configuração a partir do ambiente. Retorna { error } quando algo obrigatório falta.
+ * Cada gateway é opcional, mas se uma variável dele existir, todas as dele são exigidas.
+ */
 export function checkoutSettings(env = process.env, { fetchImpl } = {}) {
-  const missing = ['PARADISE_API_KEY', 'PARADISE_API_BASE_URL', 'PARADISE_STORE_ID', 'PARADISE_WEBHOOK_TOKEN', 'CHECKOUT_ENABLED', 'APP_ORIGIN']
-    .filter((k) => !env[k]);
+  const missing = ['CHECKOUT_ENABLED', 'APP_ORIGIN'].filter((k) => !env[k]);
   if (missing.length) return { error: 'faltam ' + missing.join(', ') };
   if (env.CHECKOUT_ENABLED !== 'true') return { error: 'CHECKOUT_ENABLED não é true' };
-  if (env.PARADISE_WEBHOOK_TOKEN.length < 32) return { error: 'PARADISE_WEBHOOK_TOKEN precisa de 32+ caracteres' };
   const origin = new URL(env.APP_ORIGIN);
-  if (origin.protocol !== 'https:') return { error: 'APP_ORIGIN precisa ser HTTPS para receber o aviso da Paradise' };
-  let client;
-  try {
-    client = createParadiseClient({ apiKey: env.PARADISE_API_KEY, baseUrl: env.PARADISE_API_BASE_URL, storeId: env.PARADISE_STORE_ID, productHash: env.PARADISE_PRODUCT_HASH || '', fetchImpl });
-  } catch (error) { return { error: 'configuração da Paradise inválida (' + (error.code ?? 'erro') + ')' }; }
-  if (!client) return { error: 'PARADISE_API_KEY inválida' };
-  return {
-    client,
-    origin: origin.origin,
-    webhookToken: env.PARADISE_WEBHOOK_TOKEN,
+  if (origin.protocol !== 'https:') return { error: 'APP_ORIGIN precisa ser HTTPS para receber o aviso do gateway' };
+  const groups = {
+    paradise: ['PARADISE_API_KEY', 'PARADISE_API_BASE_URL', 'PARADISE_STORE_ID', 'PARADISE_WEBHOOK_TOKEN'],
+    omegapay: ['OMEGAPAY_PUBLIC_KEY', 'OMEGAPAY_SECRET_KEY', 'OMEGAPAY_WEBHOOK_TOKEN'],
   };
+  const gateways = {};
+  for (const [name, keys] of Object.entries(groups)) {
+    if (!keys.some((k) => env[k])) continue;
+    const absent = keys.filter((k) => !env[k]);
+    if (absent.length) return { error: 'faltam ' + absent.join(', ') };
+    const tokenKey = keys.at(-1);
+    if (env[tokenKey].length < 32) return { error: tokenKey + ' precisa de 32+ caracteres' };
+    let client;
+    try {
+      client = name === 'paradise'
+        ? createParadiseClient({ apiKey: env.PARADISE_API_KEY, baseUrl: env.PARADISE_API_BASE_URL, storeId: env.PARADISE_STORE_ID, productHash: env.PARADISE_PRODUCT_HASH || '', fetchImpl })
+        : createOmegaPayClient({ publicKey: env.OMEGAPAY_PUBLIC_KEY, secretKey: env.OMEGAPAY_SECRET_KEY, fetchImpl });
+    } catch (error) { return { error: 'configuração de ' + name + ' inválida (' + (error.code ?? 'erro') + ')' }; }
+    if (!client) return { error: 'chaves de ' + name + ' inválidas' };
+    gateways[name] = { client, webhookToken: env[tokenKey] };
+  }
+  if (!Object.keys(gateways).length) return { error: 'faltam as variáveis de um gateway (PARADISE_* ou OMEGAPAY_*)' };
+  return { gateways, origin: origin.origin };
 }
 
 /** Confere se o banco tem o que o checkout precisa (migrações 004, 006 e 013). */
@@ -130,13 +150,20 @@ export function parseBuyer(body = {}) {
 /**
  * @param {object} o
  * @param o.db           pg.Pool (ou PGlite nos testes)
- * @param o.client       cliente Paradise (createParadiseClient)
+ * @param o.gateways     { paradise?: { client, webhookToken }, omegapay?: { client, webhookToken } }
+ * @param o.client       (compatibilidade) cliente Paradise sozinho — equivale a gateways.paradise
  * @param o.shipping     opções de frete [{ id, name, cents, days }] (padrão: store-config)
  * @param o.origin       origem pública HTTPS da loja (APP_ORIGIN)
- * @param o.webhookToken token secreto da URL do webhook
+ * @param o.webhookToken (compatibilidade) token do webhook da Paradise
  * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
  */
-export function createLojaCheckout({ db, client, shipping = shippingOptions, origin, webhookToken, render, now = () => new Date(), log = console.error }) {
+export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, now = () => new Date(), log = console.error }) {
+  const gw = {};
+  for (const [provider, g] of Object.entries(gateways ?? (client ? { paradise: { client, webhookToken } } : {}))) {
+    if (g?.client) gw[provider] = { provider, client: g.client, postback: `${origin}/webhooks/${provider}/${g.webhookToken}` };
+  }
+  /** OmegaPay até o limite dela; acima disso, Paradise. null = nenhum gateway aceita este valor. */
+  const gatewayFor = (totalCents) => (gw.omegapay && totalCents <= gw.omegapay.client.maxCents ? gw.omegapay : gw.paradise) ?? null;
   const assembly = orderAssemblyRepository(db);
   const secure = origin.startsWith('https:');
   const cookie = (res, name, value, maxAge) => res.append('Set-Cookie',
@@ -146,7 +173,6 @@ export function createLojaCheckout({ db, client, shipping = shippingOptions, ori
     if (!UUID.test(scope)) { scope = randomUUID(); cookie(res, SCOPE, scope, 60 * 60 * 24 * 90); }
     return scope.toLowerCase();
   };
-  const postback = `${origin}/webhooks/paradise/${webhookToken}`;
   const price = (cents) => cents === 0 ? 'Grátis' : brl(cents);
   const optionByCents = (cents) => shipping.find((o) => o.cents === cents);
 
@@ -161,22 +187,22 @@ export function createLojaCheckout({ db, client, shipping = shippingOptions, ori
     return { items, subtotal: items.reduce((s, i) => s + i.unit_price_cents * i.quantity, 0), missing: lines.size - items.length };
   }
 
-  /** Aplica um snapshot verificado da Paradise (webhook ou consulta). */
+  /** Aplica um snapshot verificado do gateway (webhook ou consulta). */
   async function applyVerifiedCharge(charge, eventId) {
     return inTransaction(db, async (tx) => {
       const { rows: [row] } = await tx.query(
         `SELECT p.id AS payment_id, p.order_id, p.provider_charge_id, p.amount_cents, p.status AS payment_status, p.expires_at,
                 o.status AS order_status, o.total_cents
          FROM sports.payments p JOIN sports.orders o ON o.id = p.order_id
-         WHERE p.provider = 'paradise' AND p.provider_charge_id = $1 FOR UPDATE OF p, o`, [charge.chargeId]);
+         WHERE p.provider = $2 AND p.provider_charge_id = $1 FOR UPDATE OF p, o`, [charge.chargeId, charge.provider]);
       if (!row) return { action: 'ignore', reason: 'payment-not-found' };
-      const { rows: [prev] } = await tx.query('SELECT event_id FROM sports.payment_events WHERE provider = $1 AND event_id = $2', ['paradise', eventId]);
+      const { rows: [prev] } = await tx.query('SELECT event_id FROM sports.payment_events WHERE provider = $1 AND event_id = $2', [charge.provider, eventId]);
       const decision = decideVerifiedPixEvent({
-        payment: { provider: 'paradise', providerChargeId: row.provider_charge_id, merchantId: charge.merchantId, orderId: row.order_id,
+        payment: { provider: charge.provider, providerChargeId: row.provider_charge_id, merchantId: charge.merchantId, orderId: row.order_id,
           amountCents: row.amount_cents, currency: 'BRL', status: row.payment_status, expiresAt: new Date(row.expires_at).toISOString() },
         order: { id: row.order_id, totalCents: row.total_cents, status: row.order_status, canConfirmPayment: row.order_status === 'awaiting_payment' },
         charge, eventId, now: now().toISOString(),
-        previousEvent: prev ? { provider: 'paradise', eventId, chargeId: charge.chargeId } : undefined,
+        previousEvent: prev ? { provider: charge.provider, eventId, chargeId: charge.chargeId } : undefined,
       });
       if (decision.action === 'reject') { log('checkout.pix.rejeitado', decision.reason); return decision; }
       if (!decision.event) return decision; // duplicado
@@ -198,7 +224,7 @@ export function createLojaCheckout({ db, client, shipping = shippingOptions, ori
       }
       const type = decision.action === 'transition' ? decision.paymentStatus : `${decision.action}:${decision.reason}`;
       await tx.query('INSERT INTO sports.payment_events (provider, event_id, payment_id, event_type) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING',
-        ['paradise', eventId, row.payment_id, type.slice(0, 80)]);
+        [charge.provider, eventId, row.payment_id, type.slice(0, 80)]);
       if (decision.action === 'review') log('checkout.pix.revisao', decision.reason, row.order_id);
       return decision;
     });
@@ -211,28 +237,34 @@ export function createLojaCheckout({ db, client, shipping = shippingOptions, ori
       const { rows: [current] } = await tx.query(
         "SELECT status FROM sports.payments WHERE order_id = $1 AND status IN ('pending', 'paid') LIMIT 1", [order.order_id]);
       if (current) return { reused: true };
+      const g = gatewayFor(order.total_cents);
+      if (!g) throw new CheckoutPixError('NO_GATEWAY_FOR_AMOUNT');
+      const { rows: lines } = await tx.query(
+        'SELECT sku_snapshot AS id, product_snapshot AS name, quantity, unit_price_cents AS "unitCents" FROM sports.order_items WHERE order_id = $1 ORDER BY sku_snapshot', [order.order_id]);
+      const { rows: [totals] } = await tx.query('SELECT shipping_cents FROM sports.orders WHERE id = $1', [order.order_id]);
       let pix;
       try {
-        pix = await client.createPix({
+        pix = await g.client.createPix({
+          items: lines, shippingCents: totals?.shipping_cents,
           amountCents: order.total_cents, reference: order.order_id,
           description: `Pedido ${order.order_number} SportsChuteiras`,
           customer: { name: buyer.nome, email: buyer.email, document: buyer.cpf, phone: buyer.telefone },
           address: { street: buyer.rua, number: buyer.numero, complement: buyer.complemento, neighborhood: buyer.bairro, city: buyer.cidade, state: buyer.uf, zipcode: buyer.cep },
-          postbackUrl: postback,
+          postbackUrl: g.postback,
         });
       } catch (error) {
-        if (!(error instanceof ParadiseError) || !error.retryable) throw error;
+        if (!error?.retryable) throw error;
         // A cobrança pode ter sido criada mesmo sem resposta: nunca criar outra às cegas.
-        const found = await client.findByReference(order.order_id).catch(() => null);
+        const found = await g.client.findByReference(order.order_id).catch(() => null);
         if (!found) throw error;
         pix = { chargeId: found.chargeId, amountCents: found.amountCents, pixCode: null, qrCodeDataUri: null, expiresAt: null };
       }
-      if (pix.amountCents !== order.total_cents) throw new ParadiseError('AMOUNT_MISMATCH');
+      if (pix.amountCents !== order.total_cents) throw new CheckoutPixError('AMOUNT_MISMATCH');
       const expires = pix.expiresAt ?? new Date(now().getTime() + 30 * 60_000).toISOString();
       await tx.query(
         `INSERT INTO sports.payments (order_id, provider, provider_charge_id, idempotency_key, amount_cents, status, expires_at, pix_code, pix_qr_data_uri)
-         VALUES ($1, 'paradise', $2, $3, $4, 'pending', $5, $6, $7)`,
-        [order.order_id, pix.chargeId, randomUUID(), pix.amountCents, expires, pix.pixCode, pix.qrCodeDataUri]);
+         VALUES ($1, $8, $2, $3, $4, 'pending', $5, $6, $7)`,
+        [order.order_id, pix.chargeId, randomUUID(), pix.amountCents, expires, pix.pixCode, pix.qrCodeDataUri, g.provider]);
       return { reused: false };
     });
   }
@@ -356,6 +388,7 @@ export function createLojaCheckout({ db, client, shipping = shippingOptions, ori
       const option = shipping.find((o) => o.id === req.body.frete);
       buyer.frete = option?.id;
       if (!option) errors.push('Escolha o tipo de entrega.');
+      else if (!gatewayFor(subtotal + option.cents)) errors.push('No momento o Pix está disponível para pedidos de até ' + brl(gw.omegapay?.client.maxCents ?? 0) + '. Divida a compra em pedidos menores ou fale com o atendimento.');
       if (errors.length) return checkoutForm(res, { items, subtotal, buyer: { ...buyer, cpf: '' }, errors, attempt, validity });
       const quote = () => ({
         items: items.map((i) => ({ sku: i.sku, quantity: i.quantity, unitPriceCents: i.unit_price_cents })),
@@ -392,6 +425,17 @@ export function createLojaCheckout({ db, client, shipping = shippingOptions, ori
     } catch (error) { next(error); }
   });
 
+  // OmegaPay bloqueia consultas repetidas: só como reserva, se o aviso não chegou em 2 min, e no máximo a cada 2 min.
+  const lastCheck = new Map();
+  function shouldCheck(pay) {
+    if (pay.provider !== 'omegapay') return true;
+    const t = Date.now(); // relógio real: created_at vem do banco
+    if (t - new Date(pay.created_at).getTime() < 2 * 60_000 || t - (lastCheck.get(pay.id) ?? 0) < 2 * 60_000) return false;
+    if (lastCheck.size > 5000) lastCheck.clear();
+    lastCheck.set(pay.id, t);
+    return true;
+  }
+
   async function loadOrder(req, id) {
     if (!UUID.test(id)) return null;
     const scope = readCookie(req, SCOPE);
@@ -404,7 +448,7 @@ export function createLojaCheckout({ db, client, shipping = shippingOptions, ori
     const { rows: items } = await db.query(
       'SELECT sku_snapshot AS sku, product_snapshot AS name, size_snapshot AS size, quantity, unit_price_cents FROM sports.order_items WHERE order_id = $1 ORDER BY product_snapshot', [id]);
     const { rows: [pay] } = await db.query(
-      'SELECT status, pix_code, pix_qr_data_uri, expires_at FROM sports.payments WHERE order_id = $1 ORDER BY created_at DESC LIMIT 1', [id]);
+      'SELECT id, provider, status, pix_code, pix_qr_data_uri, expires_at, created_at FROM sports.payments WHERE order_id = $1 ORDER BY created_at DESC LIMIT 1', [id]);
     return { ...o, items, pay };
   }
 
@@ -412,11 +456,12 @@ export function createLojaCheckout({ db, client, shipping = shippingOptions, ori
     try {
       let o = await loadOrder(req, req.params.id);
       if (!o) return res.status(404).type('text').send('Pedido não encontrado neste navegador.');
-      if (o.status === 'awaiting_payment' && o.pay?.status === 'pending') {
-        // Não depende só do webhook: consulta a Paradise ao abrir a página.
+      const g = gw[o.pay?.provider];
+      if (o.status === 'awaiting_payment' && o.pay?.status === 'pending' && g && shouldCheck(o.pay)) {
+        // Não depende só do webhook: consulta o gateway ao abrir a página (OmegaPay: com intervalo, ela bloqueia polling).
         try {
-          const charge = await client.findByReference(o.id);
-          if (charge) await applyVerifiedCharge(charge, `paradise:${charge.chargeId}:${charge.providerStatus}`.slice(0, 200));
+          const charge = await g.client.findByReference(o.id);
+          if (charge) await applyVerifiedCharge(charge, `${g.provider}:${charge.chargeId}:${charge.providerStatus}`.slice(0, 200));
           o = await loadOrder(req, req.params.id);
         } catch (error) { log('checkout.pix.consulta', error?.code ?? 'SEM_CODIGO'); }
       }

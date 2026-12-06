@@ -6,6 +6,7 @@ import { createStorefront } from './storefront.mjs';
 import { configureCheckoutQuote } from './checkout.mjs';
 import { checkoutSettings, checkoutSchemaReady, createLojaCheckout } from './loja-checkout.mjs';
 import { createParadiseWebhook } from './paradise.mjs';
+import { createOmegaPayWebhook } from './omegapay.mjs';
 
 /**
  * Proxy confiável para req.ip (limites de tentativas).
@@ -67,7 +68,7 @@ export async function createServerApp(env = process.env) {
     checkoutApp.use(checkoutQuote);
     app.use(checkoutApp);
   }
-  // Checkout Pix: só liga com Paradise + frete configurados e o banco com as migrações 004, 006 e 013.
+  // Checkout Pix: só liga com ao menos um gateway (Paradise e/ou OmegaPay) configurado e o banco com as migrações 004, 006 e 013.
   let checkout = null;
   const settings = checkoutSettings(env);
   if (settings.error) {
@@ -77,9 +78,13 @@ export async function createServerApp(env = process.env) {
   } else {
     let loja;
     checkout = ({ render }) => (loja = createLojaCheckout({ db, ...settings, render }));
-    app.use(createParadiseWebhook({ client: settings.client, token: settings.webhookToken,
-      onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId),
-      log: (event, data) => console.log(event, JSON.stringify(data)) }));
+    const hooks = { paradise: createParadiseWebhook, omegapay: createOmegaPayWebhook };
+    for (const [name, g] of Object.entries(settings.gateways)) {
+      app.use(hooks[name]({ client: g.client, token: g.webhookToken,
+        onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId),
+        log: (event, data) => console.log(event, JSON.stringify(data)) }));
+    }
+    console.log('Checkout Pix ligado:', Object.keys(settings.gateways).join(' + '));
   }
   app.use(createStorefront({ db, productMediaBaseUrl: env.PRODUCT_MEDIA_BASE_URL, checkout }));
   app.use(createAdminApp({ origin: APP_ORIGIN, auth: api, db, trustProxy: ingressCidrs }));
