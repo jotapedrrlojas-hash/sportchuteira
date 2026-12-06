@@ -14,6 +14,7 @@ A loja (vitrine + painel `/admin`) roda como **uma função** da Vercel (`api/in
 | `SUPABASE_URL` | `https://<ref>.supabase.co` (Supabase → Project Settings → API) |
 | `SUPABASE_PUBLISHABLE_KEY` | Chave **publicável** (`sb_publishable_…`). Nunca a `service_role`/secret. |
 | `DATABASE_URL` | Supabase → **Connect → Transaction pooler** (porta **6543**), com a senha do banco. |
+| `DATABASE_CA_PEM` | **Obrigatória com Supabase.** Supabase → Project Settings → Database → SSL Configuration → *Download certificate*; cole o conteúdo inteiro do `.crt` (de `-----BEGIN CERTIFICATE-----` até `-----END CERTIFICATE-----`). É um certificado público. Sem ele o log mostra `SELF_SIGNED_CERT_IN_CHAIN`. |
 | `PRODUCT_MEDIA_BASE_URL` | Opcional: URL pública das fotos (ex.: bucket do Supabase Storage). |
 
 As demais (`WHATSAPP_NUMBER`, `COMPANY_*`, pixels, Rastrocode, Paradise) estão em `.env.example` e `docs/PENDENCIAS.md`. Sem as quatro obrigatórias, o site responde "Loja em configuração" (503) em vez de quebrar.
