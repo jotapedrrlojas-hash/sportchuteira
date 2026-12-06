@@ -608,12 +608,14 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
     const trackerOrigin = trackerPage ? new URL(rastrocode.widgetSrc ?? rastrocode.baseUrl).origin : null;
     // Formulário de cartão da Stripe (página do pedido): Stripe.js e seus iframes vêm só dos domínios da Stripe.
     const stripePage = body.includes('data-stripe-key=');
-    const scriptSrc = ["'self'", hashes, trackerOrigin, stripePage && 'https://js.stripe.com'].filter(Boolean).join(' ');
+    // Diretivas conforme docs.stripe.com/security/guide (Stripe.js + Link); *.js.stripe.com abre iframes
+    // em outras origens (carteiras como Apple Pay/Google Pay e desempenho).
+    const scriptSrc = ["'self'", hashes, trackerOrigin, stripePage && 'https://js.stripe.com https://*.js.stripe.com'].filter(Boolean).join(' ');
     // Atenção (auditoria 06/12/2026): o widget da Rastrocode GERA a linha do tempo no navegador
     // (horários pseudoaleatórios e eventos calculados por prazo), não mostra movimentações reais.
     // Não liberar contornos para ele funcionar; ver docs/AUDITORIA.md.
-    const connectSrc = ["'self'", analyticsOrigins, trackerOrigin, stripePage && 'https://api.stripe.com https://merchant-ui-api.stripe.com'].filter(Boolean).join(' ');
-    const frameSrc = [trackerOrigin, stripePage && 'https://js.stripe.com https://hooks.stripe.com'].filter(Boolean).join(' ');
+    const connectSrc = ["'self'", analyticsOrigins, trackerOrigin, stripePage && 'https://api.stripe.com https://merchant-ui-api.stripe.com https://link.com https://*.link.com'].filter(Boolean).join(' ');
+    const frameSrc = [trackerOrigin, stripePage && 'https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://link.com https://*.link.com'].filter(Boolean).join(' ');
     res.status(status).set({
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'same-origin',
@@ -621,7 +623,7 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
       // O widget da Rastrocode injeta estilos inline; só a página de rastreio abre
       // style-src para 'unsafe-inline'. Scripts continuam restritos à própria origem.
       'Content-Security-Policy': `default-src 'none'; style-src 'self'${trackerPage ? " 'unsafe-inline'" : ''}; script-src ${scriptSrc}; img-src 'self'` + (body.includes('src="data:image/png;base64,') ? ' data:' : '') +
-        (base ? ' ' + base.origin : '') + (trackerOrigin ? ' ' + trackerOrigin : '') + (stripePage ? ' https://*.stripe.com' : '') +
+        (base ? ' ' + base.origin : '') + (trackerOrigin ? ' ' + trackerOrigin : '') + (stripePage ? ' https://*.stripe.com https://*.link.com' : '') +
         (connectSrc ? '; connect-src ' + connectSrc : '') +
         (frameSrc ? '; frame-src ' + frameSrc + '; child-src ' + frameSrc : '') +
         "; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; upgrade-insecure-requests",

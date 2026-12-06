@@ -491,12 +491,13 @@ test('card (Stripe): the session charges exactly the order total from the databa
 
   // Página do pedido: formulário da Stripe com CSP liberando só os domínios dela.
   const page = await s.request(orderPath);
-  assert.match(page.html, /Pague com cartão/);
+  assert.match(page.html, /<h2>Pagamento<\/h2>/);
   assert.match(page.html, /<div id="checkout-form" data-stripe-key="pk_test_123" data-endpoint="\/pedido\/[0-9a-f-]+\/cartao">/);
   assert.match(page.html, /<script src="https:\/\/js\.stripe\.com\/dahlia\/stripe\.js"><\/script>/);
   const csp = page.res.headers.get('content-security-policy');
   assert.match(csp, /script-src 'self'[^;]* https:\/\/js\.stripe\.com/);
-  assert.match(csp, /frame-src https:\/\/js\.stripe\.com https:\/\/hooks\.stripe\.com/);
+  assert.match(csp, /frame-src https:\/\/js\.stripe\.com https:\/\/\*\.js\.stripe\.com https:\/\/hooks\.stripe\.com/);
+  assert.match(csp, /script-src [^;]*https:\/\/\*\.js\.stripe\.com/);
   assert.match(csp, /connect-src 'self'[^;]* https:\/\/api\.stripe\.com/);
   assert.match((await s.request('/assets/stripe-form.js')).html, /initCheckoutFormSdk/);
 

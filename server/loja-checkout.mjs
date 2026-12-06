@@ -675,11 +675,11 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           (optionByCents(o.shipping_cents) ? `<p>${esc(optionByCents(o.shipping_cents).name)}: entrega em até ${optionByCents(o.shipping_cents).days} dias após a confirmação do pagamento.</p>` : '') + '<p>Veja <a href="/entrega">Entrega e envio</a>. Acompanhe pelo <a href="/rastrear-pedido">rastreio</a> quando o envio for registrado.</p></div>';
       } else if (pending && o.pay.provider === 'stripe' && card) {
         // Formulário da Stripe (iframe): o cartão não passa pela loja. A sessão já tem o total deste pedido.
-        main = '<div class="pix-box card-box"><h2>Pague com cartão</h2>' +
-          `<p>Total do pedido: <strong>${esc(brl(o.total_cents))}</strong>. Preencha os dados do cartão abaixo.</p>` +
+        main = '<div class="pix-box card-box"><h2>Pagamento</h2>' +
+          `<p class="card-total"><span>Total do pedido</span><strong>${esc(brl(o.total_cents))}</strong></p>` +
           `<div id="checkout-form" data-stripe-key="${esc(card.publishableKey)}" data-endpoint="/pedido/${esc(o.id)}/cartao"></div>` +
           '<p class="notice notice--error" data-stripe-erro hidden>Não foi possível carregar o pagamento com cartão. Atualize a página ou fale com o atendimento.</p>' +
-          `<p class="muted">Válido até ${esc(new Date(o.pay.expires_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}. Pagamento processado pela Stripe.</p>` +
+          `<p class="card-secure">${icon('lock', 14)} Pagamento criptografado e processado pela Stripe. Válido até ${esc(new Date(o.pay.expires_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}.</p>` +
           '<script src="https://js.stripe.com/dahlia/stripe.js"></script><script src="/assets/stripe-form.js"></script></div>';
       } else if (pending && o.pay.pix_code) {
         main = '<div class="pix-box"><h2>Pague com Pix</h2><p>Abra o app do seu banco, escolha Pix e leia o QR Code ou use o código copia e cola.</p>' +
