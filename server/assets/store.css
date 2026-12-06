@@ -873,6 +873,11 @@ p { margin: 0 0 .75em; }
 }
 .checkout-form fieldset > .pay-option { grid-column: 1 / -1; }
 .pay-option p { margin: 0; }
+/* Pix ou cartão: mesma aparência da escolha de frete; a opção marcada ganha a borda escura. */
+.pay-choice .pay-option { grid-column: 1 / -1; border-color: var(--line-strong); background: none; transition: border-color .2s, background .2s; }
+.pay-choice .pay-option:has(input:checked) { border-color: var(--ink); background: var(--blue-soft); }
+.pay-choice .pay-option + .pay-option { margin-top: 10px; }
+.card-box #checkout-form { margin: 16px 0; min-height: 220px; }
 
 /* ---------------------------------------------------------------- CRO: ancoragem, guia de tamanhos, filtros de avaliações */
 .card-save { margin: 4px 0 0; font-size: .8rem; font-weight: 700; color: var(--go-ink); }
