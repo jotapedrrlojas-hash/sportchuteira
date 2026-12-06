@@ -1,0 +1,258 @@
+// Produtos: listagem com foto, preço e estoque (migração 018), filtros, cadastro em rascunho, edição por seções
+// (dados, numerações/SKUs com preço e saldo, imagens, publicação). Sem a 018, cai na listagem antiga.
+import { esc, icon, brl, num, badge, cabecalho, tabelaViva, paginacao, painelLateral, carregando, confirmar, empty, campo } from './ui.js';
+
+const CATEGORIAS = [['campo', 'Campo'], ['society', 'Society'], ['futsal', 'Futsal'], ['trava-mista', 'Trava mista']];
+const TAMANHOS = Array.from({ length: 15 }, (_, i) => String(32 + i));
+let filtro = { busca: '', categoria: '', situacao: '', estoque: '', ordem: '' }, pagina = 0;
+const slugify = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 150);
+const reais = (v) => { const n = Number(String(v).replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : null; };
+const emReais = (c) => (c / 100).toFixed(2).replace('.', ',');
+
+function estoqueBadge(p) {
+  if (p.ilimitado) return badge('Estoque ilimitado', 'info');
+  if (p.disponivel == null) return '<span class="muted">—</span>';
+  if (Number(p.disponivel) <= 0) return badge('Esgotado', 'danger');
+  if (Number(p.skus_baixos) > 0) return badge(num(p.disponivel) + ' un. · baixo', 'warning');
+  return badge(num(p.disponivel) + ' un.', 'success');
+}
+
+export async function produtos(box, ctx) {
+  if (ctx.params.estoque && ctx.params.estoque !== filtro._de) { filtro = { ...filtro, estoque: ctx.params.estoque, _de: ctx.params.estoque }; pagina = 0; }
+  let dados, v2 = true;
+  try { dados = await ctx.v2('produtos', { ...filtro, pagina }); }
+  catch { v2 = false; dados = { itens: await ctx.operacao('produtos', { busca: filtro.busca, pagina }), total: null }; }
+  if (!ctx.ativo()) return;
+  const podeCriar = ctx.pode('criar_produto');
+  const sel = (nome, rotulo, opcoes) => `<select class="select" name="${nome}" aria-label="${rotulo}">${opcoes.map(([v, t]) => `<option value="${v}"${filtro[nome] === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`;
+  box.innerHTML = cabecalho('Produtos', 'Catálogo do banco da loja: o que está publicado aparece na vitrine. Clique em um produto para editar dados, numerações, preços e estoque.',
+    (ctx.pode('catalogo') ? `<a class="btn btn--secondary" href="#/importacao">${icon('upload', 16)} Importar CSV</a>` : '') + (podeCriar ? `<button type="button" class="btn btn--primary" data-novo>${icon('plus', 16)} Cadastrar produto</button>` : '')) +
+    (v2 ? '' : `<div class="notice notice--warning">${icon('alert', 18)}<div><b>Listagem simplificada.</b> Aplique a migração <span class="mono">018_painel_v2.sql</span> no Supabase para ver fotos, preços, estoque e filtros.</div></div>`) +
+    '<section class="card mt-2">' +
+    `<form class="toolbar" data-filtro><label class="search">${icon('search', 18)}<input name="busca" type="search" maxlength="100" placeholder="Nome, identificador, marca ou SKU" value="${esc(filtro.busca)}" aria-label="Buscar produtos"></label>` +
+    (v2 ? sel('categoria', 'Categoria', [['', 'Todas as categorias'], ...CATEGORIAS]) + sel('situacao', 'Situação', [['', 'Todas as situações'], ['publicado', 'Publicados'], ['rascunho', 'Rascunhos']]) +
+      sel('estoque', 'Estoque', [['', 'Qualquer estoque'], ['disponivel', 'Com estoque'], ['baixo', 'Estoque baixo'], ['esgotado', 'Esgotados']]) + sel('ordem', 'Ordenar', [['', 'Nome (A–Z)'], ['recentes', 'Mais recentes'], ['preco', 'Menor preço'], ['estoque', 'Menor estoque']]) : '') +
+    `<button class="btn btn--primary">${icon('filter', 16)} Filtrar</button></form><div data-tabela></div>${paginacao(pagina, dados.itens.length, dados.total)}</section>`;
+
+  const colunas = [
+    { chave: 'nome', titulo: 'Produto', classe: 'cell-first', html: (p) => `<div class="cell-main"><span class="thumb">${p.capa ? `<img src="${esc(ctx.imagem(p.capa, 240))}" alt="" loading="lazy">` : icon('image', 20)}</span><span><b>${esc(p.nome)}</b><small>${esc([p.marca, p.slug].filter(Boolean).join(' · '))}</small></span></div>` },
+    { chave: 'categoria', titulo: 'Categoria' },
+    ...(v2 ? [
+      { chave: 'preco', titulo: 'Preço', classe: 'num', valor: (p) => Number(p.preco ?? 0), html: (p) => (p.preco == null ? '<span class="muted">Sem preço</span>' : (p.preco_original ? `<span class="price-old">${esc(brl(p.preco_original))}</span>` : '') + `<b>${esc(brl(p.preco))}</b>`) },
+      { chave: 'disponivel', titulo: 'Estoque', valor: (p) => (p.ilimitado ? 1e9 : Number(p.disponivel ?? 0)), html: estoqueBadge },
+    ] : []),
+    { chave: 'variantes', titulo: 'SKUs', classe: 'num', valor: (p) => Number(p.variantes) },
+    { chave: 'publicacao', titulo: 'Situação', valor: (p) => (p.publicacao ? 1 : 0), html: (p) => (p.publicacao ? badge(new Date(p.publicacao) > new Date() ? 'Agendado' : 'Publicado', 'success') : badge('Rascunho', 'neutral')) },
+    { chave: 'acoes', titulo: '', sort: false, classe: 'actions-col', html: (p) => (p.publicacao ? `<a class="btn btn--ghost btn--icon btn--sm" href="${esc(ctx.loja + '/produto/' + p.slug)}" target="_blank" rel="noopener" title="Ver na loja" aria-label="Ver ${esc(p.nome)} na loja">${icon('external', 16)}</a>` : '') + `<button type="button" class="btn btn--secondary btn--sm" data-editar="${esc(p.slug)}">${icon('edit', 14)} Editar</button>` },
+  ];
+  tabelaViva(box.querySelector('[data-tabela]'), colunas, dados.itens, {
+    vazio: Object.values(filtro).some(Boolean) ? 'Nenhum produto com esses filtros.' : 'Nenhum produto cadastrado.',
+    aoClicar: (p) => editor(p, ctx),
+  });
+  box.querySelector('[data-tabela] table')?.classList.add('table--cards');
+  box.querySelector('[data-tabela]').addEventListener('click', (e) => { const b = e.target.closest('[data-editar]'); if (b) editor(dados.itens.find((p) => p.slug === b.dataset.editar), ctx); });
+  const f = box.querySelector('[data-filtro]');
+  f.onsubmit = (e) => { e.preventDefault(); filtro = { ...Object.fromEntries(new FormData(f)), _de: filtro._de }; filtro.busca = filtro.busca.trim(); pagina = 0; ctx.recarregar(); };
+  for (const s of f.querySelectorAll('select')) s.onchange = () => f.requestSubmit();
+  for (const b of box.querySelectorAll('[data-page]')) b.onclick = () => { pagina = Math.max(0, pagina + Number(b.dataset.page)); ctx.recarregar(); };
+  const novo = box.querySelector('[data-novo]');
+  if (novo) novo.onclick = () => cadastrar(ctx);
+}
+
+async function cadastrar(ctx) {
+  const d = painelLateral({ titulo: 'Cadastrar produto', subtitulo: 'O produto nasce como rascunho. Depois adicione as numerações e publique.' });
+  const cats = await ctx.rpc('categorias').catch(() => []);
+  d.corpo.innerHTML = '<form class="form" data-form>' +
+    campo('Nome do produto', '<input name="nome" required maxlength="150" autocomplete="off">') +
+    campo('Identificador na URL', '<input name="slug" required maxlength="150" pattern="[a-z0-9]+(-[a-z0-9]+)*">', 'Gerado a partir do nome. Só letras minúsculas, números e hífens. Ex.: chuteira-campo-modelo-x') +
+    campo('Categoria', `<select name="categoria" required>${cats.map((c) => `<option value="${esc(c.id)}">${esc(c.nome)}</option>`).join('')}</select>`) +
+    campo('Descrição', '<textarea name="descricao" maxlength="4000" rows="6"></textarea>', 'Materiais, indicação de piso, ajuste. Até 4.000 caracteres.') +
+    `<div class="drawer-foot"><button type="button" class="btn btn--secondary" data-fechar>Cancelar</button><button class="btn btn--primary">${icon('check', 16)} Salvar rascunho</button></div></form>`;
+  const f = d.corpo.querySelector('form');
+  let slugManual = false;
+  f.slug.oninput = () => { slugManual = true; };
+  f.nome.oninput = () => { if (!slugManual) f.slug.value = slugify(f.nome.value); };
+  d.proteger(() => Boolean(f.nome.value || f.descricao.value));
+  f.onsubmit = (e) => { e.preventDefault(); carregando(f.querySelector('.btn--primary'), async () => {
+    const dados = Object.fromEntries(new FormData(f));
+    try {
+      await ctx.rpc('criar_produto', dados);
+      d.proteger(null); d.fechar(); ctx.aviso('Produto "' + dados.nome + '" criado como rascunho. Agora adicione as numerações.');
+      ctx.recarregar();
+      editor({ slug: dados.slug, nome: dados.nome, descricao: dados.descricao, publicacao: null, variantes: 0 }, ctx, 'skus');
+    } catch (err) { ctx.falha(/duplicate|unique/i.test(err.message) ? Error('Já existe um produto com esse identificador.') : err); }
+  }); };
+}
+
+async function editor(p, ctx, abaInicial = 'dados') {
+  const d = painelLateral({ titulo: p.nome, subtitulo: `<span class="mono">${esc(p.slug)}</span> · ${p.publicacao ? 'Publicado' : 'Rascunho'}`, largura: 'lg', aoFechar: () => { if (mudou) ctx.recarregar(); } });
+  let mudou = false, aba = abaInicial;
+  const abas = [['dados', 'Dados'], ['skus', 'Numerações e preços'], ['imagens', 'Imagens'], ['publicacao', 'Publicação']];
+  const desenhar = async () => {
+    d.corpo.innerHTML = `<div class="tabs" role="tablist">${abas.map(([k, t]) => `<button type="button" role="tab" data-aba="${k}" aria-selected="${aba === k}">${t}</button>`).join('')}</div><div data-painel><div class="sk"></div></div>`;
+    for (const b of d.corpo.querySelectorAll('[data-aba]')) b.onclick = async () => {
+      if (d.sujo?.() && !(await confirmar({ titulo: 'Descartar alterações?', texto: 'Há alterações não salvas nesta aba.', ok: 'Descartar', perigo: true }))) return;
+      aba = b.dataset.aba; desenhar();
+    };
+    const painel = d.corpo.querySelector('[data-painel]');
+    d.sujo = null; d.proteger(null);
+    try { await ({ dados: abaDados, skus: abaSkus, imagens: abaImagens, publicacao: abaPublicacao })[aba](painel, p, ctx, d, () => { mudou = true; }); }
+    catch (e) { painel.innerHTML = empty({ icone: 'alert', titulo: 'Não foi possível carregar', texto: esc(e.message) }); }
+  };
+  desenhar();
+}
+
+async function abaDados(painel, p, ctx, d, marcar) {
+  if (p.descricao === undefined) {
+    const r = await ctx.operacao('produtos', { busca: p.slug, pagina: 0 });
+    Object.assign(p, r.find((x) => x.slug === p.slug) || {});
+  }
+  painel.innerHTML = '<form class="form mt-2">' + campo('Nome', `<input name="nome" required maxlength="150" value="${esc(p.nome)}">`) +
+    campo('Descrição', `<textarea name="descricao" maxlength="4000" rows="10">${esc(p.descricao || '')}</textarea>`, '<span data-cont></span>') +
+    `<dl class="dl"><dt>Identificador</dt><dd class="mono">${esc(p.slug)}</dd><dt>Categoria</dt><dd>${esc(p.categoria || '—')}</dd>${p.marca ? `<dt>Marca</dt><dd>${esc(p.marca)}</dd>` : ''}</dl>` +
+    `<div class="drawer-foot"><button class="btn btn--primary" disabled>${icon('check', 16)} Salvar alterações</button></div></form>`;
+  const f = painel.querySelector('form'), salvar = f.querySelector('.btn--primary'), cont = f.querySelector('[data-cont]');
+  const sujo = () => f.nome.value !== p.nome || f.descricao.value !== (p.descricao || '');
+  const upd = () => { salvar.disabled = !sujo(); cont.textContent = f.descricao.value.length + ' / 4.000 caracteres'; };
+  f.oninput = upd; upd();
+  d.sujo = sujo; d.proteger(sujo);
+  f.onsubmit = (e) => { e.preventDefault(); carregando(salvar, async () => {
+    try {
+      await ctx.operacao('editar_produto', { slug: p.slug, nome_anterior: p.nome, descricao_anterior: p.descricao || '', nome: f.nome.value, descricao: f.descricao.value });
+      p.nome = f.nome.value.trim(); p.descricao = f.descricao.value; marcar(); upd(); ctx.aviso('Produto salvo.');
+      d.el.querySelector('.drawer-head h2').textContent = p.nome;
+    } catch (err) { ctx.falha(err); }
+  }); };
+}
+
+async function abaSkus(painel, p, ctx, d, marcar) {
+  let lista;
+  try { lista = await ctx.v2('variantes', { slug: p.slug }); }
+  catch { painel.innerHTML = `<div class="notice notice--warning mt-2">${icon('alert', 18)}<div>Aplique a migração <span class="mono">018_painel_v2.sql</span> para editar numerações aqui. Enquanto isso, use <a href="#/catalogo">Produtos e SKUs</a> ou a importação CSV.</div></div>`; return; }
+  const podeCriar = ctx.pode('criar_variante');
+  painel.innerHTML = '<div class="mt-2"></div>' + (lista.length ? '<div class="card"><div class="table-wrap"><table class="table variant-table"><thead><tr><th>Numeração</th><th>Cor</th><th>SKU</th><th>Preço (R$)</th><th>Promocional</th><th>Saldo</th><th>Reservado</th></tr></thead><tbody>' +
+    lista.map((v, i) => `<tr${v.ativo ? '' : ' class="muted"'}><td><b>BR ${esc(v.tamanho)}</b></td><td>${esc(v.cor)}</td><td class="mono">${esc(v.sku)}</td>` +
+      (v.ilimitado ? `<td>${esc(emReais(v.preco))}</td><td>${v.promocional ? esc(brl(v.promocional)) : '—'}</td><td colspan="2">${badge('Estoque ilimitado', 'info')}</td>` :
+        `<td><input data-i="${i}" data-campo="preco" inputmode="decimal" value="${esc(emReais(v.preco))}" aria-label="Preço BR ${esc(v.tamanho)}"></td><td>${v.promocional ? esc(brl(v.promocional)) : '—'}</td>` +
+        `<td><input data-i="${i}" data-campo="saldo" type="number" min="${esc(v.reservado)}" max="1000000" value="${esc(v.saldo ?? 0)}" aria-label="Saldo BR ${esc(v.tamanho)}"></td><td class="num">${esc(v.reservado)}</td>`) + '</tr>').join('') +
+    '</tbody></table></div></div><p class="muted"><small>O preço promocional é aplicado pelas Promoções. O saldo não pode ficar abaixo do reservado (pedidos aguardando pagamento).</small></p>' +
+    `<div class="row"><button type="button" class="btn btn--primary" data-salvar disabled>${icon('check', 16)} Salvar preços e saldos</button><span class="muted" data-resumo></span></div>`
+    : empty({ icone: 'tag', titulo: 'Nenhuma numeração cadastrada', texto: 'Adicione as numerações abaixo para poder publicar o produto.' })) +
+    (podeCriar ? `<section class="card mt-3"><div class="card-head"><div><h3>Adicionar numerações</h3><p>Cria um SKU por numeração marcada, com a mesma cor, preço e saldo inicial.</p></div></div><form class="card-body form" data-lote>` +
+      '<div class="form-grid">' + campo('Cor', '<input name="cor" required maxlength="150" placeholder="Ex.: Preto/Azul">') + campo('Preço (R$)', '<input name="preco" required inputmode="decimal" placeholder="199,90">') +
+      campo('Saldo inicial por numeração', '<input name="saldo" type="number" min="0" max="1000000" value="0" required>') + campo('Prefixo do SKU', `<input name="prefixo" required maxlength="100" value="${esc(p.slug.toUpperCase().slice(0, 40))}">`, 'SKU final: PREFIXO-COR-NUMERAÇÃO') + '</div>' +
+      `<fieldset class="fieldset"><legend>Numerações (BR)</legend><div class="chips">${TAMANHOS.map((t) => `<label class="chip"><input type="checkbox" name="tam" value="${t}" class="visually-hidden"><span>${t}</span></label>`).join('')}</div></fieldset>` +
+      `<div class="row"><button class="btn btn--primary">${icon('plus', 16)} Criar numerações</button></div></form></section>` : '');
+  const inputs = [...painel.querySelectorAll('input[data-i]')], salvar = painel.querySelector('[data-salvar]');
+  const mudancas = () => {
+    const m = new Map();
+    for (const inp of inputs) {
+      const v = lista[Number(inp.dataset.i)];
+      const novo = inp.dataset.campo === 'preco' ? reais(inp.value) : Number(inp.value);
+      const antigo = inp.dataset.campo === 'preco' ? v.preco : v.saldo ?? 0;
+      inp.classList.toggle('is-changed', novo !== antigo);
+      if (novo !== antigo) m.set(v.sku, v);
+    }
+    return [...m.values()];
+  };
+  const upd = () => { const n = mudancas().length; if (salvar) { salvar.disabled = !n; painel.querySelector('[data-resumo]').textContent = n ? n + ' numeração(ões) alterada(s)' : ''; } };
+  for (const inp of inputs) inp.oninput = upd;
+  d.sujo = () => mudancas().length > 0; d.proteger(d.sujo);
+  if (salvar) salvar.onclick = () => carregando(salvar, async () => {
+    const itens = mudancas().map((v) => {
+      const val = (c) => painel.querySelector(`input[data-i="${lista.indexOf(v)}"][data-campo="${c}"]`).value;
+      return { sku: v.sku, preco_centavos: reais(val('preco')), saldo: Number(val('saldo')), preco_anterior: v.preco, saldo_anterior: v.saldo ?? 0 };
+    });
+    if (itens.some((i) => !i.preco_centavos || !Number.isInteger(i.saldo) || i.saldo < 0)) return ctx.falha(Error('Confira preços (ex.: 199,90) e saldos (números inteiros).'));
+    try { const n = await ctx.operacao('importar_saldos', { itens }); marcar(); ctx.aviso(n + ' numeração(ões) atualizada(s).'); d.sujo = null; d.proteger(null); abaSkus(painel, p, ctx, d, marcar); }
+    catch (e) { ctx.falha(e); }
+  });
+  const lote = painel.querySelector('[data-lote]');
+  if (lote) {
+    for (const c of lote.querySelectorAll('.chip input')) c.onchange = () => c.parentElement.setAttribute('aria-pressed', String(c.checked));
+    lote.onsubmit = (e) => { e.preventDefault(); carregando(lote.querySelector('.btn--primary'), async () => {
+      const f = Object.fromEntries(new FormData(lote)), tams = [...lote.querySelectorAll('[name=tam]:checked')].map((c) => c.value), centavos = reais(f.preco);
+      if (!tams.length) return ctx.falha(Error('Marque ao menos uma numeração.'));
+      if (!centavos) return ctx.falha(Error('Informe um preço válido, ex.: 199,90.'));
+      const existentes = new Set(lista.map((v) => v.tamanho + '|' + v.cor.toLowerCase()));
+      const novos = tams.filter((t) => !existentes.has(t + '|' + f.cor.trim().toLowerCase()));
+      let feitos = 0;
+      try {
+        for (const t of novos) {
+          await ctx.rpc('criar_variante', { slug: p.slug, sku: [f.prefixo, slugify(f.cor).toUpperCase(), t].join('-').replace(/-+/g, '-').slice(0, 128), tamanho: t, cor: f.cor.trim(), centavos: String(centavos), saldo: String(Number(f.saldo) || 0) });
+          feitos++;
+        }
+        marcar(); ctx.aviso(feitos + ' numeração(ões) criada(s).' + (novos.length < tams.length ? ' As que já existiam foram ignoradas.' : ''));
+      } catch (err) { ctx.falha(Error((feitos ? feitos + ' criada(s); ' : '') + (/duplicate|unique/i.test(err.message) ? 'SKU já existe. Mude o prefixo.' : err.message))); }
+      abaSkus(painel, p, ctx, d, marcar);
+    }); };
+  }
+}
+
+async function abaImagens(painel, p, ctx) {
+  // Fotos vêm do catálogo importado (Google Drive → Storage). Consulta paginada por nome; filtramos este produto.
+  let fotos = [];
+  if (ctx.pode('arquivos')) {
+    for (let pg = 0; pg < 40; pg++) {
+      const lote = await ctx.rpc('arquivos', { pagina: pg });
+      fotos.push(...lote.filter((f) => f.produto === p.nome));
+      if (lote.length < 25 || (fotos.length && !lote.some((f) => f.produto === p.nome)) || lote.some((f) => f.produto.localeCompare(p.nome, 'pt-BR') > 0)) break;
+    }
+  } else if (p.capa) fotos = [{ arquivo: p.capa, descricao: '', posicao: 0 }];
+  painel.innerHTML = '<div class="mt-2"></div>' + (fotos.length ? `<div class="gallery">${fotos.map((f) => `<figure><img src="${esc(ctx.imagem(f.arquivo, 360))}" alt="${esc(f.descricao || '')}" loading="lazy"><figcaption>${f.posicao === 0 ? badge('Capa', 'navy') : ''}</figcaption></figure>`).join('')}</div>` : empty({ icone: 'image', titulo: 'Nenhuma foto cadastrada' })) +
+    `<div class="notice mt-2">${icon('info', 18)}<div>As fotos dos produtos vêm do catálogo no Google Drive e são importadas para o armazenamento da loja. O envio e a reordenação de fotos de produto pelo painel ainda não estão liberados (o armazenamento só aceita banners e fotos de avaliações).</div></div>`;
+}
+
+async function abaPublicacao(painel, p, ctx, d, marcar) {
+  const pode = ['superadmin', 'store_admin', 'gerente'].includes(ctx.role);
+  painel.innerHTML = '<div class="stack mt-2">' +
+    `<div class="notice ${p.publicacao ? 'notice--success' : ''}">${icon(p.publicacao ? 'check' : 'info', 18)}<div><b>${p.publicacao ? 'Publicado na loja' : 'Rascunho: não aparece na loja'}</b><br>${p.publicacao ? 'Desde ' + esc(new Date(p.publicacao).toLocaleString('pt-BR')) + '.' : 'Para publicar, o produto precisa de ao menos uma numeração ativa.'}</div></div>` +
+    '<div class="row">' + (pode ? `<button type="button" class="btn ${p.publicacao ? 'btn--danger-ghost' : 'btn--success'}" data-pub>${icon(p.publicacao ? 'eyeoff' : 'eye', 16)} ${p.publicacao ? 'Retirar da loja' : 'Publicar na loja'}</button>` : '<p class="muted">Seu perfil não pode publicar ou retirar produtos.</p>') +
+    (p.publicacao ? `<a class="btn btn--secondary" href="${esc(ctx.loja + '/produto/' + p.slug)}" target="_blank" rel="noopener">${icon('external', 16)} Ver na loja</a>` : '') + '</div></div>';
+  const b = painel.querySelector('[data-pub]');
+  if (b) b.onclick = async () => {
+    if (p.publicacao && !(await confirmar({ titulo: 'Retirar da loja?', texto: 'O produto deixa de aparecer na vitrine e na busca. Pedidos existentes não mudam.', ok: 'Retirar', perigo: true }))) return;
+    carregando(b, async () => {
+      try {
+        await ctx.operacao('publicacao', { slug: p.slug, publicar: !p.publicacao, anterior: p.publicacao });
+        p.publicacao = p.publicacao ? null : new Date().toISOString(); marcar();
+        ctx.aviso(p.publicacao ? 'Produto publicado.' : 'Produto retirado da loja.');
+        abaPublicacao(painel, p, ctx, d, marcar);
+      } catch (e) { ctx.falha(e); }
+    });
+  };
+}
+
+/* ------------------------------------------------------------ Produtos e SKUs (lista por SKU, edição rápida) */
+let skuBusca = '', skuPagina = 0;
+export async function skus(box, ctx) {
+  const data = await ctx.rpc('catalogo', { pagina: skuPagina, busca: skuBusca });
+  if (!ctx.ativo()) return;
+  box.innerHTML = cabecalho('Produtos e SKUs', 'Cada linha é uma numeração vendável. Edite nome, cor e estoque de um SKU específico.') +
+    `<section class="card"><form class="toolbar" data-busca><label class="search">${icon('search', 18)}<input name="busca" type="search" maxlength="100" placeholder="Buscar nome ou SKU" value="${esc(skuBusca)}" aria-label="Buscar SKU"></label><button class="btn btn--primary">Buscar</button></form>` +
+    `<div data-tabela></div>${paginacao(skuPagina, data.length)}</section>`;
+  tabelaViva(box.querySelector('[data-tabela]'), [
+    { chave: 'sku', titulo: 'SKU', classe: 'cell-first', html: (r) => `<span class="mono">${esc(r.sku)}</span>` },
+    { chave: 'nome', titulo: 'Produto', html: (r) => `<b>${esc(r.nome)}</b>` },
+    { chave: 'tamanho', titulo: 'Numeração', valor: (r) => Number(r.tamanho) || r.tamanho, html: (r) => 'BR ' + esc(r.tamanho) },
+    { chave: 'cor', titulo: 'Cor' },
+    { chave: 'estoque', titulo: 'Estoque', classe: 'num', valor: (r) => (r.ilimitado ? 1e9 : Number(r.estoque ?? 0)), html: (r) => (r.ilimitado ? badge('Ilimitado', 'info') : `<b>${esc(num(r.estoque))}</b>${r.reservado ? `<small class="muted"> (${esc(r.reservado)} reservado)</small>` : ''}`) },
+    { chave: 'acao', titulo: '', sort: false, classe: 'actions-col', html: () => `<span class="btn btn--secondary btn--sm">${icon('edit', 14)} Editar</span>` },
+  ], data, { vazio: skuBusca ? 'Nenhum SKU encontrado.' : 'Nenhum SKU cadastrado.', aoClicar: (r) => editarSku(r, ctx) });
+  box.querySelector('[data-tabela] table')?.classList.add('table--cards');
+  const f = box.querySelector('[data-busca]');
+  f.onsubmit = (e) => { e.preventDefault(); skuBusca = f.busca.value.trim(); skuPagina = 0; ctx.recarregar(); };
+  for (const b of box.querySelectorAll('[data-page]')) b.onclick = () => { skuPagina = Math.max(0, skuPagina + Number(b.dataset.page)); ctx.recarregar(); };
+}
+function editarSku(r, ctx) {
+  const d = painelLateral({ titulo: 'Editar SKU', subtitulo: `<span class="mono">${esc(r.sku)}</span> · BR ${esc(r.tamanho)}`, largura: 'md', modal: true });
+  d.corpo.innerHTML = '<form class="form">' + campo('Nome do produto', `<input name="nome" required maxlength="150" value="${esc(r.nome)}">`, 'Altera o nome do produto inteiro.') +
+    campo('Cor da variante', `<input name="cor" required maxlength="150" value="${esc(r.cor)}">`) +
+    (r.ilimitado ? '<p class="muted">Estoque ilimitado.</p>' : campo('Estoque total', `<input name="estoque" type="number" required min="${esc(r.reservado ?? 0)}" max="1000000" value="${esc(r.estoque)}">`, (r.reservado ?? 0) + ' unidade(s) reservada(s) em pedidos aguardando pagamento.')) +
+    `<div class="modal-actions"><button type="button" class="btn btn--secondary" data-fechar>Cancelar</button><button class="btn btn--primary">Salvar</button></div></form>`;
+  const f = d.corpo.querySelector('form');
+  f.onsubmit = (e) => { e.preventDefault(); carregando(f.querySelector('.btn--primary'), async () => {
+    try { await ctx.rpc('salvar_sku', { sku: r.sku, nome_anterior: r.nome, cor_anterior: r.cor, estoque_anterior: r.estoque, ...Object.fromEntries(new FormData(f)) }); d.fechar(); ctx.aviso('SKU ' + r.sku + ' salvo.'); ctx.recarregar(); }
+    catch (err) { ctx.falha(err); }
+  }); };
+}

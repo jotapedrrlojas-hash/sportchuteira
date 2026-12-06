@@ -1,4 +1,4 @@
-/* SportsChuteiras — comportamentos de tela (sem rastreamento, sem dados enviados a terceiros).
+/* SportsChuteiras — comportamentos de tela. Nada vai para terceiros; a única medição é o funil anônimo próprio (POST /e).
    Tudo aqui é melhoria progressiva: a loja funciona sem JavaScript. */
 (function () {
   'use strict';
@@ -291,4 +291,157 @@
   /* Retorno do carrinho (?adicionado=1) vira aviso. */
   var params = new URLSearchParams(window.location.search);
   if (params.get('adicionado') === '1') toast('Chuteira adicionada ao carrinho.');
+
+  /* ---------- Funil próprio e anônimo: sem cookie e sem dados pessoais (server/funil.mjs) ----------
+     Também deixa os eventos no window.dataLayer, no formato do GA4, para um gerenciador de tags futuro. */
+  var beacon = function (data) {
+    if (/^\/previa-home\//.test(location.pathname)) return;
+    try {
+      var body = JSON.stringify(data);
+      if (navigator.sendBeacon) navigator.sendBeacon('/e', new Blob([body], { type: 'text/plain' }));
+      else fetch('/e', { method: 'POST', body: body, keepalive: true, credentials: 'omit' });
+    } catch (err) { /* medição nunca atrapalha a compra */ }
+  };
+  var cents = function (v) { return typeof v === 'number' && isFinite(v) ? Math.round(v * 100) : undefined; };
+  var firstId = function (p) { return p && p.content_ids && p.content_ids[0]; };
+  window.dataLayer = window.dataLayer || [];
+  beacon({ e: 'page_view' });
+  var pageEvent = document.body.getAttribute('data-analytics-event');
+  if (pageEvent) {
+    var pp = {};
+    try { pp = JSON.parse(document.body.getAttribute('data-analytics-payload') || '{}'); } catch (err) { pp = {}; }
+    window.dataLayer.push({ event: pageEvent, ecommerce: pp });
+    if (pageEvent === 'view_item') beacon({ e: 'view_item', slug: firstId(pp), v: cents(pp.value) });
+    if (pageEvent === 'search') beacon({ e: 'search', q: pp.search_term, n: pp.results });
+    if (pageEvent === 'begin_checkout') beacon({ e: 'begin_checkout', v: cents(pp.value) });
+  }
+  $$('[data-track-add-to-cart]').forEach(function (form) {
+    form.addEventListener('submit', function () {
+      if (!form.checkValidity()) return;
+      var pa = {};
+      try { pa = JSON.parse(form.getAttribute('data-track-payload') || '{}'); } catch (err) { pa = {}; }
+      window.dataLayer.push({ event: 'add_to_cart', ecommerce: pa });
+      beacon({ e: 'add_to_cart', slug: firstId(pa), v: cents(pa.value) });
+    });
+  });
+
+  /* ---------- Comparar até 3 modelos (lista guardada só neste navegador) ---------- */
+  var CMP = 'sc_compare_v1';
+  var readCmp = function () {
+    try {
+      var v = JSON.parse(localStorage.getItem(CMP) || '[]');
+      return Array.isArray(v) ? v.filter(function (x) { return x && /^[a-z0-9-]{1,100}$/.test(x.slug); }).slice(0, 3) : [];
+    } catch (err) { return []; }
+  };
+  var writeCmp = function (list) { try { localStorage.setItem(CMP, JSON.stringify(list)); } catch (err) { /* navegação privada */ } };
+  var cmpHref = function (list) { return '/comparar?p=' + list.map(function (x) { return encodeURIComponent(x.slug); }).join(','); };
+  var cmpBar;
+  var paintCmp = function () {
+    var list = readCmp();
+    $$('[data-compare]').forEach(function (b) {
+      var on = list.some(function (x) { return x.slug === b.getAttribute('data-compare'); });
+      var card = b.classList.contains('card-compare');
+      b.hidden = false;
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      var label = $('span', b);
+      if (label) label.textContent = on ? (card ? 'Comparando' : 'Na comparação · remover') : (card ? 'Comparar' : 'Comparar com outros modelos');
+    });
+    // Sem barra na comparação, no carrinho e na finalização: nada compete com o próximo passo da compra.
+    if (location.pathname === '/comparar' || /^\/(carrinho|finalizar|pedido)/.test(location.pathname)) return;
+    if (!cmpBar && list.length) {
+      cmpBar = document.createElement('div');
+      cmpBar.className = 'compare-bar';
+      cmpBar.setAttribute('role', 'region');
+      cmpBar.setAttribute('aria-label', 'Comparação de modelos');
+      cmpBar.innerHTML = '<div class="wrap"><p></p><span><button type="button" class="link-button" data-cmp-clear>Limpar</button><a class="button button--primary"></a></span></div>';
+      document.body.appendChild(cmpBar);
+      $('[data-cmp-clear]', cmpBar).addEventListener('click', function () { writeCmp([]); paintCmp(); });
+    }
+    if (!cmpBar) return;
+    cmpBar.hidden = !list.length;
+    $('p', cmpBar).textContent = list.length === 1 ? '1 modelo escolhido. Escolha mais um para comparar.' : list.length + ' modelos escolhidos para comparar.';
+    var go = $('a', cmpBar);
+    go.textContent = 'Comparar (' + list.length + ')';
+    go.href = cmpHref(list);
+  };
+  $$('[data-compare]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var list = readCmp();
+      var slug = b.getAttribute('data-compare');
+      var i = list.findIndex(function (x) { return x.slug === slug; });
+      if (i >= 0) list.splice(i, 1);
+      else if (list.length >= 3) { toast('Você pode comparar até 3 modelos. Remova um para trocar.'); return; }
+      else { list.push({ slug: slug, name: b.getAttribute('data-compare-name') || '' }); toast('Adicionado à comparação.'); }
+      writeCmp(list);
+      paintCmp();
+    });
+  });
+  $$('[data-compare-remove]').forEach(function (a) {
+    a.addEventListener('click', function () {
+      writeCmp(readCmp().filter(function (x) { return x.slug !== a.getAttribute('data-compare-remove'); }));
+    });
+  });
+  paintCmp();
+
+  /* ---------- Sugestões enquanto digita na busca do topo ---------- */
+  $$('#busca, #busca-m').forEach(function (input) {
+    var form = input.form;
+    if (!form || !window.fetch) return;
+    var box = document.createElement('div');
+    box.className = 'suggest';
+    box.id = input.id + '-sugestoes';
+    box.setAttribute('role', 'listbox');
+    box.setAttribute('aria-label', 'Sugestões de busca');
+    box.hidden = true;
+    form.appendChild(box);
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-controls', box.id);
+    input.setAttribute('aria-expanded', 'false');
+    var timer, seq = 0, active = -1;
+    var close = function () { box.hidden = true; active = -1; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); };
+    var options = function () { return $$('[role="option"]', box); };
+    var mark = function (i) {
+      var opts = options();
+      opts.forEach(function (o, k) { o.classList.toggle('is-active', k === i); o.setAttribute('aria-selected', k === i ? 'true' : 'false'); });
+      active = i;
+      if (opts[i]) input.setAttribute('aria-activedescendant', opts[i].id); else input.removeAttribute('aria-activedescendant');
+    };
+    input.addEventListener('input', function () {
+      clearTimeout(timer);
+      var q = input.value.trim();
+      if (q.length < 2) { close(); return; }
+      timer = setTimeout(function () {
+        var mine = ++seq;
+        fetch('/catalogo/sugestoes?q=' + encodeURIComponent(q), { credentials: 'same-origin' })
+          .then(function (r) { return r.ok ? r.json() : { items: [] }; })
+          .then(function (data) {
+            if (mine !== seq) return;
+            box.textContent = '';
+            (data.items || []).forEach(function (it, k) {
+              var a = document.createElement('a');
+              a.href = it.href; a.id = box.id + '-' + k; a.setAttribute('role', 'option'); a.className = 'suggest-item';
+              var b = document.createElement('b'); b.textContent = it.name;
+              var sm = document.createElement('small'); sm.textContent = [it.meta, it.available ? it.price : 'Sem estoque'].filter(Boolean).join(' · ');
+              a.appendChild(b); a.appendChild(sm); box.appendChild(a);
+            });
+            var all = document.createElement('a');
+            all.className = 'suggest-all';
+            all.href = data.total ? '/catalogo?q=' + encodeURIComponent(q) : '/catalogo';
+            all.textContent = data.total ? 'Ver todos os ' + data.total + ' resultados' : 'Nenhum modelo encontrado. Ver o catálogo';
+            box.appendChild(all);
+            box.hidden = false; input.setAttribute('aria-expanded', 'true'); active = -1;
+          }).catch(close);
+      }, 180);
+    });
+    input.addEventListener('keydown', function (e) {
+      var opts = options();
+      if (box.hidden || !opts.length) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); mark((active + 1) % opts.length); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); mark(active <= 0 ? opts.length - 1 : active - 1); }
+      else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); location.href = opts[active].href; }
+      else if (e.key === 'Escape') close();
+    });
+    input.addEventListener('blur', function () { setTimeout(close, 180); });
+  });
 })();

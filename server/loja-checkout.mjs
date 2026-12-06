@@ -367,7 +367,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
             '<noscript><button class="button button--ghost">Atualizar</button></noscript></form>' +
             `<form method="post" action="/carrinho/atualizar" class="remove-form"><input type="hidden" name="sku" value="${esc(i.sku)}"><input type="hidden" name="quantidade" value="0"><button class="link-button">Remover</button></form></div></article>`).join('') +
           '</div>' + summary(items, subtotal, null, null,
-            `<p class="checkout-actions"><a class="button button--primary button--lg" href="/finalizar" data-track-begin-checkout>Finalizar compra ${icon('arrow')}</a></p>` +
+            `<p class="checkout-actions"><a class="button button--primary button--lg" href="/finalizar">Finalizar compra ${icon('arrow')}</a></p>` +
             '') + '</div></section>';
       render(res, { title: 'Carrinho', description: 'Seu carrinho na SportsChuteiras.', body, robots: 'noindex' });
     } catch (error) { next(error); }
@@ -388,6 +388,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     render(res, {
       title: 'Finalizar compra', description: 'Dados para entrega e pagamento via Pix.',
       minimal: true, robots: 'noindex',
+      // Início de checkout medido na abertura desta página (vale para o carrinho e para "Comprar agora").
+      analyticsEvent: errors.length ? null : { name: 'begin_checkout', payload: { currency: 'BRL', value: Math.max(0, subtotal - discount) / 100 } },
       body: '<section class="wrap block checkout-page checkout-page--min">' + steps(1) +
         `<div class="checkout-head"><h1 class="page-title">Finalizar compra</h1><a class="continue" href="/carrinho">${icon('back', 18)} Voltar ao carrinho</a></div>` +
         (errors.length ? `<div class="notice notice--error" role="alert"><strong>Confira os dados:</strong><ul>${errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>` : '') +

@@ -105,3 +105,23 @@ test('query validation limits page and ignores unsupported sort values', () => {
   assert.equal(parseCatalogQuery({ordem:'constructor'}).order,'relevancia');
   assert.equal(parseCatalogQuery({min:'1e4'}).min,null);
 });
+test('compare page shows up to 3 real products side by side and ignores invalid slugs', async () => {
+  const html = await (await fetch(base + '/comparar?p=campo-verde,futsal-preto,rascunho,../x')).text();
+  assert.match(html, /<h1 class="page-title">Comparar chuteiras<\/h1>/);
+  assert.equal((html.match(/class="cmp-name"/g) ?? []).length, 2, 'draft and invalid slugs are not shown');
+  assert.match(html, /Numerações disponíveis/);
+  assert.match(html, /name="robots" content="noindex,follow"/);
+  assert.match(await (await fetch(base + '/comparar')).text(), /Nenhum modelo para comparar/);
+});
+test('search suggestions return published products only, as JSON', async () => {
+  const r = await (await fetch(base + '/catalogo/sugestoes?q=futsal')).json();
+  assert.equal(r.items.length, 1);
+  assert.equal(r.items[0].href, '/produto/futsal-preto');
+  assert.deepEqual((await (await fetch(base + '/catalogo/sugestoes?q=privado')).json()).items, []);
+  assert.deepEqual((await (await fetch(base + '/catalogo/sugestoes?q=a')).json()).items, []);
+});
+test('catalog search page declares a search event with the term and result count', async () => {
+  const html = await (await fetch(base + '/catalogo?q=futsal')).text();
+  assert.match(html, /data-analytics-event="search"/);
+  assert.match(html, /&quot;search_term&quot;:&quot;futsal&quot;,&quot;results&quot;:1/);
+});

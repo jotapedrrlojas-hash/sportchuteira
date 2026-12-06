@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
-import { vitrineRepository, normalizeHome, defaultHome, parseReviewForm, safeHref } from '../server/vitrine-data.mjs';
+import { vitrineRepository, normalizeHome, defaultHome, parseReviewForm, safeHref, isLive } from '../server/vitrine-data.mjs';
 
 async function setup(t) {
   const db = new PGlite();
@@ -122,4 +122,43 @@ test('storefront keeps working with default content when migration 017 is missin
   assert.deepEqual(await repo.home(), defaultHome());
   assert.equal(await repo.reviews('x'), null);
   assert.deepEqual(await repo.ratings(['x']), {});
+});
+
+test('review filters change only the list; the summary always uses every approved review', async (t) => {
+  const { db, avaliacao } = await setup(t);
+  const repo = vitrineRepository(db, { log: () => {} });
+  const base = { produto: 'chuteira-campo', titulo: '', status: 'approved', autorizacao: 'E-mail, autorizou' };
+  await avaliacao('criar', { ...base, nome: 'Ana', nota: '5', comentario: 'Excelente, encaixe perfeito.', verificada: true });
+  await avaliacao('criar', { ...base, nome: 'Bia', nota: '4', comentario: 'Muito boa para o society.' });
+  await avaliacao('criar', { ...base, nome: 'Caio', nota: '2', comentario: 'Forma pequena para o meu pé.' });
+  const all = await repo.reviews('chuteira-campo');
+  assert.equal(all.recommend, 66, '2 of 3 gave 4-5 stars, rounded down');
+  const five = await repo.reviews('chuteira-campo', 'recentes', { stars: 5 });
+  assert.equal(five.count, 3);
+  assert.deepEqual(five.items.map((r) => r.public_name), ['Ana']);
+  const verified = await repo.reviews('chuteira-campo', 'recentes', { verified: true });
+  assert.ok(verified.items.every((r) => r.verified_purchase));
+  assert.equal(verified.items.length, verified.verified);
+});
+
+test('banners: schedule window, internal name and image-only mode survive normalization', () => {
+  const now = Date.parse('2026-12-06T12:00:00Z');
+  const h = normalizeHome({
+    banners: [
+      { title: 'Agora', active: true, name: 'Interno', starts_at: '2026-12-01T00:00:00Z', ends_at: '2026-12-31T00:00:00Z', text_visible: false },
+      { title: 'Futuro', active: true, starts_at: '2027-01-01T00:00:00Z' },
+      { title: 'Vencido', active: true, ends_at: '2026-12-05T00:00:00Z' },
+      { title: 'Data ruim', active: true, starts_at: 'amanhã' },
+    ],
+    promo_banners: [{ title: 'Promo', active: true, starts_at: '2027-01-01T00:00:00Z' }],
+  });
+  const [agora, futuro, vencido, ruim] = h.banners;
+  assert.equal(agora.name, 'Interno');
+  assert.equal(agora.text_visible, false);
+  assert.equal(agora.starts_at, '2026-12-01T00:00:00.000Z');
+  assert.equal(ruim.starts_at, '');
+  assert.deepEqual(h.banners.map((b) => isLive(b, now)), [true, false, false, true]);
+  assert.equal(isLive(h.promo_banners[0], now), false);
+  assert.equal(isLive(futuro, Date.parse('2027-01-02T00:00:00Z')), true);
+  assert.equal(isLive(vencido, Date.parse('2026-12-04T00:00:00Z')), true);
 });

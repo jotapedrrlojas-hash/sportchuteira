@@ -1,0 +1,240 @@
+// Componentes visuais compartilhados do painel (sem dependências; compatível com a CSP: nada de estilo inline).
+export const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+export const brl = (c) => (Number(c || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+export const num = (n) => Number(n || 0).toLocaleString('pt-BR');
+export const dataHora = (v) => (v ? new Date(v).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '—');
+export const dataCurta = (v) => (v ? new Date(v).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—');
+export const relativo = (v) => {
+  if (!v) return '';
+  const s = Math.round((Date.now() - new Date(v)) / 1000);
+  if (s < 60) return 'agora';
+  if (s < 3600) return 'há ' + Math.floor(s / 60) + ' min';
+  if (s < 86400) return 'há ' + Math.floor(s / 3600) + ' h';
+  if (s < 86400 * 30) return 'há ' + Math.floor(s / 86400) + ' d';
+  return dataCurta(v);
+};
+
+const P = {
+  dashboard: '<path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-4H4zM14 4v4h6V4z"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  bag: '<path d="M6 8h12l-1 12H7L6 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
+  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
+  card: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 10h19M6 15h4"/>',
+  ticket: '<path d="M3 8a2 2 0 0 0 0 4v4h18v-4a2 2 0 0 1 0-4V4H3z" transform="translate(0 2)"/><path d="M14 6v12" stroke-dasharray="2 2"/>',
+  box: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',
+  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
+  swap: '<path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
+  upload: '<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>',
+  banner: '<rect x="2.5" y="5" width="19" height="11" rx="2"/><path d="M7 20h10M9 9h6M9 12h3"/>',
+  home: '<path d="m3 11 9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  text: '<path d="M4 6V4h16v2M12 4v16M8 20h8"/>',
+  percent: '<path d="M19 5 5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/>',
+  megaphone: '<path d="M3 10v4l11 5V5zM14 8a4 4 0 0 1 0 8M6 14l1 6h3l-1-5"/>',
+  tool: '<path d="M14.5 6.5a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3z" /><path d="m4 4 5 5"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a5 5 0 0 1 3.5 6"/>',
+  truck: '<path d="M2 6h12v10H2zM14 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>',
+  chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+  star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/>',
+  shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  plug: '<path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3"/>',
+  db: '<ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
+  collapse: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 10l-2 2 2 2"/>',
+  external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+  logout: '<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l-4-4 4-4M6 12h11"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  eyeoff: '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3 3.9M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  drag: '<circle cx="9" cy="6" r="1.2"/><circle cx="15" cy="6" r="1.2"/><circle cx="9" cy="12" r="1.2"/><circle cx="15" cy="12" r="1.2"/><circle cx="9" cy="18" r="1.2"/><circle cx="15" cy="18" r="1.2"/>',
+  up: '<path d="m6 15 6-6 6 6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  check: '<path d="m5 12 5 5 9-10"/>',
+  alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5L20 16M20 20v-4h-4"/>',
+  download: '<path d="M12 4v12M7 11l5 5 5-5M4 20h16"/>',
+  sort: '<path d="m8 9 4-4 4 4M8 15l4 4 4-4"/>',
+  filter: '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
+  money: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9v.01M18 15v.01"/>',
+  cart: '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.5 12h12L22 7H6"/>',
+  sparkle: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>',
+  file: '<path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5"/>',
+};
+export const icon = (name, size = 20) =>
+  `<svg class="i" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${P[name] || P.info}</svg>`;
+
+/** Logotipo do painel (mesmo símbolo da loja). */
+export const logo = '<svg class="logo-mark" aria-hidden="true" viewBox="0 0 40 40" width="34" height="34"><rect width="40" height="40" rx="10" fill="#086BFF"/><path d="M11 26 19.5 9h10L21 26z" fill="#fff"/><path d="M9 31h19" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/></svg>';
+
+export const badge = (texto, tom = 'neutral') => `<span class="badge badge--${tom}">${esc(texto)}</span>`;
+
+export const situacoesPedido = {
+  awaiting_payment: ['Aguardando pagamento', 'warning'], confirmed: ['Pago · a preparar', 'info'], preparing: ['Em preparação', 'info'],
+  shipped: ['Enviado', 'blue'], in_transit: ['Em trânsito', 'blue'], delivered: ['Entregue', 'success'], cancelled: ['Cancelado', 'neutral'], refunded: ['Reembolsado', 'danger'],
+};
+/** Situação do pagamento derivada da situação do pedido (o pedido só passa de "aguardando" quando o pagamento é confirmado). */
+export const pagamentoDoPedido = (status) =>
+  status === 'awaiting_payment' ? ['Pendente', 'warning'] : status === 'cancelled' ? ['Não pago', 'neutral'] : status === 'refunded' ? ['Reembolsado', 'danger'] : ['Pago', 'success'];
+export const badgePedido = (s) => { const [t, tom] = situacoesPedido[s] || [s, 'neutral']; return badge(t, tom); };
+
+export function empty({ icone = 'info', titulo, texto = '', acao = '' }) {
+  return `<div class="empty">${icon(icone, 28)}<h3>${esc(titulo)}</h3>${texto ? `<p>${texto}</p>` : ''}${acao}</div>`;
+}
+export const skeleton = (linhas = 6) => `<div class="skeleton-page" aria-busy="true" aria-label="Carregando">${'<div class="sk sk--head"></div>'}${'<div class="sk"></div>'.repeat(linhas)}</div>`;
+
+/* ------------------------------------------------------------ Avisos (toasts) */
+export function toast(texto, tipo = 'info') {
+  if (!texto) return;
+  const box = document.getElementById('toasts');
+  const t = document.createElement('div');
+  t.className = 'toast toast--' + tipo;
+  t.setAttribute('role', tipo === 'error' ? 'alert' : 'status');
+  t.innerHTML = icon(tipo === 'error' ? 'alert' : tipo === 'success' ? 'check' : 'info', 18) + '<span></span><button type="button" class="toast-x" aria-label="Fechar aviso">' + icon('close', 16) + '</button>';
+  t.querySelector('span').textContent = texto;
+  t.querySelector('button').onclick = () => t.remove();
+  box.append(t);
+  setTimeout(() => t.classList.add('is-out'), tipo === 'error' ? 7000 : 4200);
+  setTimeout(() => t.remove(), tipo === 'error' ? 7400 : 4600);
+}
+
+/* ------------------------------------------------------------ Confirmação */
+export function confirmar({ titulo, texto = '', ok = 'Confirmar', perigo = false }) {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.className = 'modal modal--sm';
+    d.innerHTML = `<form method="dialog" class="modal-body"><div class="confirm-icon${perigo ? ' is-danger' : ''}">${icon(perigo ? 'alert' : 'info', 22)}</div><h2>${esc(titulo)}</h2>${texto ? `<p>${esc(texto)}</p>` : ''}` +
+      `<div class="modal-actions"><button value="cancel" class="btn btn--secondary">Cancelar</button><button value="ok" class="btn ${perigo ? 'btn--danger' : 'btn--primary'}">${esc(ok)}</button></div></form>`;
+    document.body.append(d);
+    // Não depende só do evento "close" (alguns navegadores embutidos não o disparam): encerra de forma explícita e idempotente.
+    let feito = false;
+    const fim = (ok) => { if (feito) return; feito = true; if (d.open) d.close(); d.remove(); resolve(ok); };
+    d.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); fim(e.submitter?.value === 'ok'); });
+    d.addEventListener('cancel', (e) => { e.preventDefault(); fim(false); });
+    d.addEventListener('close', () => fim(d.returnValue === 'ok'));
+    d.showModal();
+    d.querySelector('button[value=ok]').focus();
+  });
+}
+
+/* ------------------------------------------------------------ Painel lateral (drawer) e modal */
+let fecharAtual = null;
+export function painelLateral({ titulo, subtitulo = '', corpo = '', largura = 'md', modal = false, aoFechar = null }) {
+  const d = document.createElement('dialog');
+  d.className = modal ? 'modal modal--' + largura : 'drawer drawer--' + largura;
+  d.innerHTML = `<div class="drawer-head"><div><h2>${esc(titulo)}</h2>${subtitulo ? `<p>${subtitulo}</p>` : ''}</div><button type="button" class="btn btn--icon btn--ghost" data-fechar aria-label="Fechar">${icon('close')}</button></div><div class="drawer-body">${corpo}</div>`;
+  document.body.append(d);
+  let protegido = null, encerrado = false;
+  // Encerramento explícito e idempotente: não depende só do evento "close".
+  const encerrar = () => { if (encerrado) return; encerrado = true; if (d.open) d.close(); d.remove(); if (fecharAtual === fechar) fecharAtual = null; aoFechar?.(); };
+  const fechar = async () => {
+    if (protegido && protegido() && !(await confirmar({ titulo: 'Descartar alterações?', texto: 'Há alterações não salvas neste formulário.', ok: 'Descartar', perigo: true }))) return;
+    encerrar();
+  };
+  d.addEventListener('close', encerrar);
+  d.addEventListener('cancel', (e) => { e.preventDefault(); fechar(); });
+  d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('[data-fechar]')) fechar(); });
+  d.showModal();
+  fecharAtual = fechar;
+  return { el: d, corpo: d.querySelector('.drawer-body'), fechar: encerrar, proteger: (fn) => { protegido = fn; } };
+}
+
+/* ------------------------------------------------------------ Tabela com ordenação e busca local */
+/**
+ * colunas: [{ chave, titulo, html?: (row) => string, valor?: (row) => any (para ordenar), classe?, sort?: false }]
+ * Retorna HTML; ligue a ordenação com ligarTabela(container, dados, colunas, aoClicarLinha).
+ */
+export function tabela(colunas, linhas, { vazio = 'Nenhum registro encontrado.', clicavel = false, ordem = null } = {}) {
+  if (!linhas.length) return empty({ icone: 'list', titulo: vazio });
+  const head = colunas.map((c) => {
+    const ativo = ordem && ordem.chave === c.chave;
+    return `<th scope="col" class="${c.classe || ''}"${ativo ? ` aria-sort="${ordem.dir > 0 ? 'ascending' : 'descending'}"` : ''}>` +
+      (c.sort === false ? esc(c.titulo) : `<button type="button" class="th-sort${ativo ? ' is-on' : ''}" data-sort="${esc(c.chave)}">${esc(c.titulo)}${icon(ativo ? (ordem.dir > 0 ? 'up' : 'down') : 'sort', 14)}</button>`) + '</th>';
+  }).join('');
+  const body = linhas.map((r, i) => `<tr data-row="${i}"${clicavel ? ' class="is-clickable" tabindex="0"' : ''}>` +
+    colunas.map((c) => `<td class="${c.classe || ''}" data-label="${esc(c.titulo)}">${c.html ? c.html(r) : esc(r[c.chave] ?? '—')}</td>`).join('') + '</tr>').join('');
+  return `<div class="table-wrap"><table class="table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+/** Desenha uma tabela num container com ordenação por coluna, busca local e clique na linha. */
+export function tabelaViva(container, colunas, dados, { vazio, aoClicar = null, busca = null } = {}) {
+  let ordem = null, termo = '';
+  const desenhar = () => {
+    let linhas = dados;
+    if (termo) linhas = linhas.filter((r) => colunas.some((c) => String(c.valor ? c.valor(r) : r[c.chave] ?? '').toLocaleLowerCase('pt-BR').includes(termo)));
+    if (ordem) {
+      const col = colunas.find((c) => c.chave === ordem.chave);
+      const v = (r) => (col.valor ? col.valor(r) : r[col.chave]);
+      linhas = [...linhas].sort((a, b) => {
+        const x = v(a), y = v(b);
+        if (x == null) return 1; if (y == null) return -1;
+        return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'pt-BR', { numeric: true })) * ordem.dir;
+      });
+    }
+    container.innerHTML = tabela(colunas, linhas, { vazio: termo ? 'Nada encontrado para "' + termo + '" nesta página.' : vazio, clicavel: Boolean(aoClicar), ordem });
+    for (const b of container.querySelectorAll('[data-sort]')) b.onclick = () => {
+      ordem = ordem?.chave === b.dataset.sort ? { chave: b.dataset.sort, dir: -ordem.dir } : { chave: b.dataset.sort, dir: 1 };
+      desenhar();
+    };
+    if (aoClicar) for (const tr of container.querySelectorAll('tr[data-row]')) {
+      const abrir = (e) => { if (e.target.closest('button,a,input,select,form,label')) return; aoClicar(linhas[Number(tr.dataset.row)]); };
+      tr.onclick = abrir;
+      tr.onkeydown = (e) => { if (e.key === 'Enter') abrir(e); };
+    }
+  };
+  if (busca) busca.oninput = () => { termo = busca.value.trim().toLocaleLowerCase('pt-BR'); desenhar(); };
+  desenhar();
+  return { atualizar: (novos) => { dados = novos; desenhar(); } };
+}
+
+/** Paginação simples (as consultas do banco devolvem 25 por página). */
+export function paginacao(pagina, quantidade, total = null, porPagina = 25) {
+  const paginas = total != null ? Math.max(1, Math.ceil(total / porPagina)) : null;
+  const temProxima = total != null ? pagina + 1 < paginas : quantidade === porPagina;
+  if (pagina === 0 && !temProxima) return '';
+  return `<nav class="pager" aria-label="Paginação"><span>${total != null ? `Página ${pagina + 1} de ${paginas} · ${num(total)} registro(s)` : `Página ${pagina + 1}`}</span>` +
+    `<div><button type="button" class="btn btn--secondary btn--sm" data-page="-1"${pagina === 0 ? ' disabled' : ''}>Anterior</button>` +
+    `<button type="button" class="btn btn--secondary btn--sm" data-page="1"${temProxima ? '' : ' disabled'}>Próxima</button></div></nav>`;
+}
+
+/** Botão em estado de carregamento enquanto a promessa roda. */
+export async function carregando(botao, fn) {
+  if (!botao) return fn();
+  const antes = botao.disabled;
+  botao.disabled = true; botao.classList.add('is-loading');
+  try { return await fn(); } finally { botao.disabled = antes; botao.classList.remove('is-loading'); }
+}
+
+/** Cabeçalho de página: título, descrição e ações. */
+export const cabecalho = (titulo, descricao = '', acoes = '') =>
+  `<header class="page-head"><div><h1>${esc(titulo)}</h1>${descricao ? `<p>${descricao}</p>` : ''}</div>${acoes ? `<div class="page-actions">${acoes}</div>` : ''}</header>`;
+
+/** Campo de formulário padrão. */
+export const campo = (rotulo, controle, ajuda = '') => `<label class="field"><span class="field-label">${rotulo}</span>${controle}${ajuda ? `<small class="field-help">${ajuda}</small>` : ''}</label>`;
+
+/** Gráfico de barras em SVG (sem bibliotecas). pontos: [{ rotulo, valor, dica }] */
+export function graficoBarras(pontos, { formato = (v) => v } = {}) {
+  if (!pontos.length || pontos.every((p) => !p.valor)) return empty({ icone: 'chart', titulo: 'Sem receita no período', texto: 'Quando houver pagamentos confirmados, o gráfico aparece aqui.' });
+  const W = 720, H = 240, pad = { t: 16, r: 8, b: 30, l: 8 };
+  const max = Math.max(...pontos.map((p) => p.valor), 1);
+  const bw = (W - pad.l - pad.r) / pontos.length;
+  const barras = pontos.map((p, i) => {
+    const h = Math.max(p.valor > 0 ? 3 : 0, ((H - pad.t - pad.b) * p.valor) / max);
+    const x = pad.l + i * bw + bw * 0.18, w = Math.max(bw * 0.64, 2), y = H - pad.b - h;
+    const mostrarRotulo = pontos.length <= 14 || i % Math.ceil(pontos.length / 12) === 0;
+    return `<g class="bar"><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="4"><title>${esc(p.dica || p.rotulo + ': ' + formato(p.valor))}</title></rect>` +
+      (mostrarRotulo ? `<text x="${(x + w / 2).toFixed(1)}" y="${H - 10}" text-anchor="middle">${esc(p.rotulo)}</text>` : '') + '</g>';
+  }).join('');
+  const linhas = [0.25, 0.5, 0.75, 1].map((f) => { const y = (H - pad.b - (H - pad.t - pad.b) * f).toFixed(1); return `<line x1="0" x2="${W}" y1="${y}" y2="${y}"/>`; }).join('');
+  return `<figure class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Gráfico de barras: máximo ${esc(formato(max))}"><g class="grid">${linhas}</g>${barras}</svg><figcaption>Máximo do período: <b>${esc(formato(max))}</b></figcaption></figure>`;
+}
