@@ -6,6 +6,8 @@ import { PGlite } from '@electric-sql/pglite';
 import { createStorefront } from '../server/storefront.mjs';
 import { createParadiseClient, createParadiseWebhook } from '../server/paradise.mjs';
 import { createOmegaPayClient, createOmegaPayWebhook } from '../server/omegapay.mjs';
+import Stripe from 'stripe';
+import { createStripeCardClient, createStripeWebhook } from '../server/stripe-checkout.mjs';
 import { createLojaCheckout, checkoutSchemaReady, checkoutSettings, validCpf, parseBuyer, parseCart } from '../server/loja-checkout.mjs';
 
 const origin = 'https://loja.example.test';
@@ -64,7 +66,7 @@ const viaCep = async (url) => url.endsWith('/01001000/json/')
   ? { ok: true, json: async () => ({ cep: '01001-000', logradouro: 'Praça da Sé', bairro: 'Sé', localidade: 'São Paulo', uf: 'SP' }) }
   : { ok: true, json: async () => ({ erro: 'true' }) };
 
-async function setup({ withParadise = true, withOmega = false } = {}) {
+async function setup({ withParadise = true, withOmega = false, stripe = null } = {}) {
   const db = new PGlite();
   for (const n of ['001_base.sql', '002_catalogo.sql', '003_estoque_ilimitado.sql']) {
     await db.exec(await readFile(new URL('../db/migrations/' + n, import.meta.url), 'utf8'));
@@ -95,8 +97,10 @@ async function setup({ withParadise = true, withOmega = false } = {}) {
     gateways.omegapay = { client: omegaClient, webhookToken: omegaToken };
     app.use(createOmegaPayWebhook({ client: omegaClient, token: omegaToken, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id) }));
   }
+  const card = stripe ? createStripeCardClient({ stripe, publishableKey: 'pk_test_123', origin, now: () => clock }) : null;
+  if (card) app.use(createStripeWebhook({ stripe, secret: 'whsec_test', client: card, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
   app.use(createStorefront({ db, checkout: ({ render }) => (loja = createLojaCheckout({
-    db, gateways, origin, render, fetchImpl: viaCep, now: () => clock, log: (...a) => logs.push(a) })) }));
+    db, gateways, origin, render, card, fetchImpl: viaCep, now: () => clock, log: (...a) => logs.push(a) })) }));
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const jar = new Map();
@@ -115,7 +119,7 @@ async function setup({ withParadise = true, withOmega = false } = {}) {
     }
     return { res, html: await res.text() };
   };
-  return { db, paradise, omega, request, jar, logs, setClock: (d) => { clock = d; }, close: async () => { server.close(); await db.close(); } };
+  return { db, base, paradise, omega, request, jar, logs, setClock: (d) => { clock = d; }, close: async () => { server.close(); await db.close(); } };
 }
 
 test('helpers: CPF, buyer form and cart cookie are validated', () => {
@@ -434,4 +438,117 @@ test('screens: cart counter and photo, live total on checkout, CEP lookup', asyn
   const catalog = await s.request('/catalogo');
   assert.doesNotMatch(catalog.html, /Tipo de piso/, 'empty filter is hidden');
   assert.match(catalog.html, /data-collapse-mobile data-active-filters="0"/);
+});
+
+/** Stripe simulada (sem rede): guarda as sessões criadas; a assinatura de webhook é a da biblioteca real. */
+function fakeStripe() {
+  const sessions = new Map();
+  const created = [];
+  return {
+    sessions, created,
+    webhooks: new Stripe('sk_test_fake').webhooks,
+    checkout: { sessions: {
+      create: async (params) => {
+        created.push(params);
+        const id = 'cs_test_' + (created.length);
+        const s = { id, client_secret: id + '_secret_x', status: 'open', payment_status: 'unpaid', currency: params.line_items[0].price_data.currency,
+          amount_total: params.line_items[0].quantity * params.line_items[0].price_data.unit_amount, expires_at: params.expires_at,
+          metadata: params.metadata, client_reference_id: params.client_reference_id, payment_intent: null };
+        sessions.set(id, s);
+        return s;
+      },
+      retrieve: async (id) => { if (!sessions.has(id)) throw Object.assign(new Error('No such checkout.session'), { type: 'StripeInvalidRequestError' }); return sessions.get(id); },
+    } },
+  };
+}
+
+test('card (Stripe): the session charges exactly the order total from the database and confirms the order', async (t) => {
+  const stripe = fakeStripe();
+  const s = await setup({ stripe });
+  t.after(s.close);
+  // 3 chuteiras (R$ 149,00 cada) + frete escolhido: o total vem do pedido, nunca do navegador.
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca', quantidade: '3' } });
+  const form = await s.request('/finalizar');
+  assert.match(form.html, /name="pagamento" value="cartao"/);
+  const done = await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(form.html), pagamento: 'cartao', total: '1' } /* total do navegador é ignorado */ });
+  const orderPath = done.res.headers.get('location');
+  const orderId = orderPath.split('/').pop();
+  const { rows: [order] } = await s.db.query('SELECT total_cents FROM sports.orders WHERE id = $1', [orderId]);
+  assert.equal(order.total_cents, 44700);
+  assert.equal(s.paradise.calls.length, 0, 'no Pix charge for a card order');
+  assert.equal(stripe.created.length, 1);
+  const params = stripe.created[0];
+  assert.equal(params.line_items[0].price_data.unit_amount, 44700);
+  assert.equal(params.line_items[0].price_data.currency, 'brl');
+  assert.equal(params.ui_mode, 'form');
+  assert.equal(params.integration_identifier, 'custom_embedded_web_0002');
+  assert.equal(params.metadata.order_id, orderId);
+  assert.equal(params.customer_email, 'c@example.test');
+  assert.equal(params.return_url, `${origin}/pedido/${orderId}?session_id={CHECKOUT_SESSION_ID}`);
+  assert.match(params.line_items[0].price_data.product_data.description, /3× Chuteira Teste/);
+  const { rows: [pay] } = await s.db.query('SELECT provider, provider_charge_id, amount_cents, status FROM sports.payments WHERE order_id = $1', [orderId]);
+  assert.deepEqual([pay.provider, pay.provider_charge_id, pay.amount_cents, pay.status], ['stripe', 'cs_test_1', 44700, 'pending']);
+
+  // Página do pedido: formulário da Stripe com CSP liberando só os domínios dela.
+  const page = await s.request(orderPath);
+  assert.match(page.html, /Pague com cartão/);
+  assert.match(page.html, /<div id="checkout-form" data-stripe-key="pk_test_123" data-endpoint="\/pedido\/[0-9a-f-]+\/cartao">/);
+  assert.match(page.html, /<script src="https:\/\/js\.stripe\.com\/dahlia\/stripe\.js"><\/script>/);
+  const csp = page.res.headers.get('content-security-policy');
+  assert.match(csp, /script-src 'self'[^;]* https:\/\/js\.stripe\.com/);
+  assert.match(csp, /frame-src https:\/\/js\.stripe\.com https:\/\/hooks\.stripe\.com/);
+  assert.match(csp, /connect-src 'self'[^;]* https:\/\/api\.stripe\.com/);
+  assert.match((await s.request('/assets/stripe-form.js')).html, /initCheckoutFormSdk/);
+
+  // client_secret: só pela própria loja e para o navegador do pedido.
+  assert.equal((await s.request(orderPath + '/cartao', { method: 'POST', headers: { origin: 'https://evil.example' } })).res.status, 403);
+  assert.equal((await s.request(orderPath + '/cartao', { method: 'POST', headers: { origin }, cookies: false })).res.status, 404);
+  const secret = await s.request(orderPath + '/cartao', { method: 'POST', headers: { origin } });
+  assert.deepEqual(JSON.parse(secret.html), { client_secret: 'cs_test_1_secret_x' });
+
+  // Finalizar de novo o mesmo pedido não cria outra sessão.
+  assert.equal(stripe.created.length, 1);
+
+  // Webhook com assinatura inválida: recusado, nada muda.
+  const payload = JSON.stringify({ id: 'evt_1', object: 'event', type: 'checkout.session.completed', data: { object: { id: 'cs_test_1', object: 'checkout.session' } } });
+  const bad = await s.request('/webhooks/stripe', { method: 'POST', json: JSON.parse(payload), headers: { 'stripe-signature': 't=1,v1=errado' } });
+  assert.equal(bad.res.status, 400);
+  // Assinatura válida, mas a Stripe ainda diz "não pago": nada muda (o corpo do webhook não é usado como verdade).
+  const sign = () => stripe.webhooks.generateTestHeaderString({ payload, secret: 'whsec_test' });
+  const post = (headers) => fetch(s.base + '/webhooks/stripe', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: payload });
+  assert.equal((await post({ 'stripe-signature': sign() })).status, 200);
+  assert.equal((await s.db.query('SELECT status FROM sports.orders WHERE id = $1', [orderId])).rows[0].status, 'awaiting_payment');
+
+  // A Stripe confirma o pagamento: o webhook reconsulta a sessão e confirma o pedido.
+  Object.assign(stripe.sessions.get('cs_test_1'), { status: 'complete', payment_status: 'paid',
+    payment_intent: { id: 'pi_1', latest_charge: { id: 'ch_1', created: Math.floor(new Date('2026-12-06T13:04:30.000Z').getTime() / 1000) } } });
+  assert.equal((await post({ 'stripe-signature': sign() })).status, 200);
+  const { rows: [o] } = await s.db.query('SELECT o.status, p.status AS pay, p.paid_at FROM sports.orders o JOIN sports.payments p ON p.order_id = o.id WHERE o.id = $1', [orderId]);
+  assert.deepEqual([o.status, o.pay], ['confirmed', 'paid']);
+  assert.equal((await post({ 'stripe-signature': sign() })).status, 200, 'duplicate delivery is harmless');
+  const after = await s.request(orderPath + '?session_id=cs_test_1');
+  assert.match(after.html, /Pagamento com cartão aprovado/);
+  assert.doesNotMatch(after.html, /checkout-form/);
+  assert.equal((await s.request(orderPath + '/cartao', { method: 'POST', headers: { origin } })).res.status, 404);
+});
+
+test('card (Stripe): the order page confirms without the webhook; an amount mismatch never creates a payment', async (t) => {
+  const stripe = fakeStripe();
+  const s = await setup({ stripe });
+  t.after(s.close);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '39|Preta, branca' } });
+  const orderPath = (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor((await s.request('/finalizar')).html), pagamento: 'cartao' } })).res.headers.get('location');
+  Object.assign(stripe.sessions.get('cs_test_1'), { status: 'complete', payment_status: 'paid',
+    payment_intent: { id: 'pi_1', latest_charge: { id: 'ch_1', created: Math.floor(new Date('2026-12-06T13:04:30.000Z').getTime() / 1000) } } });
+  assert.match((await s.request(orderPath)).html, /Pagamento confirmado/);
+
+  // Stripe devolvendo outro valor: a cobrança não é registrada e o cliente pode refazer o pedido.
+  const create = stripe.checkout.sessions.create;
+  stripe.checkout.sessions.create = async (params) => ({ ...(await create(params)), amount_total: 100 });
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '41|Preta, branca' } });
+  const second = (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor((await s.request('/finalizar')).html), pagamento: 'cartao' } })).res.headers.get('location');
+  const { rows } = await s.db.query('SELECT 1 FROM sports.payments WHERE order_id = $1', [second.split('/').pop()]);
+  assert.equal(rows.length, 0);
+  assert.ok(s.logs.some((l) => l[0] === 'checkout.cartao.erro' && l[1] === 'AMOUNT_MISMATCH'));
+  assert.match((await s.request(second)).html, /Refazer pedido/);
 });

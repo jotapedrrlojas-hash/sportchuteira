@@ -7,6 +7,7 @@ import { configureCheckoutQuote } from './checkout.mjs';
 import { checkoutSettings, checkoutSchemaReady, createLojaCheckout } from './loja-checkout.mjs';
 import { createParadiseWebhook } from './paradise.mjs';
 import { createOmegaPayWebhook } from './omegapay.mjs';
+import { stripeSettings, createStripeCardClient, createStripeWebhook } from './stripe-checkout.mjs';
 
 /**
  * Proxy confiável para req.ip (limites de tentativas).
@@ -77,7 +78,14 @@ export async function createServerApp(env = process.env) {
     console.error('Checkout desligado: rode db/checkout-supabase.sql no Supabase (migrações 004, 006 e 013).');
   } else {
     let loja;
-    checkout = ({ render, thumb }) => (loja = createLojaCheckout({ db, ...settings, render, thumb }));
+    // Cartão (Stripe): opção extra no mesmo checkout; só liga com STRIPE_SECRET_KEY e STRIPE_PUBLISHABLE_KEY.
+    const stripe = stripeSettings(env);
+    const card = stripe.error ? null : createStripeCardClient({ stripe: stripe.stripe, publishableKey: stripe.publishableKey, origin: stripe.origin });
+    if (stripe.error) console.error('Cartão (Stripe) desligado:', stripe.error);
+    else if (!stripe.webhookSecret) console.error('Stripe sem STRIPE_WEBHOOK_SECRET: pagamentos só serão confirmados quando o cliente abrir a página do pedido.');
+    else app.use(createStripeWebhook({ stripe: stripe.stripe, secret: stripe.webhookSecret, client: card,
+      onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId) }));
+    checkout = ({ render, thumb }) => (loja = createLojaCheckout({ db, ...settings, render, thumb, card }));
     const hooks = { paradise: createParadiseWebhook, omegapay: createOmegaPayWebhook };
     for (const [name, g] of Object.entries(settings.gateways)) {
       app.use(hooks[name]({ client: g.client, token: g.webhookToken,

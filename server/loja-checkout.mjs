@@ -163,13 +163,15 @@ export function parseBuyer(body = {}) {
  * @param o.webhookToken (compatibilidade) token do webhook da Paradise
  * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
  */
-export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null }) {
+export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null }) {
   // Campanhas de brinde/desconto (migração 020). Sem ela, nenhum benefício e o fluxo é o mesmo de antes.
   const promo = merch ?? merchRepository(db, { log });
   const gw = {};
   for (const [provider, g] of Object.entries(gateways ?? (client ? { paradise: { client, webhookToken } } : {}))) {
     if (g?.client) gw[provider] = { provider, client: g.client, postback: `${origin}/webhooks/${provider}/${g.webhookToken}` };
   }
+  // Cartão (Stripe, server/stripe-checkout.mjs): só para consultar/confirmar; gatewayFor continua só com Pix.
+  if (card) gw.stripe = { provider: 'stripe', client: card };
   /** OmegaPay até o limite dela; acima disso, Paradise. null = nenhum gateway aceita este valor. */
   const gatewayFor = (totalCents) => (gw.omegapay && totalCents <= gw.omegapay.client.maxCents ? gw.omegapay : gw.paradise) ?? null;
   const assembly = orderAssemblyRepository(db);
@@ -303,6 +305,28 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     });
   }
 
+  /**
+   * Garante uma sessão de cartão (Stripe) pendente para o pedido (no máximo uma cobrança atual por pedido).
+   * O valor é o total gravado no pedido; a Stripe precisa devolver exatamente esse valor em BRL.
+   */
+  async function ensureCard(order, email) {
+    if (!card) throw new CheckoutPixError('NO_CARD_GATEWAY');
+    return inTransaction(db, async (tx) => {
+      const { rows: [o] } = await tx.query('SELECT id, order_number::text, total_cents FROM sports.orders WHERE id = $1 FOR UPDATE', [order.order_id]);
+      const { rows: [current] } = await tx.query(
+        "SELECT status FROM sports.payments WHERE order_id = $1 AND status IN ('pending', 'paid') LIMIT 1", [o.id]);
+      if (current) return { reused: true };
+      const { rows: items } = await tx.query(
+        'SELECT product_snapshot AS name, size_snapshot AS size, quantity, unit_price_cents FROM sports.order_items WHERE order_id = $1 ORDER BY product_snapshot', [o.id]);
+      const s = await card.createSession({ order: o, items, email });
+      if (s.amountCents !== o.total_cents || s.currency !== 'BRL') throw new CheckoutPixError('AMOUNT_MISMATCH');
+      await tx.query(
+        `INSERT INTO sports.payments (order_id, provider, provider_charge_id, idempotency_key, amount_cents, status, expires_at)
+         VALUES ($1, 'stripe', $2, $3, $4, 'pending', $5)`, [o.id, s.chargeId, randomUUID(), s.amountCents, s.expiresAt]);
+      return { reused: false };
+    });
+  }
+
   const router = express.Router();
   const form = express.urlencoded({ extended: false, limit: '8kb', parameterLimit: 30 });
   const limiter = (limit) => rateLimit({ windowMs: 60_000, limit, standardHeaders: 'draft-8', legacyHeaders: false,
@@ -343,7 +367,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     ['Carrinho', 'Dados', 'Entrega', 'Pagamento', 'Confirmação'].map((label, i) =>
       `<li data-label="${label}"${i < current ? ' class="is-done"' : ''}${i === current ? ' aria-current="step"' : ''}><span class="sr-only">${label}</span></li>`).join('') + '</ol>';
   const safe = '<ul class="summary-safe">' +
-    `<li>${icon('lock', 16)} Pagamento via Pix, confirmado pelo banco</li>` +
+    `<li>${icon('lock', 16)} ${card ? 'Pix ou cartão, com confirmação do pagamento' : 'Pagamento via Pix, confirmado pelo banco'}</li>` +
     `<li>${icon('shield', 16)} Preços e frete conferidos pela loja antes da cobrança</li>` +
     `<li>${icon('swap', 16)} <span>Troca de numeração conforme a <a href="/trocas-e-devolucoes">política de trocas</a></span></li></ul>`;
   /** Linhas de brinde (preço zero) e avisos de "quanto falta" para ganhar um benefício. */
@@ -416,7 +440,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     const chosen = shipping.find((o) => o.id === buyer.frete) ?? shipping[0];
     const discount = (coupon?.discount ?? 0) + (benefits?.discount_cents ?? 0);
     render(res, {
-      title: 'Finalizar compra', description: 'Dados para entrega e pagamento via Pix.',
+      title: 'Finalizar compra', description: card ? 'Dados para entrega e pagamento via Pix ou cartão.' : 'Dados para entrega e pagamento via Pix.',
       minimal: true, robots: 'noindex',
       // Início de checkout medido na abertura desta página (vale para o carrinho e para "Comprar agora").
       analyticsEvent: errors.length ? null : { name: 'begin_checkout', payload: { currency: 'BRL', value: Math.max(0, subtotal - discount) / 100 } },
@@ -426,7 +450,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `<div class="checkout-grid checkout-grid--finalizar"><form method="post" action="/finalizar" class="checkout-form" data-subtotal="${subtotal - discount}">` +
         `<input type="hidden" name="tentativa" value="${esc(attempt)}"><input type="hidden" name="validade" value="${esc(validity)}">` +
         // Enter num campo envia o pedido (primeiro botão do formulário), não o "Aplicar" do cupom.
-        (couponsOn ? '<button class="sr-only" tabindex="-1" aria-hidden="true">Gerar Pix</button>' : '') +
+        (couponsOn ? `<button class="sr-only" tabindex="-1" aria-hidden="true">${card ? 'Finalizar pedido' : 'Gerar Pix'}</button>` : '') +
         '<fieldset><legend><span class="step-n">1</span>Seus dados</legend>' +
         field('nome', 'Nome completo', buyer, 'required maxlength="120" autocomplete="name"').replace('<label>', '<label class="wide">') +
         field('email', 'E-mail', buyer, 'type="email" required maxlength="160" autocomplete="email"') +
@@ -443,11 +467,15 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         '<fieldset class="shipping-choice"><legend><span class="step-n">3</span>Entrega</legend>' + shipping.map((o) =>
           `<label class="check"><input type="radio" name="frete" value="${esc(o.id)}" data-cents="${o.cents}" data-name="${esc(o.name)}"${(buyer.frete ?? shipping[0].id) === o.id ? ' checked' : ''} required><span><strong>${esc(o.name)}</strong> — ${esc(price(o.cents))} · entrega em até ${o.days} dias<br><small>Total: ${esc(brl(subtotal - discount + o.cents))}</small></span></label>`).join('') + '</fieldset>' +
         (couponsOn ? couponField(coupon) : '') +
-        `<fieldset><legend><span class="step-n">4</span>Pagamento</legend><div class="pay-option">${icon('pix')}<p><strong>Pix</strong><br><small class="muted">O QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.</small></p></div></fieldset>` +
+        (card
+          ? '<fieldset class="pay-choice"><legend><span class="step-n">4</span>Pagamento</legend>' +
+            `<label class="check pay-option"><input type="radio" name="pagamento" value="pix"${buyer.pagamento !== 'cartao' ? ' checked' : ''} required>${icon('pix')}<span><strong>Pix</strong><br><small class="muted">O QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.</small></span></label>` +
+            `<label class="check pay-option"><input type="radio" name="pagamento" value="cartao"${buyer.pagamento === 'cartao' ? ' checked' : ''}>${icon('lock')}<span><strong>Cartão de crédito</strong><br><small class="muted">Na próxima tela, em ambiente seguro da Stripe. O valor é o total do pedido.</small></span></label></fieldset>`
+          : `<fieldset><legend><span class="step-n">4</span>Pagamento</legend><div class="pay-option">${icon('pix')}<p><strong>Pix</strong><br><small class="muted">O QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.</small></p></div></fieldset>`) +
         `<label class="check"><input type="checkbox" name="aceite"${buyer.aceite ? ' checked' : ''} required><span>Li e aceito os <a href="/termos" target="_blank">Termos de Uso</a> e a <a href="/trocas-e-devolucoes" target="_blank">Política de Trocas</a>.</span></label>` +
         '<p class="muted">Seus dados são usados para entrega, emissão da cobrança e atendimento, conforme a <a href="/privacidade" target="_blank">Política de Privacidade</a>.</p>' +
         `<p class="pay-total">Total a pagar <strong data-checkout-total>${esc(brl(subtotal - discount + chosen.cents))}</strong></p>` +
-        `<button class="button button--primary button--lg">${icon('lock', 18)} Gerar Pix e finalizar</button></form>` + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, '', benefits) + '</div></section>',
+        `<button class="button button--primary button--lg">${icon('lock', 18)} ${card ? 'Finalizar pedido' : 'Gerar Pix e finalizar'}</button></form>` + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, '', benefits) + '</div></section>',
     }, errors.length ? 422 : 200);
   }
   // "Aplicar" e "Remover" recarregam a tela sem criar pedido (formnovalidate: não exige o resto do formulário).
@@ -500,6 +528,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       const { buyer, errors } = parseBuyer(req.body);
       const option = shipping.find((o) => o.id === req.body.frete);
       buyer.frete = option?.id;
+      const byCard = Boolean(card) && req.body.pagamento === 'cartao';
+      buyer.pagamento = byCard ? 'cartao' : 'pix';
       const couponsOn = await couponsReady();
       const action = req.body.acao;
       // O cupom vale sobre o valor dos produtos já com o desconto da campanha (mesma regra do banco).
@@ -513,7 +543,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       if (coupon?.error) errors.push(coupon.error + ' Remova o cupom ou use outro.');
       const discount = (coupon?.discount ?? 0) + campaignCents;
       if (!option) errors.push('Escolha o tipo de entrega.');
-      else if (!gatewayFor(subtotal - discount + option.cents)) errors.push('No momento o Pix está disponível para pedidos de até ' + brl(gw.omegapay?.client.maxCents ?? 0) + '. Divida a compra em pedidos menores ou fale com o atendimento.');
+      else if (!byCard && !gatewayFor(subtotal - discount + option.cents)) errors.push('No momento o Pix está disponível para pedidos de até ' + brl(gw.omegapay?.client.maxCents ?? 0) + '. Divida a compra em pedidos menores ou fale com o atendimento.');
       if (errors.length) return again({ errors, attempt, validity, coupon: coupon?.error ? { code: coupon.code } : coupon });
       const quote = () => ({
         items: items.map((i) => ({ sku: i.sku, quantity: i.quantity, unitPriceCents: i.unit_price_cents })),
@@ -570,10 +600,12 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
          VALUES ($1,$2,$3,$4,$5,$6,$7,nullif($8,''),$9,$10,$11) ON CONFLICT (order_id) DO NOTHING`,
         [order.order_id, buyer.nome, buyer.email, buyer.telefone, buyer.cep, buyer.rua, buyer.numero, buyer.complemento, buyer.bairro, buyer.cidade, buyer.uf]);
       try {
-        await ensurePix(order, buyer);
+        // Cartão: a sessão da Stripe é criada aqui, com o total final do pedido (itens, promoções, cupom e frete).
+        if (byCard) await ensureCard(order, buyer.email);
+        else await ensurePix(order, buyer);
       } catch (error) {
-        log('checkout.pix.erro', error?.code ?? 'SEM_CODIGO', error?.detail || '', order.order_id);
-        // O pedido existe; a página dele permite tentar gerar o Pix de novo.
+        log(byCard ? 'checkout.cartao.erro' : 'checkout.pix.erro', error?.code ?? error?.type ?? 'SEM_CODIGO', error?.detail || '', order.order_id);
+        // O pedido existe; a página dele mostra a situação e permite refazer o pedido.
       }
       cookie(res, CART, '', 0);
       res.redirect(303, '/pedido/' + order.order_id);
@@ -605,7 +637,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       `SELECT sku_snapshot AS sku, product_snapshot AS name, size_snapshot AS size, quantity, unit_price_cents, ${merchOn ? 'is_gift' : 'false AS is_gift'}
        FROM sports.order_items WHERE order_id = $1 ORDER BY is_gift, product_snapshot`, [id]);
     const { rows: [pay] } = await db.query(
-      'SELECT id, provider, status, pix_code, pix_qr_data_uri, expires_at, created_at FROM sports.payments WHERE order_id = $1 ORDER BY created_at DESC LIMIT 1', [id]);
+      'SELECT id, provider, provider_charge_id, status, pix_code, pix_qr_data_uri, expires_at, created_at FROM sports.payments WHERE order_id = $1 ORDER BY created_at DESC LIMIT 1', [id]);
     // Descontos gravados no pedido: campanha (migração 020) e o restante é do cupom.
     const { rows: campaigns } = merchOn
       ? await db.query("SELECT campaign_name, discount_cents FROM sports.order_campaigns WHERE order_id = $1 AND benefit = 'discount'", [id])
@@ -621,7 +653,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       if (o.status === 'awaiting_payment' && o.pay?.status === 'pending' && g && shouldCheck(o.pay)) {
         // Não depende só do webhook: consulta o gateway ao abrir a página (OmegaPay: com intervalo, ela bloqueia polling).
         try {
-          const charge = await g.client.findByReference(o.id);
+          const charge = await g.client.findByReference(o.id, o.pay);
           if (charge) await applyVerifiedCharge(charge, `${g.provider}:${charge.chargeId}:${charge.providerStatus}`.slice(0, 200));
           o = await loadOrder(req, req.params.id);
         } catch (error) { log('checkout.pix.consulta', error?.code ?? 'SEM_CODIGO'); }
@@ -639,8 +671,16 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `<div><dt>${esc(optionByCents(o.shipping_cents)?.name ?? 'Frete')}</dt><dd>${esc(price(o.shipping_cents))}</dd></div><div class="total"><dt>Total</dt><dd>${esc(brl(o.total_cents))}</dd></div></dl>`;
       let main;
       if (paid) {
-        main = '<div class="pix-box pix-box--ok"><h2>Pagamento confirmado ✓</h2><p>Recebemos seu Pix. Agora separamos e enviamos seu pedido.</p>' +
+        main = `<div class="pix-box pix-box--ok"><h2>Pagamento confirmado ✓</h2><p>${o.pay.provider === 'stripe' ? 'Pagamento com cartão aprovado.' : 'Recebemos seu Pix.'} Agora separamos e enviamos seu pedido.</p>` +
           (optionByCents(o.shipping_cents) ? `<p>${esc(optionByCents(o.shipping_cents).name)}: entrega em até ${optionByCents(o.shipping_cents).days} dias após a confirmação do pagamento.</p>` : '') + '<p>Veja <a href="/entrega">Entrega e envio</a>. Acompanhe pelo <a href="/rastrear-pedido">rastreio</a> quando o envio for registrado.</p></div>';
+      } else if (pending && o.pay.provider === 'stripe' && card) {
+        // Formulário da Stripe (iframe): o cartão não passa pela loja. A sessão já tem o total deste pedido.
+        main = '<div class="pix-box card-box"><h2>Pague com cartão</h2>' +
+          `<p>Total do pedido: <strong>${esc(brl(o.total_cents))}</strong>. Preencha os dados do cartão abaixo.</p>` +
+          `<div id="checkout-form" data-stripe-key="${esc(card.publishableKey)}" data-endpoint="/pedido/${esc(o.id)}/cartao"></div>` +
+          '<p class="notice notice--error" data-stripe-erro hidden>Não foi possível carregar o pagamento com cartão. Atualize a página ou fale com o atendimento.</p>' +
+          `<p class="muted">Válido até ${esc(new Date(o.pay.expires_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}. Pagamento processado pela Stripe.</p>` +
+          '<script src="https://js.stripe.com/dahlia/stripe.js"></script><script src="/assets/stripe-form.js"></script></div>';
       } else if (pending && o.pay.pix_code) {
         main = '<div class="pix-box"><h2>Pague com Pix</h2><p>Abra o app do seu banco, escolha Pix e leia o QR Code ou use o código copia e cola.</p>' +
           (o.pay.pix_qr_data_uri?.startsWith('data:image/png;base64,') ? `<img class="pix-qr" src="${esc(o.pay.pix_qr_data_uri)}" alt="QR Code Pix do pedido ${esc(o.order_number)}" width="240" height="240">` : '') +
@@ -651,7 +691,10 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         main = '<div class="pix-box"><h2>Cobrança criada</h2><p>Não conseguimos exibir o QR Code agora. Atualize em alguns instantes ou fale com o atendimento informando o número do pedido.</p>' +
           `<meta http-equiv="refresh" content="20"><p><a class="button button--ghost" href="/pedido/${esc(o.id)}">Atualizar</a></p></div>`;
       } else if (o.status === 'awaiting_payment') {
-        main = '<div class="pix-box"><h2>Pix não disponível</h2><p>' + (o.pay ? 'O Pix deste pedido expirou ou não foi aprovado.' : 'Não foi possível gerar o Pix deste pedido.') +
+        const viaCard = o.pay?.provider === 'stripe';
+        main = `<div class="pix-box"><h2>${viaCard ? 'Pagamento não disponível' : 'Pix não disponível'}</h2><p>` +
+          (viaCard ? 'O prazo para pagar este pedido com cartão terminou ou o pagamento não foi aprovado.'
+            : o.pay ? 'O Pix deste pedido expirou ou não foi aprovado.' : 'Não foi possível gerar a cobrança deste pedido.') +
           ' Você pode montar o carrinho de novo com os mesmos itens.</p>' +
           `<form method="post" action="/pedido/${esc(o.id)}/refazer"><button class="button button--primary">Refazer pedido</button></form></div>`;
       } else {
@@ -666,6 +709,23 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           '<p class="muted">Guarde o número do pedido. Esta página fica disponível neste navegador.</p></section>',
       });
     } catch (error) { next(error); }
+  });
+
+  // client_secret da sessão de cartão do pedido (só para o próprio navegador do pedido, pedido aguardando pagamento).
+  router.post('/pedido/:id/cartao', limiter(30), sameOrigin, async (req, res) => {
+    try {
+      const o = card ? await loadOrder(req, req.params.id) : null;
+      const pay = o?.pay;
+      if (!o || o.status !== 'awaiting_payment' || pay?.provider !== 'stripe' || pay.status !== 'pending' || new Date(pay.expires_at) <= now()) {
+        return res.status(404).json({ erro: 'Pagamento com cartão indisponível para este pedido.' });
+      }
+      const secret = await card.clientSecret(pay.provider_charge_id);
+      if (!secret) return res.status(409).json({ erro: 'Sessão de pagamento encerrada.' });
+      res.set('Cache-Control', 'no-store').json({ client_secret: secret });
+    } catch (error) {
+      log('checkout.cartao.sessao', error?.code ?? error?.type ?? 'SEM_CODIGO');
+      res.status(502).json({ erro: 'Não foi possível abrir o pagamento agora.' });
+    }
   });
 
   router.post('/pedido/:id/refazer', limiter(20), sameOrigin, async (req, res, next) => {

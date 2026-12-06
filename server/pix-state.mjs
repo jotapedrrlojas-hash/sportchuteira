@@ -46,7 +46,9 @@ export function decideVerifiedPixEvent({ payment, order, charge, eventId, previo
     return decision('reject', 'local-order-mismatch');
   }
   if (charge?.provider !== payment.provider || charge?.chargeId !== payment.providerChargeId ||
-      charge?.merchantId !== payment.merchantId || charge?.orderId !== order.id || charge?.method !== 'pix') {
+      charge?.merchantId !== payment.merchantId || charge?.orderId !== order.id ||
+      // Pix nos gateways Pix; cartão só pela Stripe (mesmas regras de valor, moeda e prazo).
+      charge?.method !== (payment.provider === 'stripe' ? 'card' : 'pix')) {
     return decision('reject', 'charge-identity-mismatch');
   }
   if (payment.currency !== 'BRL' || charge.currency !== 'BRL') return decision('reject', 'currency-mismatch');
