@@ -22,12 +22,16 @@ export function parseFunnelEvent(raw) {
   const int = (v, max) => (Number.isInteger(v) && v >= 0 && v <= max ? v : null);
   const term = d.e === 'search' && typeof d.q === 'string' ? d.q.replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 100) : '';
   if (d.e === 'search' && !term) return null;
-  return { event: d.e, slug, term: term || null, results: d.e === 'search' ? int(d.n, 1_000_000) : null, value: int(d.v, 100_000_000) };
+  // Campanha (utm_source/utm_campaign) só na visita de chegada; mesmas regras da atribuição do pedido.
+  const utm = (v) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 100) : '');
+  const source = d.e === 'page_view' ? utm(d.us) : '', campaign = d.e === 'page_view' ? utm(d.uc) : '';
+  return { event: d.e, slug, term: term || null, results: d.e === 'search' ? int(d.n, 1_000_000) : null, value: int(d.v, 100_000_000),
+    utmSource: source && campaign ? source : null, utmCampaign: source && campaign ? campaign : null };
 }
 
 export function createFunnel({ db, log = console.error }) {
   const router = express.Router();
-  let ready = null; let checkedAt = 0;
+  let ready = null; let checkedAt = 0; let utmColumns = false;
   let salt = { day: '', value: '' };
   const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
 
@@ -36,6 +40,11 @@ export function createFunnel({ db, log = console.error }) {
     checkedAt = Date.now();
     const { rows: [r] } = await db.query("SELECT to_regclass('sports.funnel_events') IS NOT NULL AS ok").catch(() => ({ rows: [] }));
     ready = Boolean(r?.ok);
+    if (ready) {
+      const { rows: [c] } = await db.query(`SELECT EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'sports' AND table_name = 'funnel_events' AND column_name = 'utm_campaign') AS ok`).catch(() => ({ rows: [] }));
+      utmColumns = Boolean(c?.ok);
+    }
     return ready;
   }
   async function daySalt() {
@@ -50,8 +59,13 @@ export function createFunnel({ db, log = console.error }) {
   async function record(ev, { ip = '', ua = '' } = {}) {
     if (!ev || !(await isReady())) return false;
     const visitor = createHash('sha256').update(`${await daySalt()}|${ip}|${ua}`).digest('hex').slice(0, 16);
-    await db.query('INSERT INTO sports.funnel_events (event, visitor, product_slug, search_term, results, value_cents) VALUES ($1, $2, $3, $4, $5, $6)',
-      [ev.event, visitor, ev.slug, ev.term, ev.results, ev.value]);
+    if (utmColumns && ev.utmCampaign) {
+      await db.query('INSERT INTO sports.funnel_events (event, visitor, product_slug, search_term, results, value_cents, utm_source, utm_campaign) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+        [ev.event, visitor, ev.slug, ev.term, ev.results, ev.value, ev.utmSource, ev.utmCampaign]);
+    } else {
+      await db.query('INSERT INTO sports.funnel_events (event, visitor, product_slug, search_term, results, value_cents) VALUES ($1, $2, $3, $4, $5, $6)',
+        [ev.event, visitor, ev.slug, ev.term, ev.results, ev.value]);
+    }
     return true;
   }
 

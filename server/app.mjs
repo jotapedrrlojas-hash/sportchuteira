@@ -8,6 +8,7 @@ import { checkoutSettings, checkoutSchemaReady, createLojaCheckout } from './loj
 import { createParadiseWebhook } from './paradise.mjs';
 import { createOmegaPayWebhook } from './omegapay.mjs';
 import { stripeSettings, createStripeCardClient, createStripeWebhook } from './stripe-checkout.mjs';
+import { integrationStatus, reportIntegrations } from './integracoes.mjs';
 
 /**
  * Proxy confiável para req.ip (limites de tentativas).
@@ -72,9 +73,10 @@ export async function createServerApp(env = process.env) {
   // Checkout Pix: só liga com ao menos um gateway (Paradise e/ou OmegaPay) configurado e o banco com as migrações 004, 006 e 013.
   let checkout = null;
   const settings = checkoutSettings(env);
+  let schemaOk = true;
   if (settings.error) {
     console.error('Checkout desligado:', settings.error);
-  } else if (!(await checkoutSchemaReady(db).catch(() => true))) { // banco fora do ar na partida: não desliga
+  } else if (!(schemaOk = await checkoutSchemaReady(db).catch(() => true))) { // banco fora do ar na partida: não desliga
     console.error('Checkout desligado: rode db/checkout-supabase.sql no Supabase (migrações 004, 006 e 013).');
   } else {
     let loja;
@@ -94,6 +96,9 @@ export async function createServerApp(env = process.env) {
     }
     console.log('Checkout Pix ligado:', Object.keys(settings.gateways).join(' + '));
   }
+  // Status das integrações para o painel (só ligado/desligado e IDs públicos; nenhuma credencial).
+  reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), schemaOk }))
+    .catch(() => console.error('Não foi possível registrar o status das integrações.'));
   app.use(createStorefront({ db, productMediaBaseUrl: env.PRODUCT_MEDIA_BASE_URL, checkout }));
   app.use(createAdminApp({ origin: APP_ORIGIN, auth: api, db, trustProxy: ingressCidrs }));
   return app;

@@ -3,6 +3,7 @@
 // ou desconto em produtos escolhidos. A loja e o banco recalculam tudo no carrinho e no pedido:
 // brinde só com estoque, reservado junto do pedido; se a condição deixa de valer, o benefício sai.
 import { esc, icon, brl, num, badge, cabecalho, tabelaViva, painelLateral, carregando, campo, dataHora, confirmar } from './ui.js';
+import { ligarCampoProdutos } from './seletor-produtos.js';
 
 const BENEFICIO = { gift: 'Brinde', percent: 'Desconto %', fixed: 'Desconto em R$' };
 const DEPARTAMENTOS = [['chuteiras', 'Chuteiras'], ['bolas', 'Bolas'], ['bolsas', 'Bolsas e mochilas'], ['garrafas', 'Garrafas e hidratação'], ['acessorios', 'Acessórios']];
@@ -69,12 +70,12 @@ export async function brindes(box, ctx) {
       campo('Texto curto para a loja (opcional)', '<input name="chamada" maxlength="140" placeholder="Compre uma chuteira e ganhe uma garrafa">', 'Aparece em “Promoções especiais”. Sem texto, a loja descreve a regra automaticamente.') +
       '<div class="form-grid">' + campo('Benefício', `<select name="beneficio">${opt([['gift', 'Brinde (produto do estoque)'], ['percent', 'Desconto percentual'], ['fixed', 'Desconto em reais']])}</select>`) +
       campo('Valor do desconto', '<input name="valor" inputmode="decimal" placeholder="10">', '<span data-ajuda-valor>% de 1 a 90.</span>') + '</div>' +
-      `<div class="suggest" data-bloco-brinde>${campo('Brinde (SKU com estoque)', '<input name="brinde_busca" placeholder="Busque: garrafa, bolsa, meião…" autocomplete="off"><input type="hidden" name="brinde_sku">', '<span data-brinde-escolhido>Nenhum escolhido.</span>')}<div class="suggest-list" data-sug hidden></div></div>` +
+      `<div class="suggest" data-bloco-brinde>${campo('Brinde (item com estoque)', '<input name="brinde_busca" placeholder="Toque para ver os itens ou filtre: garrafa, bolsa, meião…" autocomplete="off"><input type="hidden" name="brinde_sku">', '<span data-brinde-escolhido>Nenhum escolhido.</span>')}<div class="suggest-list" data-sug hidden></div></div>` +
       '<div class="form-grid">' + campo('Vale para', `<select name="escopo">${opt([['department', 'Um departamento'], ['category', 'Uma categoria'], ['collection', 'Uma coleção (ex.: Premium)'], ['products', 'Produtos escolhidos'], ['all', 'Qualquer produto da loja']])}</select>`) +
       `<label class="field" data-alvo-dep><span class="field-label">Departamento</span><select name="alvo_dep">${opt(DEPARTAMENTOS)}</select></label>` +
       `<label class="field" data-alvo-cat hidden><span class="field-label">Categoria</span><select name="alvo_cat">${opt(cats.map((c) => [c.slug, c.nome]))}</select></label>` +
       `<label class="field" data-alvo-col hidden><span class="field-label">Coleção</span><select name="alvo_col">${opt(manuais.map((c) => [c.slug, c.nome]))}</select></label></div>` +
-      `<div data-alvo-prod hidden>${campo('Produtos (identificadores, um por linha)', '<textarea name="produtos" rows="4" class="mono" placeholder="chuteira-campo-modelo-x"></textarea>')}</div>` +
+      '<div class="field" data-alvo-prod hidden><span class="field-label">Produtos escolhidos</span><div data-produtos></div></div>' +
       '<div class="form-grid">' + campo('Quantidade mínima desses produtos', '<input name="qtd_minima" type="number" min="1" max="99" value="1">') +
       campo('Valor mínimo desses produtos (R$)', '<input name="minimo" inputmode="decimal" placeholder="0,00">', 'Opcional. Obrigatório e maior que o desconto quando o desconto é em reais.') + '</div>' +
       `<fieldset class="fieldset"><legend class="field-label">Combo (opcional)</legend><p class="muted small">Exige também um item de outro grupo no carrinho (ex.: chuteira + garrafa). O desconto vale sobre os itens das duas partes.</p>` +
@@ -86,6 +87,7 @@ export async function brindes(box, ctx) {
       '<div class="form-grid">' + campo('Começa em', '<input name="inicio" type="datetime-local" required>') + campo('Termina em', '<input name="fim" type="datetime-local" required>') + '</div>' +
       `<div class="drawer-foot"><button type="button" class="btn btn--secondary" data-fechar>Cancelar</button><button class="btn btn--primary">${icon('check', 16)} Criar regra</button></div></form>`;
     const f = d.corpo.querySelector('form');
+    const escolha = ligarCampoProdutos(ctx, d.corpo.querySelector('[data-produtos]'), { titulo: 'Produtos da regra' });
     const ajustar = () => {
       const b = f.beneficio.value;
       f.valor.closest('.field').hidden = b === 'gift';
@@ -127,10 +129,12 @@ export async function brindes(box, ctx) {
     };
     const sug = d.corpo.querySelector('[data-sug]');
     let timer;
+    // Lista os itens de brinde ao tocar no campo (sem precisar digitar); digitar só filtra.
+    f.brinde_busca.onfocus = () => f.brinde_busca.oninput();
     f.brinde_busca.oninput = () => {
       clearTimeout(timer);
       const q = f.brinde_busca.value.trim();
-      if (q.length < 2) { sug.hidden = true; return; }
+      if (q.length === 1) return;
       timer = setTimeout(async () => {
         let res = [];
         try { res = await call('brindes', { busca: q }); } catch (err) { return ctx.falha(err); }
@@ -151,7 +155,8 @@ export async function brindes(box, ctx) {
       if (v.fim <= v.inicio) return ctx.falha(Error('O término precisa ser depois do início.'));
       if (v.beneficio === 'gift' && !v.brinde_sku) return ctx.falha(Error('Escolha o SKU do brinde na busca.'));
       const alvo = { department: v.alvo_dep, category: v.alvo_cat, collection: v.alvo_col }[v.escopo] || '';
-      const produtos = v.escopo === 'products' ? String(v.produtos || '').split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean) : [];
+      const produtos = v.escopo === 'products' ? escolha.slugs() : [];
+      if (v.escopo === 'products' && !produtos.length) return ctx.falha(Error('Escolha os produtos da regra.'));
       try {
         await call('criar', {
           nome: v.nome, chamada: v.chamada, beneficio: v.beneficio,

@@ -9,7 +9,8 @@ import { cupons } from './cupons.js';
 import { promocoes } from './promocoes.js';
 import { colecoes } from './colecoes.js';
 import { brindes } from './brindes.js';
-import { listaGestao, usuarios, integracoes, saude, vitrineTexto } from './gestao.js';
+import { listaGestao, usuarios, saude, vitrineTexto } from './gestao.js';
+import { integracoes, campanhasUtm } from './marketing.js';
 import { importacao } from './importacao.js';
 import { ferramentas } from './ferramentas.js';
 import { funil } from './funil.js';
@@ -48,7 +49,7 @@ export const VIEWS = [
   { id: 'promocoes', titulo: 'Promoções', grupo: 'Marketing', icone: 'percent', termos: 'oferta desconto campanha preco', pode: perfil(...vitrinistas), render: promocoes },
   { id: 'brindes', titulo: 'Brindes e descontos', grupo: 'Marketing', icone: 'sparkle', termos: 'brinde garrafa bolsa compre ganhe desconto carrinho campanha premium', pode: perfil(...vitrinistas), render: brindes },
   { id: 'conversao', titulo: 'Contador e urgência', grupo: 'Marketing', icone: 'clock', termos: 'contador regressivo urgencia escassez ultimas unidades gatilho mensagem', pode: perfil(...vitrinistas), render: conversao },
-  { id: 'campanhas', titulo: 'Campanhas (UTM)', grupo: 'Marketing', icone: 'megaphone', termos: 'utm trafego', pode: tem('campanhas'), render: listaGestao('campanhas') },
+  { id: 'campanhas', titulo: 'Campanhas (UTM)', grupo: 'Marketing', icone: 'megaphone', termos: 'utm trafego meta ads facebook instagram tiktok anuncios link resultado', pode: perfil(...vitrinistas), render: campanhasUtm },
   { id: 'ferramentas', titulo: 'Ferramentas', grupo: 'Marketing', icone: 'tool', termos: 'link margem calculadora', pode: () => true, render: ferramentas },
 
   { id: 'clientes', titulo: 'Clientes', grupo: 'Clientes', icone: 'users', pode: tem('clientes'), render: listaGestao('clientes') },
@@ -59,7 +60,7 @@ export const VIEWS = [
   { id: 'avaliacoes-whatsapp', titulo: 'Importar do WhatsApp', grupo: 'Avaliações', icone: 'chat', termos: 'importar avaliacoes whatsapp depoimentos texto clientes', pode: perfil(...vitrinistas, 'atendimento'), render: whatsapp },
 
   { id: 'usuarios', titulo: 'Usuários e acessos', grupo: 'Configurações', icone: 'shield', termos: 'permissoes perfis', pode: tem('usuarios'), render: usuarios },
-  { id: 'integracoes', titulo: 'Integrações', grupo: 'Configurações', icone: 'plug', pode: tem('integracoes'), render: integracoes },
+  { id: 'integracoes', titulo: 'Integrações', grupo: 'Configurações', icone: 'plug', termos: 'pixel meta tiktok google analytics stripe pix frete rastreio whatsapp', pode: perfil(...vitrinistas), render: integracoes },
   { id: 'auditoria', titulo: 'Auditoria', grupo: 'Configurações', icone: 'list', termos: 'log registro', pode: tem('auditoria'), render: listaGestao('auditoria') },
   { id: 'saude', titulo: 'Banco de dados', grupo: 'Configurações', icone: 'db', pode: perfil('superadmin'), render: saude },
 ];

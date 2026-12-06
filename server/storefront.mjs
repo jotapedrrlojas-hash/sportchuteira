@@ -4,12 +4,14 @@ import { createHash } from 'node:crypto';
 import { rateLimit } from 'express-rate-limit';
 import { catalogRepository, maxPage, pageSize, parseCatalogQuery, slugPattern, COLOR_FILTERS } from './catalog-data.mjs';
 import { experienceRepository, lowStockText } from './experiencia.mjs';
+import { paymentBadges } from './pagamento-icones.mjs';
 import {
   brl, esc, icon, imageFor, mediaBase, pageLayout, productCard, emptyState, favicon, guideBody, stars, discountPercent, savings,
   categoryGuide, categoryLink, categoryStory, route, categorySample, inlineScriptHashes, trustGrid, benefitsBar, topBar, shortcutGuide,
   withSeo, siteJsonLd, productJsonLd, robotsTxt, sitemapXml, staticSitemapPaths,
 } from './store-markup.mjs';
-import { shippingOptions, site, needsConsent, hasAnalytics, analytics, rastrocode, whatsappLink, publicOrigin, cardPayments, payMethodsText } from './store-config.mjs';
+import { shippingOptions, site, needsConsent, hasAnalytics, analytics, applyPanelPixels, rastrocode, whatsappLink, publicOrigin, cardPayments, payMethodsText } from './store-config.mjs';
+import { captureUtm } from './atribuicao.mjs';
 import { registerStorePages, storePageSlugs } from './store-pages.mjs';
 import { cartItemCount } from './loja-checkout.mjs';
 import { createPublicTracking } from './rastreio-publico.mjs';
@@ -27,16 +29,21 @@ const assetVersion = Object.fromEntries([['store.css', css], ['store.js', storeJ
 const versioned = (html) => html.replace(/(["'])\/assets\/(store\.css|store\.js|ui\.js)\1/g,
   (_, q, name) => `${q}/assets/${name}?v=${assetVersion[name]}${q}`);
 
-const baseScripts = [...((needsConsent || hasAnalytics) ? ['/assets/store.js'] : []), '/assets/ui.js'];
-const layout = ({ scripts = [], cart = null, ...options }) => pageLayout({ scripts: [...baseScripts, ...scripts], ...options, cart, preview: false });
+// Função (não constante): os IDs de pixel podem ser trocados no painel sem reiniciar a loja.
+const baseScripts = () => [...((needsConsent || hasAnalytics) ? ['/assets/store.js'] : []), '/assets/ui.js'];
+const layout = ({ scripts = [], cart = null, ...options }) => pageLayout({ scripts: [...baseScripts(), ...scripts], ...options, cart, preview: false });
 const layoutBase = layout;
 
 /** Origens externas liberadas na CSP apenas quando configuradas. */
-const analyticsOrigins = [
-  analytics.ga4 ? 'https://www.googletagmanager.com https://www.google-analytics.com' : '',
-  analytics.metaPixel ? 'https://connect.facebook.net https://www.facebook.com' : '',
-  analytics.tiktokPixel ? 'https://analytics.tiktok.com' : '',
-].filter(Boolean).join(' ');
+// Scripts dos pixels (carregados por store.js só depois do consentimento), envios de eventos e imagens de medição.
+const analyticsOrigins = () => ({
+  script: [analytics.ga4 && 'https://www.googletagmanager.com', analytics.metaPixel && 'https://connect.facebook.net',
+    analytics.tiktokPixel && 'https://analytics.tiktok.com'].filter(Boolean).join(' '),
+  connect: [analytics.ga4 && 'https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com',
+    analytics.metaPixel && 'https://www.facebook.com https://connect.facebook.net', analytics.tiktokPixel && 'https://analytics.tiktok.com'].filter(Boolean).join(' '),
+  img: [analytics.ga4 && 'https://*.google-analytics.com https://www.googletagmanager.com', analytics.metaPixel && 'https://www.facebook.com',
+    analytics.tiktokPixel && 'https://analytics.tiktok.com'].filter(Boolean).join(' '),
+});
 
 const labelSort = [['relevancia', 'Relevância'], ['mais-vendidos', 'Mais vendidos'], ['recentes', 'Mais recentes'], ['menor-preco', 'Menor preço'], ['maior-preco', 'Maior preço'], ['melhor-avaliados', 'Melhor avaliados']];
 const val = (n) => n == null ? '' : (n / 100).toFixed(2);
@@ -510,7 +517,7 @@ function product(p, base, ui = {}, related = [], { reviews = null, promo = null,
   const priceBlock = `<div class="pdp-price${off ? ' is-sale' : ''}">${off ? `<p class="was"><span>De <del>${esc(brl(list))}</del></span><span class="badge badge--sale">−${off}%</span></p>` : ''}` +
     `<p class="big-price">${lowest == null ? '' : (off ? '<small>por </small>' : prices.every((x) => x === prices[0]) ? '' : '<small>a partir de </small>') + esc(brl(lowest))}</p>` +
     (off ? `<p class="save-line">${icon('tag', 16)} Você economiza <b>${esc(brl(savings(list, lowest)))}</b> (${off}% de desconto)</p>` : '') +
-    `<p class="pay-line">${icon('pix', 16)} ${cardPayments ? `Pix ou ${icon('card', 16)} cartão de crédito, com aprovação automática` : 'Pagamento via Pix, com aprovação automática'}</p>` +
+    `<p class="pay-line">${icon('pix', 16)} ${cardPayments ? `Pix ou ${icon('card', 16)} cartão de crédito, com aprovação automática` : 'Pagamento via Pix, com aprovação automática'}</p>${paymentBadges({ className: 'pay-badges--sm' })}` +
     (ends ? `<p class="promo-ends" data-ends="${esc(ends.toISOString())}">${icon('clock', 16)} ${esc(promo.name)}: termina em <b data-countdown>${esc(ends.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}</b></p>`
       : conversion.countdown?.places.includes('produto') ? countdownBlock(conversion.countdown, 'inline') : '') +
     (conversion.message ? `<p class="urgency-note">${icon('bolt', 16)} ${esc(conversion.message.text)}</p>` : '') + '</div>';
@@ -620,6 +627,23 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
   router.use(createImageProxy({ base }));
   // Funil anônimo próprio (POST /e); sem a migração 019 não grava nada.
   router.use(createFunnel({ db }).router);
+  // Campanha do link do anúncio (utm_*), guardada por 30 dias e gravada no pedido (migração 023).
+  router.use(captureUtm);
+  // IDs de pixel salvos no painel (migração 023). Cache de 1 minuto; a variável de ambiente sempre tem prioridade.
+  let pixelsAt = 0;
+  router.use(async (_req, _res, next) => {
+    if (Date.now() - pixelsAt > 60_000) {
+      pixelsAt = Date.now();
+      try {
+        const { rows: [s] } = await db.query("SELECT to_regclass('sports.store_settings') IS NOT NULL AS ok");
+        if (s?.ok) {
+          const { rows: [p] } = await db.query('SELECT meta_pixel AS meta, tiktok_pixel AS tiktok, ga4 FROM sports.store_settings WHERE singleton');
+          applyPanelPixels(p ?? {});
+        }
+      } catch { /* mantém os IDs atuais */ }
+    }
+    next();
+  });
   // checkout: fábrica opcional (server/loja-checkout.mjs). Sem ela, a loja mostra só o catálogo.
   const baseUi = checkout ? { cart: { href: '/carrinho', count: '' }, buy: true } : {};
   // Menu por departamento/coleção (migração 020), sem categorias vazias. Cache curto; sem a migração, menu fixo.
@@ -667,11 +691,12 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
     const stripePage = body.includes('data-stripe-key=');
     // Diretivas conforme docs.stripe.com/security/guide (Stripe.js + Link); *.js.stripe.com abre iframes
     // em outras origens (carteiras como Apple Pay/Google Pay e desempenho).
-    const scriptSrc = ["'self'", hashes, trackerOrigin, stripePage && 'https://js.stripe.com https://*.js.stripe.com'].filter(Boolean).join(' ');
+    const pixels = analyticsOrigins();
+    const scriptSrc = ["'self'", hashes, trackerOrigin, pixels.script, stripePage && 'https://js.stripe.com https://*.js.stripe.com'].filter(Boolean).join(' ');
     // Atenção (auditoria 06/12/2026): o widget da Rastrocode GERA a linha do tempo no navegador
     // (horários pseudoaleatórios e eventos calculados por prazo), não mostra movimentações reais.
     // Não liberar contornos para ele funcionar; ver docs/AUDITORIA.md.
-    const connectSrc = ["'self'", analyticsOrigins, trackerOrigin, stripePage && 'https://api.stripe.com https://merchant-ui-api.stripe.com https://link.com https://*.link.com'].filter(Boolean).join(' ');
+    const connectSrc = ["'self'", pixels.connect, trackerOrigin, stripePage && 'https://api.stripe.com https://merchant-ui-api.stripe.com https://link.com https://*.link.com'].filter(Boolean).join(' ');
     const frameSrc = [trackerOrigin, stripePage && 'https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://link.com https://*.link.com'].filter(Boolean).join(' ');
     res.status(status).set({
       'Cache-Control': 'no-store',
@@ -680,7 +705,7 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
       // O widget da Rastrocode injeta estilos inline; só a página de rastreio abre
       // style-src para 'unsafe-inline'. Scripts continuam restritos à própria origem.
       'Content-Security-Policy': `default-src 'none'; style-src 'self'${trackerPage ? " 'unsafe-inline'" : ''}; script-src ${scriptSrc}; img-src 'self'` + (body.includes('src="data:image/png;base64,') ? ' data:' : '') +
-        (base ? ' ' + base.origin : '') + (trackerOrigin ? ' ' + trackerOrigin : '') + (stripePage ? ' https://*.stripe.com https://*.link.com' : '') +
+        (base ? ' ' + base.origin : '') + (trackerOrigin ? ' ' + trackerOrigin : '') + (pixels.img ? ' ' + pixels.img : '') + (stripePage ? ' https://*.stripe.com https://*.link.com' : '') +
         (connectSrc ? '; connect-src ' + connectSrc : '') +
         (frameSrc ? '; frame-src ' + frameSrc + '; child-src ' + frameSrc : '') +
         "; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; upgrade-insecure-requests",
@@ -703,6 +728,12 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
   for (const [file, type] of [['logo-96.webp', 'image/webp'], ['logo-320.webp', 'image/webp'], ['logo-640.jpg', 'image/jpeg'], ['favicon-64.png', 'image/png'], ['correios.webp', 'image/webp']]) {
     const body = readFileSync(new URL('./assets/' + file, import.meta.url));
     router.get('/assets/' + file, (_, r) => r.type(type).set('Cache-Control', 'public, max-age=604800').send(body));
+  }
+  // Logos das formas de pagamento (Pix: Banco Central, domínio público; bandeiras: aaronfagan/svg-credit-card-payment-icons, Apache-2.0).
+  for (const file of ['pix', 'visa', 'mastercard', 'elo', 'amex', 'hipercard', 'diners', 'discover', 'hiper']) {
+    const body = readFileSync(new URL(`./assets/pagamento/${file}.svg`, import.meta.url));
+    router.get(`/assets/pagamento/${file}.svg`, (_, r) => r.type('image/svg+xml')
+      .set({ 'Cache-Control': 'public, max-age=604800', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" }).send(body));
   }
   router.get('/assets/favicon.svg', (_, r) => r.type('image/svg+xml').set('Cache-Control', 'public, max-age=86400').send(favicon));
 

@@ -6,6 +6,7 @@
  */
 import { site, whatsappLink, needsConsent, hasAnalytics, analytics, shippingOptions, publicOrigin, cardPayments, payMethodsText } from './store-config.mjs';
 import { IMAGE_WIDTHS, imagePath } from './imagens.mjs';
+import { paymentBadges } from './pagamento-icones.mjs';
 
 const brlFormat = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 export const brl = (cents) => brlFormat.format(Number(cents) / 100);
@@ -306,7 +307,7 @@ export function siteFooter({ preview = false, cart = true, menu = null } = {}) {
     ${col('Políticas', [['/trocas-e-devolucoes', 'Trocas e devoluções'], ['/reembolso', 'Reembolso'], ['/entrega', 'Entrega e envio'], ['/privacidade', 'Privacidade'], ['/termos', 'Termos de uso'], ['/cookies', 'Cookies']])}
     <div class="footer-info">
       <strong>Pagamento</strong>
-      <p class="pay-methods"><span class="pay-chip">${icon('pix', 16)} Pix</span>${cardPayments ? `<span class="pay-chip pay-chip--card">${icon('card', 16)} Cartão de crédito</span>` : ''}</p>
+      ${paymentBadges()}
       <p>Prazo de entrega: ${esc(site.deliveryEstimate)} após a confirmação do pagamento.</p>
       <p>${esc(site.support.hours)}.</p>
       ${preview ? '<details class="local-stats"><summary>Preferências de medição</summary><label><input type="checkbox" data-local-stats> Permitir contagem de navegação neste navegador</label><p>Guarda somente totais por ação neste dispositivo. Desmarque para apagar.</p></details>' : ''}

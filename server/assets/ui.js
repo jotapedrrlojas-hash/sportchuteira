@@ -308,7 +308,10 @@
   var cents = function (v) { return typeof v === 'number' && isFinite(v) ? Math.round(v * 100) : undefined; };
   var firstId = function (p) { return p && p.content_ids && p.content_ids[0]; };
   window.dataLayer = window.dataLayer || [];
-  beacon({ e: 'page_view' });
+  // Chegada por link de anúncio: a visita leva a campanha (Painel → Campanhas UTM).
+  var landing = { e: 'page_view' };
+  if (params.get('utm_source') && params.get('utm_campaign')) { landing.us = params.get('utm_source').slice(0, 100); landing.uc = params.get('utm_campaign').slice(0, 100); }
+  beacon(landing);
   var pageEvent = document.body.getAttribute('data-analytics-event');
   if (pageEvent) {
     var pp = {};

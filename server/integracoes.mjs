@@ -1,0 +1,59 @@
+/**
+ * Status das integrações para a tela "Integrações" do painel (migração 023).
+ * O servidor da loja é o único que enxerga as variáveis de ambiente; ele grava aqui só o que é seguro mostrar:
+ * ligado/desligado, modo (teste/produção), motivo em texto e IDs públicos. Nenhuma chave ou token sai daqui.
+ */
+import { site, rastrocode, analytics, consentMode, shippingOptions } from './store-config.mjs';
+
+const item = (id, nome, grupo, estado, detalhe, extra = {}) => ({ id, nome, grupo, estado, detalhe, ...extra });
+
+/**
+ * @param o.env       variáveis de ambiente
+ * @param o.checkout  resultado de checkoutSettings(env) ({ gateways } ou { error })
+ * @param o.stripe    resultado de stripeSettings(env) ({ publishableKey, webhookSecret } ou { error })
+ * @param o.schemaOk  banco com as migrações do checkout
+ */
+export function integrationStatus({ env = process.env, checkout = {}, stripe = {}, schemaOk = true } = {}) {
+  const gateways = Object.keys(checkout.gateways ?? {});
+  const pix = checkout.error ? item('pix', 'Pix', 'Pagamentos', 'desligado', 'Checkout desligado: ' + checkout.error + '.')
+    : !schemaOk ? item('pix', 'Pix', 'Pagamentos', 'atencao', 'Gateway configurado, mas o banco não tem as migrações do checkout (004, 006 e 013).')
+    : item('pix', 'Pix', 'Pagamentos', 'ligado', 'Gateway: ' + gateways.map((g) => (g === 'omegapay' ? 'OmegaPay' : 'Paradise')).join(' + ') + '. Confirmação automática pelo aviso (webhook) do gateway.');
+  const mode = stripe.publishableKey?.startsWith('pk_live_') ? 'produção' : 'teste';
+  const cartao = checkout.error ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'desligado', 'Depende do checkout Pix estar ligado.')
+    : stripe.error ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'desligado', 'Desligado: ' + stripe.error + '.')
+    : !stripe.webhookSecret ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'atencao', `Ligado em modo ${mode}, sem STRIPE_WEBHOOK_SECRET: o pagamento só é confirmado quando o cliente abre a página do pedido.`, { modo: mode })
+    : item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'ligado', `Ligado em modo ${mode}, com confirmação automática (webhook).`, { modo: mode });
+  const pixel = (id, nome, valor, ajuda) => valor
+    ? item(id, nome, 'Anúncios e medição', 'ligado', 'ID definido na variável de ambiente do servidor.', { valor, origem: 'env' })
+    : item(id, nome, 'Anúncios e medição', 'desligado', ajuda, { origem: '' });
+  return {
+    versao: 1,
+    itens: [
+      pix, cartao,
+      item('frete', 'Frete', 'Entrega', 'ligado', shippingOptions.map((o) => `${o.name}: ${o.cents ? 'R$ ' + (o.cents / 100).toFixed(2).replace('.', ',') : 'grátis'}, até ${o.days} dias`).join(' · ') + '. Tabela fixa da loja.'),
+      rastrocode.apiKey ? item('rastreio', 'Rastreamento (Rastrocode)', 'Entrega', 'ligado', 'Chave configurada no servidor. O código de rastreio é informado no pedido pelo painel.')
+        : item('rastreio', 'Rastreamento (Rastrocode)', 'Entrega', 'desligado', 'Falta RASTROCODE_API_KEY no servidor.'),
+      pixel('meta', 'Pixel da Meta (Facebook e Instagram Ads)', analytics.metaPixel, 'Cole o ID do pixel abaixo para medir as vendas dos anúncios da Meta.'),
+      pixel('tiktok', 'Pixel do TikTok Ads', analytics.tiktokPixel, 'Cole o ID do pixel abaixo para medir as vendas dos anúncios do TikTok.'),
+      pixel('ga4', 'Google Analytics 4', analytics.ga4, 'Opcional. Cole o ID de medição (G-…) abaixo.'),
+      item('cookies', 'Aviso de cookies (LGPD)', 'Anúncios e medição', 'ligado',
+        consentMode === 'off' ? 'Desligado por configuração (COOKIE_CONSENT=off).' : 'Os pixels só carregam depois que o visitante aceita a medição.'),
+      item('utm', 'Campanhas (UTM)', 'Anúncios e medição', 'ligado', 'A loja guarda a campanha do link do anúncio por 30 dias e grava no pedido.'),
+      env.PRODUCT_MEDIA_BASE_URL ? item('imagens', 'Imagens dos produtos (Supabase Storage)', 'Loja', 'ligado', 'Fotos servidas pela própria loja, redimensionadas.')
+        : item('imagens', 'Imagens dos produtos (Supabase Storage)', 'Loja', 'desligado', 'Falta PRODUCT_MEDIA_BASE_URL no servidor: a loja mostra produtos sem foto.'),
+      site.whatsapp ? item('whatsapp', 'WhatsApp de atendimento', 'Loja', 'ligado', 'Botão de atendimento ativo na loja.', { valor: '+' + site.whatsapp })
+        : item('whatsapp', 'WhatsApp de atendimento', 'Loja', 'desligado', 'Falta WHATSAPP_NUMBER no servidor (DDI + DDD + número).'),
+      site.company.email ? item('email', 'E-mail de atendimento', 'Loja', 'ligado', 'Mostrado nas páginas de contato e políticas.', { valor: site.company.email })
+        : item('email', 'E-mail de atendimento', 'Loja', 'desligado', 'Falta COMPANY_EMAIL no servidor.'),
+      item('catalogo', 'Catálogo (Google Drive)', 'Loja', 'atencao', 'Sem sincronização automática: os produtos são cadastrados no painel ou importados por CSV.'),
+    ],
+  };
+}
+
+/** Grava o status no banco (tabela da migração 023). Sem a migração, não faz nada. */
+export async function reportIntegrations(db, status) {
+  const { rows: [r] } = await db.query("SELECT to_regclass('sports.integration_status') IS NOT NULL AS ok");
+  if (!r?.ok) return false;
+  await db.query('UPDATE sports.integration_status SET status = $1::jsonb, reported_at = now() WHERE singleton', [JSON.stringify(status)]);
+  return true;
+}
