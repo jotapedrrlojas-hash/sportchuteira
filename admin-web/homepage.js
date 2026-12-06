@@ -1,80 +1,107 @@
-// Editor da página inicial: barra do topo, até 4 banners (imagem desktop e mobile), categorias, produtos em
-// destaque, ordem das seções e banners promocionais. Salvar gera um rascunho com link de prévia (2 horas);
-// a loja só muda ao publicar. A loja revalida tudo no servidor (links só internos, chaves de imagem seguras).
-import {loja} from './conexao.js';
-const SECOES=[['beneficios','Barra de benefícios'],['categorias','Escolha seu campo (categorias)'],['destaques','Seleção da loja (produtos em destaque)'],['mais-vendidos','Mais vendidos'],['promo','Banners promocionais'],['novidades','Novidades'],['ofertas','Ofertas'],['editorial','Para cada jogo, uma escolha'],['avaliacoes','Avaliações de clientes'],['confianca','Compra segura e políticas']];
-const CATS=[['campo','Campo'],['society','Society'],['futsal','Futsal'],['trava-mista','Trava mista']];
-const padrao=()=>({topbar:{active:true,text:'Frete grátis para todo o Brasil · Pagamento via Pix',href:'/entrega'},
- banners:[{active:true,eyebrow:'Coleção de campo, society e futsal',title:'SEU PRÓXIMO JOGO COMEÇA AQUI.',subtitle:'Encontre a chuteira ideal para seu estilo de jogo.',cta1:{label:'Explorar chuteiras',href:'/catalogo'},cta2:{label:'Encontre seu modelo',href:'/guia'},image_desktop:'',image_mobile:'',product_slug:''}],
- categories:CATS.map(([slug])=>({slug,active:true,image_key:'',product_slug:''})),sections:SECOES.map(([id])=>({id,active:true})),featured:[],promo_banners:[]});
-const completar=c=>{const d=padrao();c=c&&typeof c==='object'&&Object.keys(c).length?structuredClone(c):d;
- c.topbar={...d.topbar,...(c.topbar||{})};c.banners=Array.isArray(c.banners)&&c.banners.length?c.banners:d.banners;
- c.categories=CATS.map(([slug])=>({slug,active:true,image_key:'',product_slug:'',...((c.categories||[]).find(x=>x.slug===slug)||{})}));
- const sec=(c.sections||[]).filter(s=>SECOES.some(([id])=>id===s.id));for(const [id] of SECOES)if(!sec.some(s=>s.id===id))sec.push({id,active:true});c.sections=sec;
- c.featured=Array.isArray(c.featured)?c.featured:[];c.promo_banners=Array.isArray(c.promo_banners)?c.promo_banners:[];return c};
-const novoBanner=()=>({active:true,eyebrow:'',title:'',subtitle:'',cta1:{label:'Ver chuteiras',href:'/catalogo'},cta2:{label:'',href:''},image_desktop:'',image_mobile:'',product_slug:''});
-const novoPromo=()=>({active:true,title:'',text:'',label:'Ver produtos',href:'/catalogo?promocao=1',image_key:''});
+// Editor da página inicial: barra do topo, seções (ativar e ordenar), produtos em destaque e cards de categorias.
+// Banners ficam na tela Banners. Tudo vai para o mesmo rascunho (sc_home) e só muda a loja ao publicar.
+import { esc, icon, cabecalho, carregando, empty, campo } from './ui.js';
+import { carregarHome, barraPublicacao, ligarBarra, SECOES, CATS } from './home-estado.js';
 
-export async function homepage(box,request,esc,message,recarregar,enviarFoto){
- const call=(acao,dados={})=>request('/rest/v1/rpc/sc_home',{acao,dados});
- let estado;
- try{estado=await call('obter')}catch(e){box.innerHTML='<h2>Editor da página inicial</h2><p class="panel">Não foi possível abrir o editor. Se a migração 017 ainda não foi aplicada no banco, aplique-a primeiro. ('+esc(e.message)+')</p>';return}
- const temRascunho=Boolean(estado.rascunho&&Object.keys(estado.rascunho).length&&JSON.stringify(estado.rascunho)!==JSON.stringify(estado.publicado));
- let cfg=completar(temRascunho?estado.rascunho:(estado.publicado&&Object.keys(estado.publicado).length?estado.publicado:estado.rascunho));
- const txt=(path,label,v,attrs='')=>'<label>'+label+'<input data-path="'+path+'" value="'+esc(v??'')+'" '+attrs+'></label>';
- const chk=(path,label,v)=>'<label class="check"><input type="checkbox" data-path="'+path+'"'+(v?' checked':'')+'> '+label+'</label>';
- const img=(path,label,v,pasta='banners')=>'<div class="img-field">'+txt(path,label+' (arquivo no armazenamento)',v,'maxlength="200" placeholder="banners/arquivo.webp"')+
-  '<label class="up">Enviar imagem<input type="file" accept="image/jpeg,image/png,image/webp" data-up="'+pasta+'" data-alvo="'+path+'"></label></div>';
- const desenhar=()=>{
-  box.innerHTML='<h2>Editor da página inicial</h2><p>Edite, salve o rascunho e confira na <strong>prévia</strong> antes de publicar. A loja só muda ao clicar em <strong>Publicar</strong>. '+
-   (estado.publicado_em?'Última publicação: '+esc(new Date(estado.publicado_em).toLocaleString('pt-BR'))+'.':'A loja ainda usa a configuração padrão.')+'</p>'+
-   (temRascunho?'<p class="panel aviso-rascunho">Há um rascunho salvo ainda não publicado.'+(estado.previa?' <a target="_blank" rel="noopener" href="'+esc(loja)+'/previa-home/'+esc(estado.previa)+'">Abrir prévia</a>':' Salve de novo para gerar um link de prévia.')+'</p>':'')+
-   '<form id="home" class="home-editor">'+
-   '<fieldset class="panel"><legend>Barra do topo</legend>'+chk('topbar.active','Mostrar barra',cfg.topbar.active)+txt('topbar.text','Texto',cfg.topbar.text,'maxlength="120"')+txt('topbar.href','Link (página da loja, ex.: /entrega)',cfg.topbar.href,'maxlength="300" pattern="/.*"')+'</fieldset>'+
-   '<fieldset class="panel"><legend>Banners principais (até 4)</legend><p><small>Use imagens de 1920×900 (desktop) e 900×1200 (mobile), com espaço livre à esquerda para o texto. Sem imagem, a loja usa o fundo escuro com a foto de um produto.</small></p>'+
-   cfg.banners.map((b,i)=>'<details class="sub"'+(i===0?' open':'')+'><summary>Banner '+(i+1)+(b.title?' · '+esc(b.title):'')+'</summary>'+chk('banners.'+i+'.active','Ativo',b.active)+
-    txt('banners.'+i+'.eyebrow','Chamada pequena',b.eyebrow,'maxlength="60"')+txt('banners.'+i+'.title','Título',b.title,'maxlength="72"')+txt('banners.'+i+'.subtitle','Subtítulo',b.subtitle,'maxlength="160"')+
-    '<div class="duo">'+txt('banners.'+i+'.cta1.label','Botão 1 · texto',b.cta1?.label,'maxlength="32"')+txt('banners.'+i+'.cta1.href','Botão 1 · link',b.cta1?.href,'maxlength="300" pattern="/.*"')+'</div>'+
-    '<div class="duo">'+txt('banners.'+i+'.cta2.label','Botão 2 · texto (opcional)',b.cta2?.label,'maxlength="32"')+txt('banners.'+i+'.cta2.href','Botão 2 · link',b.cta2?.href,'maxlength="300" pattern="(/.*)?"')+'</div>'+
-    img('banners.'+i+'.image_desktop','Imagem desktop',b.image_desktop)+img('banners.'+i+'.image_mobile','Imagem mobile',b.image_mobile)+
-    txt('banners.'+i+'.product_slug','Produto em destaque sem imagem (identificador, opcional)',b.product_slug,'maxlength="100"')+
-    '<div class="actions"><button type="button" class="secondary" data-mover="banners.'+i+'.-1"'+(i===0?' disabled':'')+'>Subir</button><button type="button" class="secondary" data-mover="banners.'+i+'.1"'+(i===cfg.banners.length-1?' disabled':'')+'>Descer</button>'+
-    (cfg.banners.length>1?'<button type="button" class="secondary danger" data-tirar="banners.'+i+'">Tirar banner</button>':'')+'</div></details>').join('')+
-   (cfg.banners.length<4?'<button type="button" class="secondary" data-novo="banners">Adicionar banner</button>':'')+'</fieldset>'+
-   '<fieldset class="panel"><legend>Categorias em destaque</legend>'+cfg.categories.map((c,i)=>'<details class="sub"><summary>'+esc(CATS.find(x=>x[0]===c.slug)?.[1]||c.slug)+(c.active?'':' (oculta)')+'</summary>'+
-    chk('categories.'+i+'.active','Mostrar',c.active)+'<input type="hidden" data-path="categories.'+i+'.slug" value="'+esc(c.slug)+'">'+img('categories.'+i+'.image_key','Foto do card (opcional)',c.image_key)+
-    txt('categories.'+i+'.product_slug','Ou produto para a foto (identificador, opcional)',c.product_slug,'maxlength="100"')+'</details>').join('')+'</fieldset>'+
-   '<fieldset class="panel"><legend>Produtos em destaque (seção "Seleção da loja")</legend><label>Identificadores dos produtos, um por linha (até 12, na ordem desejada)<textarea data-path="featured" data-lista rows="5">'+esc(cfg.featured.join('\n'))+'</textarea></label>'+
-   '<p><small>Sem produtos escolhidos, a seção mostra os mais recentes do catálogo.</small></p></fieldset>'+
-   '<fieldset class="panel"><legend>Seções e ordem</legend><ol class="ordem">'+cfg.sections.map((s,i)=>'<li>'+chk('sections.'+i+'.active',esc(SECOES.find(x=>x[0]===s.id)?.[1]||s.id),s.active)+'<input type="hidden" data-path="sections.'+i+'.id" value="'+esc(s.id)+'">'+
-    '<span><button type="button" class="secondary mini" data-mover="sections.'+i+'.-1"'+(i===0?' disabled':'')+' aria-label="Subir">↑</button><button type="button" class="secondary mini" data-mover="sections.'+i+'.1"'+(i===cfg.sections.length-1?' disabled':'')+' aria-label="Descer">↓</button></span></li>').join('')+'</ol></fieldset>'+
-   '<fieldset class="panel"><legend>Banners promocionais (até 2)</legend>'+cfg.promo_banners.map((p,i)=>'<details class="sub" open><summary>Promocional '+(i+1)+'</summary>'+chk('promo_banners.'+i+'.active','Ativo',p.active)+
-    txt('promo_banners.'+i+'.title','Título',p.title,'maxlength="60"')+txt('promo_banners.'+i+'.text','Texto',p.text,'maxlength="140"')+
-    '<div class="duo">'+txt('promo_banners.'+i+'.label','Texto do link',p.label,'maxlength="32"')+txt('promo_banners.'+i+'.href','Link',p.href,'maxlength="300" pattern="/.*"')+'</div>'+img('promo_banners.'+i+'.image_key','Imagem (opcional)',p.image_key)+
-    '<button type="button" class="secondary danger" data-tirar="promo_banners.'+i+'">Tirar</button></details>').join('')+
-   (cfg.promo_banners.length<2?'<button type="button" class="secondary" data-novo="promo_banners">Adicionar banner promocional</button>':'')+'</fieldset>'+
-   '<div class="actions sticky-actions"><button name="acao" value="salvar">Salvar rascunho e gerar prévia</button><button type="button" data-publicar'+(temRascunho?'':' disabled')+'>Publicar na loja</button>'+
-   (temRascunho?'<button type="button" class="secondary" data-descartar>Descartar rascunho</button>':'')+'</div></form>';
-  ligar();
- };
- const coletar=()=>{const c={};
-  for(const el of box.querySelectorAll('#home [data-path]')){const partes=el.dataset.path.split('.');let o=c;
-   for(let i=0;i<partes.length-1;i++){const k=partes[i],prox=partes[i+1];o[k]??=(/^\d+$/.test(prox)?[]:{});o=o[k]}
-   const k=partes.at(-1);o[k]=el.type==='checkbox'?el.checked:el.dataset.lista!==undefined?el.value.split(/[\s,;]+/).map(s=>s.trim()).filter(Boolean).slice(0,12):el.value.trim()}
-  return completar(c)};
- const ligar=()=>{const form=box.querySelector('#home');
-  for(const b of form.querySelectorAll('[data-mover]'))b.onclick=()=>{cfg=coletar();const [lista,i,d]=b.dataset.mover.split('.');const a=cfg[lista],x=Number(i),y=x+Number(d);[a[x],a[y]]=[a[y],a[x]];desenhar()};
-  for(const b of form.querySelectorAll('[data-tirar]'))b.onclick=()=>{cfg=coletar();const [lista,i]=b.dataset.tirar.split('.');cfg[lista].splice(Number(i),1);desenhar()};
-  for(const b of form.querySelectorAll('[data-novo]'))b.onclick=()=>{cfg=coletar();cfg[b.dataset.novo].push(b.dataset.novo==='banners'?novoBanner():novoPromo());desenhar()};
-  for(const up of form.querySelectorAll('input[data-up]'))up.onchange=async()=>{const arq=up.files[0];if(!arq)return;up.disabled=true;
-   try{const chave=await enviarFoto(up.dataset.up,arq);form.querySelector('[data-path="'+up.dataset.alvo+'"]').value=chave;message('Imagem enviada. Salve o rascunho para ver na prévia.')}catch(err){message(err.message)}finally{up.disabled=false;up.value=''}};
-  form.onsubmit=async e=>{e.preventDefault();const b=e.submitter||form.querySelector('button');b.disabled=true;
-   try{cfg=coletar();const r=await call('salvar_rascunho',{config:cfg,revisao:estado.revisao});await recarregar();
-    message('Rascunho salvo. Prévia: '+loja+'/previa-home/'+r.previa+' (válida por 2 horas).')}catch(err){message(err.message);b.disabled=false}};
-  const pub=form.querySelector('[data-publicar]');if(pub)pub.onclick=async()=>{if(!confirm('Publicar o rascunho salvo na página inicial da loja? Alterações não salvas no formulário não entram.'))return;pub.disabled=true;
-   try{await call('publicar',{revisao:estado.revisao});await recarregar();message('Página inicial publicada. A loja atualiza em até 1 minuto.')}catch(err){message(err.message);pub.disabled=false}};
-  const desc=form.querySelector('[data-descartar]');if(desc)desc.onclick=async()=>{if(!confirm('Descartar o rascunho? A página publicada continua igual.'))return;
-   try{await call('descartar',{revisao:estado.revisao});await recarregar();message('Rascunho descartado.')}catch(err){message(err.message)}};
- };
- desenhar();
+export async function homepage(box, ctx) {
+  const h = await carregarHome(ctx);
+  if (!ctx.ativo()) return;
+  let cfg = structuredClone(h.config);
+  const inicial = JSON.stringify(cfg);
+  const nomes = new Map();
+  const nomeSecao = (id) => SECOES.find((x) => x[0] === id)?.[1] || id;
+
+  const desenhar = () => {
+    box.innerHTML = cabecalho('Página inicial', 'Organize as seções da página inicial, escolha os produtos em destaque e ajuste a barra do topo. Salve, confira na prévia e publique.',
+      `<a class="btn btn--secondary" href="#/banners">${icon('banner', 16)} Gerenciar banners</a>` + (h.temPublicado || h.temRascunho ? `<a class="btn btn--ghost" href="${esc(ctx.loja)}/" target="_blank" rel="noopener">${icon('external', 16)} Ver loja</a>` : '')) +
+      '<div class="grid-3-1"><div class="stack">' +
+      // Seções
+      `<section class="card"><div class="card-head"><div><h2>Seções e ordem</h2><p>Arraste para reordenar. Desative para ocultar da página. O carrossel de banners fica sempre no topo.</p></div></div><div class="card-body"><ol class="sortable" data-secoes>` +
+      cfg.sections.map((s, i) => `<li draggable="true" data-i="${i}"${s.active ? '' : ' class="is-off"'}><span class="drag-handle" aria-hidden="true">${icon('drag', 18)}</span><span class="grow">${esc(nomeSecao(s.id))}</span>` +
+        `<button type="button" class="btn btn--ghost btn--icon btn--sm" data-mover="${i}:-1"${i === 0 ? ' disabled' : ''} aria-label="Subir ${esc(nomeSecao(s.id))}">${icon('up', 16)}</button><button type="button" class="btn btn--ghost btn--icon btn--sm" data-mover="${i}:1"${i === cfg.sections.length - 1 ? ' disabled' : ''} aria-label="Descer ${esc(nomeSecao(s.id))}">${icon('down', 16)}</button>` +
+        `<label class="switch"><input type="checkbox" data-secao="${i}"${s.active ? ' checked' : ''} aria-label="Mostrar ${esc(nomeSecao(s.id))}"></label></li>`).join('') + '</ol></div></section>' +
+      // Destaques
+      `<section class="card"><div class="card-head"><div><h2>Produtos em destaque</h2><p>Seção “Seleção da loja”: até 12 produtos, na ordem escolhida. Sem escolha, a loja mostra dois modelos disponíveis de cada modalidade.</p></div></div><div class="card-body stack">` +
+      `<div class="suggest"><label class="field"><span class="field-label">Adicionar produto</span><input data-busca-prod placeholder="Digite o nome do produto" autocomplete="off"${cfg.featured.length >= 12 ? ' disabled' : ''}></label><div class="suggest-list" data-sug hidden></div></div>` +
+      (cfg.featured.length ? `<div class="pick-list">${cfg.featured.map((slug, i) => `<div class="pick"><span class="muted strong">${i + 1}</span><span class="grow"><b>${esc(nomes.get(slug) || slug)}</b><small class="mono">${esc(slug)}</small></span>` +
+        `<button type="button" class="btn btn--ghost btn--icon btn--sm" data-fmover="${i}:-1"${i === 0 ? ' disabled' : ''} aria-label="Subir">${icon('up', 16)}</button><button type="button" class="btn btn--ghost btn--icon btn--sm" data-fmover="${i}:1"${i === cfg.featured.length - 1 ? ' disabled' : ''} aria-label="Descer">${icon('down', 16)}</button>` +
+        `<button type="button" class="btn btn--ghost btn--icon btn--sm" data-ftirar="${i}" aria-label="Remover ${esc(slug)}">${icon('close', 16)}</button></div>`).join('')}</div>` : empty({ icone: 'box', titulo: 'Nenhum produto escolhido', texto: 'Use a busca acima para escolher os produtos da vitrine.' })) +
+      '</div></section></div><div class="stack">' +
+      // Topo
+      `<section class="card"><div class="card-head"><h2>Barra do topo</h2></div><div class="card-body form">` +
+      `<label class="switch"><input type="checkbox" data-top="active"${cfg.topbar.active ? ' checked' : ''}> Mostrar barra</label>` +
+      campo('Texto', `<input data-top="text" maxlength="120" value="${esc(cfg.topbar.text)}">`) + campo('Link (opcional)', `<input data-top="href" maxlength="300" value="${esc(cfg.topbar.href)}" placeholder="/entrega">`, 'Página da loja, começando com “/”.') + '</div></section>' +
+      // Categorias
+      `<section class="card"><div class="card-head"><div><h2>Cards de categorias</h2><p>Seção “Escolha seu campo”.</p></div></div><div class="card-body form">` +
+      cfg.categories.map((c, i) => `<div class="fieldset"><label class="switch"><input type="checkbox" data-cat="${i}:active"${c.active ? ' checked' : ''}> <b>${esc(CATS.find((x) => x[0] === c.slug)?.[1] || c.slug)}</b></label>` +
+        campo('Produto para a foto (opcional)', `<input data-cat="${i}:product_slug" maxlength="100" value="${esc(c.product_slug)}" placeholder="identificador-do-produto" class="mono">`) + '</div>').join('') + '</div></section>' +
+      '</div></div>' +
+      `<div class="publish-bar${JSON.stringify(cfg) === inicial ? ' is-clean' : ''}" data-salvar-barra>${icon('edit', 20)}<p><b data-estado>${JSON.stringify(cfg) === inicial ? 'Sem alterações neste formulário.' : 'Alterações não salvas.'}</b> Salvar gera um rascunho com link de prévia (válido por 2 horas).</p><button type="button" class="btn btn--primary btn--sm" data-salvar${JSON.stringify(cfg) === inicial ? ' disabled' : ''}>${icon('check', 15)} Salvar rascunho</button></div>` +
+      barraPublicacao(h);
+    ligar();
+  };
+  const sujo = () => JSON.stringify(cfg) !== inicial;
+  ctx.sujo = sujo;
+  const marcar = () => {
+    const b = box.querySelector('[data-salvar-barra]');
+    b.classList.toggle('is-clean', !sujo());
+    b.querySelector('[data-estado]').textContent = sujo() ? 'Alterações não salvas.' : 'Sem alterações neste formulário.';
+    b.querySelector('[data-salvar]').disabled = !sujo();
+    for (const x of box.querySelectorAll('[data-publicar],[data-descartar]')) x.disabled = sujo();
+    if (sujo()) for (const x of box.querySelectorAll('[data-publicar]')) x.title = 'Salve o rascunho antes de publicar';
+  };
+  const ligar = () => {
+    for (const inp of box.querySelectorAll('[data-secao]')) inp.onchange = () => { cfg.sections[Number(inp.dataset.secao)].active = inp.checked; inp.closest('li').classList.toggle('is-off', !inp.checked); marcar(); };
+    for (const b of box.querySelectorAll('[data-mover]')) b.onclick = () => { const [i, dlt] = b.dataset.mover.split(':').map(Number); const a = cfg.sections; [a[i], a[i + dlt]] = [a[i + dlt], a[i]]; desenhar(); };
+    // Arrastar seções
+    let origem = null;
+    for (const li of box.querySelectorAll('[data-secoes] li')) {
+      li.ondragstart = () => { origem = Number(li.dataset.i); li.classList.add('is-dragging'); };
+      li.ondragend = () => li.classList.remove('is-dragging');
+      li.ondragover = (e) => { e.preventDefault(); li.classList.add('is-over'); };
+      li.ondragleave = () => li.classList.remove('is-over');
+      li.ondrop = (e) => { e.preventDefault(); const alvo = Number(li.dataset.i); if (origem == null || origem === alvo) return; const [it] = cfg.sections.splice(origem, 1); cfg.sections.splice(alvo, 0, it); desenhar(); };
+    }
+    for (const inp of box.querySelectorAll('[data-top]')) inp.oninput = inp.onchange = () => { cfg.topbar[inp.dataset.top] = inp.type === 'checkbox' ? inp.checked : inp.value.trim(); marcar(); };
+    for (const inp of box.querySelectorAll('[data-cat]')) inp.oninput = inp.onchange = () => { const [i, k] = inp.dataset.cat.split(':'); cfg.categories[Number(i)][k] = inp.type === 'checkbox' ? inp.checked : inp.value.trim(); marcar(); };
+    for (const b of box.querySelectorAll('[data-fmover]')) b.onclick = () => { const [i, dlt] = b.dataset.fmover.split(':').map(Number); const a = cfg.featured; [a[i], a[i + dlt]] = [a[i + dlt], a[i]]; desenhar(); };
+    for (const b of box.querySelectorAll('[data-ftirar]')) b.onclick = () => { cfg.featured.splice(Number(b.dataset.ftirar), 1); desenhar(); };
+    // Busca de produtos (só publicados fazem sentido na vitrine).
+    const busca = box.querySelector('[data-busca-prod]'), sug = box.querySelector('[data-sug]');
+    let timer;
+    busca.oninput = () => {
+      clearTimeout(timer);
+      const q = busca.value.trim();
+      if (q.length < 2) { sug.hidden = true; return; }
+      timer = setTimeout(async () => {
+        let itens = [];
+        try { itens = (await ctx.v2('produtos', { busca: q, situacao: 'publicado' })).itens.map((p) => ({ slug: p.slug, nome: p.nome, extra: p.categoria, capa: p.capa })); }
+        catch { try { itens = (await ctx.request('/rest/v1/rpc/sc_avaliacao', { acao: 'produtos', dados: { busca: q } })).map((p) => ({ slug: p.slug, nome: p.nome })); } catch {} }
+        itens = itens.filter((p) => !cfg.featured.includes(p.slug)).slice(0, 10);
+        sug.innerHTML = itens.length ? itens.map((p) => `<button type="button" data-slug="${esc(p.slug)}" data-nome="${esc(p.nome)}"><span class="thumb">${p.capa ? `<img src="${esc(ctx.imagem(p.capa, 240))}" alt="">` : icon('image', 18)}</span><span><b>${esc(p.nome)}</b><small>${esc([p.extra, p.slug].filter(Boolean).join(' · '))}</small></span></button>`).join('') : '<p class="muted">Nenhum produto publicado encontrado.</p>';
+        sug.hidden = false;
+        for (const b of sug.querySelectorAll('[data-slug]')) b.onclick = () => { if (cfg.featured.length < 12) { cfg.featured.push(b.dataset.slug); nomes.set(b.dataset.slug, b.dataset.nome); } desenhar(); box.querySelector('[data-busca-prod]')?.focus(); };
+      }, 250);
+    };
+    busca.onkeydown = (e) => { if (e.key === 'Escape') sug.hidden = true; };
+    const salvar = box.querySelector('[data-salvar]');
+    salvar.onclick = () => carregando(salvar, async () => {
+      if (cfg.topbar.href && !/^\/(?!\/)/.test(cfg.topbar.href)) return ctx.falha(Error('O link da barra do topo precisa começar com “/”.'));
+      if (!cfg.sections.some((s) => s.active)) return ctx.falha(Error('Deixe ao menos uma seção ativa.'));
+      try {
+        // Mescla com a versão mais recente dos banners (a tela Banners pode ter salvo antes).
+        const atual = structuredClone(h.config);
+        await h.salvar({ ...atual, topbar: cfg.topbar, sections: cfg.sections, featured: cfg.featured, categories: cfg.categories });
+        ctx.sujo = null; ctx.aviso('Rascunho salvo. Abra a prévia e publique quando estiver pronto.'); ctx.recarregar();
+      } catch (e) { ctx.falha(e); }
+    });
+    ligarBarra(box, h, ctx);
+    marcar();
+  };
+  // Nomes dos destaques (para não mostrar só o identificador).
+  if (cfg.featured.length) {
+    await Promise.all(cfg.featured.map((slug) => ctx.v2('produtos', { busca: slug }).then((r) => { const p = r.itens.find((x) => x.slug === slug); if (p) nomes.set(slug, p.nome); }).catch(() => {})));
+    if (!ctx.ativo()) return;
+  }
+  desenhar();
 }

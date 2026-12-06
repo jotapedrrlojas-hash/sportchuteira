@@ -64,10 +64,18 @@ app.disable('x-powered-by');
 // Fotos locais com a mesma rota de redimensionamento da loja.
 const fotos = new URL('catalogo-supabase/fotos/', root);
 const cache = new Map();
+const enviados = new Map(); // uploads do painel local (somem ao reiniciar)
 app.get('/img/:w/*key', async (req, res) => {
   const width = Number(req.params.w);
   const key = imageKey(req.params.key);
-  if (!IMAGE_WIDTHS.includes(width) || !key || key.includes('/')) return res.status(404).end();
+  if (!IMAGE_WIDTHS.includes(width) || !key) return res.status(404).end();
+  // Imagens enviadas pelo painel neste processo (banners/ e avaliacoes/), guardadas só em memória.
+  if (enviados.has(key)) {
+    const id = 'up/' + width + '/' + key;
+    if (!cache.has(id)) cache.set(id, await sharp(enviados.get(key)).resize({ width, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer());
+    return res.type('image/webp').set('Cache-Control', 'no-store').send(cache.get(id));
+  }
+  if (key.includes('/')) return res.status(404).end();
   const id = width + '/' + key;
   try {
     if (!cache.has(id)) cache.set(id, await sharp(await readFile(new URL(key, fotos))).resize({ width, withoutEnlargement: true }).webp({ quality: 74 }).toBuffer());
@@ -80,7 +88,7 @@ const adminDir = new URL('admin-web/', root);
 app.get(['/admin', '/admin/'], async (_req, res) => {
   const html = (await readFile(new URL('index.html', adminDir), 'utf8'))
     .replace(/connect-src [^;]+;/, "connect-src 'self';")
-    .replace('https://www.sportschuteiras.com/', ORIGIN + '/');
+    .replaceAll('https://www.sportschuteiras.com/', ORIGIN + '/');
   res.type('html').send(html);
 });
 app.get('/admin/conexao.js', (_req, res) => res.type('application/javascript').send(
@@ -100,7 +108,7 @@ api.post('/auth/v1/logout', (_req, res) => res.status(204).end());
 api.post('/rest/v1/rpc/:fn', async (req, res) => {
   const fn = req.params.fn;
   const token = (req.get('authorization') ?? '').replace(/^Bearer local-/, '');
-  if (!/^sc_[a-z_]+$/.test(fn) || token !== adminId) return res.status(401).json({ message: 'Sessão local inválida.' });
+  if (!/^sc_[a-z0-9_]+$/.test(fn) || token !== adminId) return res.status(401).json({ message: 'Sessão local inválida.' });
   const entries = Object.entries(req.body ?? {});
   if (!entries.every(([k]) => /^[a-z_]+$/.test(k))) return res.status(400).end();
   const args = entries.map(([k], i) => `${k} => $${i + 1}`).join(', ');
@@ -116,7 +124,21 @@ api.post('/rest/v1/rpc/:fn', async (req, res) => {
     res.status(error.code === '42501' ? 403 : 400).json({ code: error.code === 'P0001' ? 'P0001' : error.code, message: error.message });
   }
 });
-api.post('/storage/v1/object/produtos/*name', (_req, res) => res.status(501).json({ message: 'Envio de imagens só com o Supabase real.' }));
+// Storage local em memória: mesmas regras do bucket real (pastas banners/ e avaliacoes/, JPG/PNG/WebP até 5 MB).
+const autorizado = (req) => (req.get('authorization') ?? '').replace(/^Bearer local-/, '') === adminId;
+api.post('/storage/v1/object/list/produtos', (req, res) => {
+  if (!autorizado(req)) return res.status(401).end();
+  const prefix = String(req.body?.prefix ?? '').replace(/\/+$/, '') + '/';
+  res.json([...enviados.keys()].filter((k) => k.startsWith(prefix)).reverse().map((k) => ({ name: k.slice(prefix.length) })));
+});
+app.post('/local-supabase/storage/v1/object/produtos/*name', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '5mb' }), (req, res) => {
+  const key = imageKey(req.params.name);
+  if (!autorizado(req)) return res.status(401).end();
+  if (!key || !/^(banners|avaliacoes)\/[^/]+\.(jpg|png|webp)$/.test(key) || !Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ message: 'Arquivo inválido.' });
+  if (enviados.has(key)) return res.status(409).json({ message: 'Já existe.' });
+  enviados.set(key, req.body);
+  res.json({ Key: 'produtos/' + key });
+});
 app.use('/local-supabase', api);
 
 let loja;

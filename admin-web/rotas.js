@@ -1,0 +1,55 @@
+// Mapa do menu: cada tela, seu grupo, ícone e quem pode ver (o banco confere de novo em cada ação).
+import { dashboard, relatorios } from './dashboard.js';
+import { pedidos } from './pedidos.js';
+import { produtos, skus } from './produtos.js';
+import { banners } from './banners.js';
+import { homepage } from './homepage.js';
+import { avaliacoes } from './avaliacoes.js';
+import { cupons } from './cupons.js';
+import { promocoes } from './promocoes.js';
+import { listaGestao, usuarios, integracoes, saude, vitrineTexto } from './gestao.js';
+import { importacao } from './importacao.js';
+import { ferramentas } from './ferramentas.js';
+import { funil } from './funil.js';
+
+export const GRUPOS = ['Visão geral', 'Vendas', 'Produtos e estoque', 'Aparência da loja', 'Marketing', 'Clientes', 'Avaliações', 'Configurações'];
+const vitrinistas = ['superadmin', 'store_admin', 'gerente', 'marketing'];
+const tem = (v) => (c) => c.access.includes(v);
+const perfil = (...r) => (c) => r.includes(c.role);
+
+export const VIEWS = [
+  { id: 'resumo', titulo: 'Dashboard', grupo: 'Visão geral', icone: 'dashboard', termos: 'inicio indicadores vendas', pode: tem('resumo'), render: dashboard },
+  { id: 'relatorios', titulo: 'Relatórios', grupo: 'Visão geral', icone: 'chart', termos: 'mais vendidos categorias recebimentos csv', pode: tem('resumo'), render: relatorios },
+
+  { id: 'pedidos', titulo: 'Pedidos', grupo: 'Vendas', icone: 'bag', termos: 'envio rastreio preparar', pode: tem('pedidos'), render: pedidos },
+  { id: 'historico', titulo: 'Histórico dos pedidos', grupo: 'Vendas', icone: 'history', pode: tem('historico'), render: listaGestao('historico') },
+  { id: 'financeiro', titulo: 'Pagamentos', grupo: 'Vendas', icone: 'card', termos: 'pix financeiro', pode: tem('financeiro'), render: listaGestao('financeiro') },
+  { id: 'cupons', titulo: 'Cupons de desconto', grupo: 'Vendas', icone: 'ticket', termos: 'desconto codigo', pode: perfil(...vitrinistas), render: cupons },
+
+  { id: 'produtos', titulo: 'Produtos', grupo: 'Produtos e estoque', icone: 'box', termos: 'cadastrar produto editar publicar', pode: tem('catalogo'), render: produtos },
+  { id: 'catalogo', titulo: 'Produtos e SKUs', grupo: 'Produtos e estoque', icone: 'tag', termos: 'variantes sku tamanho', pode: tem('catalogo'), render: skus },
+  { id: 'estoque', titulo: 'Saldos de estoque', grupo: 'Produtos e estoque', icone: 'layers', pode: tem('estoque'), render: listaGestao('estoque') },
+  { id: 'movimentos', titulo: 'Movimentações', grupo: 'Produtos e estoque', icone: 'swap', termos: 'estoque entrada saida', pode: tem('movimentos'), render: listaGestao('movimentos') },
+  { id: 'importacao', titulo: 'Importar e exportar CSV', grupo: 'Produtos e estoque', icone: 'upload', termos: 'planilha preco saldo', pode: tem('catalogo'), render: importacao },
+  { id: 'arquivos', titulo: 'Imagens do catálogo', grupo: 'Produtos e estoque', icone: 'image', termos: 'fotos', pode: tem('arquivos'), render: listaGestao('arquivos') },
+
+  { id: 'banners', titulo: 'Banners', grupo: 'Aparência da loja', icone: 'banner', termos: 'carrossel hero campanha imagem promocional', pode: perfil(...vitrinistas), render: banners },
+  { id: 'home', titulo: 'Página inicial', grupo: 'Aparência da loja', icone: 'home', termos: 'vitrines secoes destaques editor home', pode: perfil(...vitrinistas), render: homepage },
+  { id: 'vitrine', titulo: 'Texto do banner (legado)', grupo: 'Aparência da loja', icone: 'text', termos: 'vitrine titulo', pode: tem('vitrine'), render: vitrineTexto },
+
+  { id: 'funil', titulo: 'Funil e conversão', grupo: 'Marketing', icone: 'chart', termos: 'conversao carrinho abandono ticket medio receita visitante busca', pode: perfil(...vitrinistas), render: funil },
+  { id: 'promocoes', titulo: 'Promoções', grupo: 'Marketing', icone: 'percent', termos: 'oferta desconto campanha preco', pode: perfil(...vitrinistas), render: promocoes },
+  { id: 'campanhas', titulo: 'Campanhas (UTM)', grupo: 'Marketing', icone: 'megaphone', termos: 'utm trafego', pode: tem('campanhas'), render: listaGestao('campanhas') },
+  { id: 'ferramentas', titulo: 'Ferramentas', grupo: 'Marketing', icone: 'tool', termos: 'link margem calculadora', pode: () => true, render: ferramentas },
+
+  { id: 'clientes', titulo: 'Clientes', grupo: 'Clientes', icone: 'users', pode: tem('clientes'), render: listaGestao('clientes') },
+  { id: 'entregas', titulo: 'Entregas', grupo: 'Clientes', icone: 'truck', termos: 'rastreio transportadora', pode: tem('entregas'), render: listaGestao('entregas') },
+  { id: 'chamados', titulo: 'Atendimento', grupo: 'Clientes', icone: 'chat', termos: 'chamados suporte pos-venda', pode: tem('chamados'), render: listaGestao('chamados') },
+
+  { id: 'avaliacoes', titulo: 'Avaliações', grupo: 'Avaliações', icone: 'star', termos: 'moderacao aprovar depoimentos', pode: perfil(...vitrinistas, 'atendimento'), render: avaliacoes },
+
+  { id: 'usuarios', titulo: 'Usuários e acessos', grupo: 'Configurações', icone: 'shield', termos: 'permissoes perfis', pode: tem('usuarios'), render: usuarios },
+  { id: 'integracoes', titulo: 'Integrações', grupo: 'Configurações', icone: 'plug', pode: tem('integracoes'), render: integracoes },
+  { id: 'auditoria', titulo: 'Auditoria', grupo: 'Configurações', icone: 'list', termos: 'log registro', pode: tem('auditoria'), render: listaGestao('auditoria') },
+  { id: 'saude', titulo: 'Banco de dados', grupo: 'Configurações', icone: 'db', pode: perfil('superadmin'), render: saude },
+];

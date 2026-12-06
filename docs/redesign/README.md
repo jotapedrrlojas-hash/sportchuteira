@@ -39,3 +39,15 @@ identificados como tal no texto; não existem em produção.
 - Testes de `previa/` dependem de um servidor manual na porta 3017 e de `server/assets/rastro-widget.js`, que
   não existe no `main` — já falhavam antes desta branch.
 - Não há avaliações reais: a loja mostra convite para avaliar em vez de prova social inventada.
+
+## Camada de conversão (CRO)
+
+- Cores: azul #086BFF = marca e navegação; verde #22C55E só em "Comprar agora", "Finalizar compra" e "Gerar Pix e finalizar".
+- Produto: "De/Por", economia em reais e % (arredondado para baixo), guia de tamanhos no seletor, quadro de frete,
+  prazo, pagamento, trocas e atendimento; avaliações com filtro por nota, "só compras verificadas" e ordenação.
+- Comparar até 3 modelos (`/comparar`), sugestões na busca do topo, lembrete do carrinho salvo (30 dias).
+- Home na ordem marca → categoria → produtos → avaliar → confiar → comprar (seção nova "Chamada final").
+- Sem contadores falsos nem "últimas unidades": só prazos reais de campanha e estoque real por numeração.
+- **Funil**: rodar `db/migrations/019_funil.sql` (depois da 018). Contagem própria, anônima e sem cookies
+  (POST `/e`); pedidos e receita vêm dos pagamentos confirmados. Painel: *Marketing → Funil e conversão*.
+  Eventos também vão para `window.dataLayer` (formato GA4) e para GA4/Meta/TikTok só com consentimento.

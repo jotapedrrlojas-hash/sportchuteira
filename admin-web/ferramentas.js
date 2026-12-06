@@ -1,36 +1,35 @@
-import {loja} from './conexao.js'
-export function ferramentas(box){
- box.innerHTML='<h2>Ferramentas</h2><form class="panel" id="utm"><h3>Link de campanha</h3><label>Página da loja<input type="url" name="destino" required></label><label>Origem<input name="origem" required maxlength="100"></label><label>Mídia<input name="meio" required maxlength="100"></label><label>Campanha<input name="campanha" required maxlength="120"></label><button>Gerar link</button><output></output></form><form class="panel" id="margem"><h3>Estimativa de margem por unidade</h3><label>Preço de venda (R$)<input name="preco" type="number" min="0.01" step="0.01" required></label><label>Custo do produto (R$)<input name="custo" type="number" min="0" step="0.01" required></label><label>Outras despesas por unidade (R$)<input name="despesas" type="number" min="0" step="0.01" required></label><button>Calcular estimativa</button><output></output></form>';
- const utm=box.querySelector('#utm');utm.destino.value=loja+'/';
- utm.onsubmit=e=>{
-  e.preventDefault();
-  const url=new URL(utm.destino.value),out=utm.querySelector('output');
-  if(url.origin!==loja||url.username||url.password){out.textContent='Use uma página desta loja.';return}
-  for(const [k,v] of [['utm_source',utm.origem.value],['utm_medium',utm.meio.value],['utm_campaign',utm.campanha.value]])url.searchParams.set(k,v.trim());
-  const link=document.createElement('a');link.href=url.href;link.textContent=url.href;out.replaceChildren(link);
- };
- const f=box.querySelector('#margem');
- f.onsubmit=e=>{e.preventDefault();const preco=f.preco.valueAsNumber;
-  const resultado=preco-f.custo.valueAsNumber-f.despesas.valueAsNumber;
-  f.querySelector('output').textContent='Resultado estimado por unidade '+resultado.toLocaleString('pt-BR',{style:'currency',currency:'BRL'})+' · Margem '+(resultado/preco).toLocaleString('pt-BR',{style:'percent',maximumFractionDigits:2});
- };
-}
-export function navegacao(nav,telas){
- nav.replaceChildren();
- const busca=document.createElement('input');busca.type='search';busca.placeholder='Buscar no menu';busca.setAttribute('aria-label','Buscar no menu administrativo');nav.append(busca);
- const grupos=[['Visão geral',['resumo']],['Vendas',['pedidos','historico','financeiro']],['Produtos e estoque',['produtos','catalogo','estoque','movimentos','importacao','arquivos']],['Clientes e pós-venda',['clientes','entregas','chamados']],['Loja e vitrine',['home','avaliacoes','vitrine']],['Marketing',['promocoes','cupons','campanhas','ferramentas']],['Administração',['usuarios','integracoes','saude','auditoria']]];
- const lista=new Map(telas);
- for(const [nome,itens] of grupos){
-  const permitidos=itens.filter(k=>lista.has(k));if(!permitidos.length)continue;
-  const grupo=document.createElement('details');grupo.open=true;
-  const titulo=document.createElement('summary');titulo.textContent=nome;grupo.append(titulo);
-  for(const k of permitidos){const b=document.createElement('button');b.dataset.view=k;b.textContent=lista.get(k);grupo.append(b)}
-  nav.append(grupo);
- }
- busca.oninput=()=>{const termo=busca.value.trim().toLocaleLowerCase('pt-BR');
-  for(const g of nav.querySelectorAll('details')){
-   let total=0;for(const b of g.querySelectorAll('button')){b.hidden=!b.textContent.toLocaleLowerCase('pt-BR').includes(termo);if(!b.hidden)total++}
-   g.hidden=!total;if(termo&&total)g.open=true;
-  }
- };
+// Ferramentas de marketing: gerador de link com UTM e estimativa de margem por unidade (cálculo local, nada é salvo).
+// O menu do painel fica em rotas.js (grupos e permissões).
+import { esc, icon, cabecalho, campo } from './ui.js';
+
+export async function ferramentas(box, ctx) {
+  box.innerHTML = cabecalho('Ferramentas', 'Atalhos para o dia a dia. Os cálculos rodam no navegador e nada é gravado.') +
+    '<div class="grid-2">' +
+    `<section class="card"><div class="card-head"><div><h2>${'Link de campanha (UTM)'}</h2><p>Para medir de onde vêm as visitas e vendas.</p></div></div><form class="card-body form" data-utm>` +
+    campo('Página da loja', `<input type="url" name="destino" required value="${esc(ctx.loja)}/">`) +
+    '<div class="form-grid">' + campo('Origem', '<input name="origem" required maxlength="100" placeholder="instagram">') + campo('Mídia', '<input name="meio" required maxlength="100" placeholder="social">') + '</div>' +
+    campo('Campanha', '<input name="campanha" required maxlength="120" placeholder="black-friday">') +
+    `<div class="row"><button class="btn btn--primary">${icon('external', 16)} Gerar link</button></div><output data-out></output></form></section>` +
+    `<section class="card"><div class="card-head"><div><h2>Margem por unidade</h2><p>Estimativa rápida antes de definir preço ou desconto.</p></div></div><form class="card-body form" data-margem>` +
+    '<div class="form-grid">' + campo('Preço de venda (R$)', '<input name="preco" type="number" min="0.01" step="0.01" required>') + campo('Custo do produto (R$)', '<input name="custo" type="number" min="0" step="0.01" required>') + '</div>' +
+    campo('Outras despesas por unidade (R$)', '<input name="despesas" type="number" min="0" step="0.01" required value="0">', 'Frete subsidiado, taxas do gateway, embalagem, anúncios.') +
+    `<div class="row"><button class="btn btn--primary">Calcular</button></div><output data-out></output></form></section></div>`;
+  const utm = box.querySelector('[data-utm]');
+  utm.onsubmit = (e) => {
+    e.preventDefault();
+    const out = utm.querySelector('[data-out]');
+    let url;
+    try { url = new URL(utm.destino.value); } catch { out.textContent = 'Informe um endereço válido.'; return; }
+    if (url.origin !== new URL(ctx.loja).origin || url.username || url.password) { out.innerHTML = `<div class="notice notice--warning">${icon('alert', 18)}<div>Use uma página desta loja (${esc(ctx.loja)}).</div></div>`; return; }
+    for (const [k, v] of [['utm_source', utm.origem.value], ['utm_medium', utm.meio.value], ['utm_campaign', utm.campanha.value]]) url.searchParams.set(k, v.trim());
+    out.innerHTML = `<div class="copy-box"><a href="${esc(url.href)}" target="_blank" rel="noopener">${esc(url.href)}</a><button type="button" class="btn btn--secondary btn--sm" data-copiar>Copiar</button></div>`;
+    out.querySelector('[data-copiar]').onclick = async () => { try { await navigator.clipboard.writeText(url.href); ctx.aviso('Link copiado.'); } catch { ctx.falha(Error('Não foi possível copiar. Selecione o link manualmente.')); } };
+  };
+  const m = box.querySelector('[data-margem]');
+  m.onsubmit = (e) => {
+    e.preventDefault();
+    const preco = m.preco.valueAsNumber, resultado = preco - m.custo.valueAsNumber - m.despesas.valueAsNumber, margem = resultado / preco;
+    const fmt = (v) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    m.querySelector('[data-out]').innerHTML = `<div class="notice ${resultado > 0 ? 'notice--success' : 'notice--danger'}">${icon(resultado > 0 ? 'check' : 'alert', 18)}<div>Resultado por unidade: <b>${esc(fmt(resultado))}</b> · Margem: <b>${esc(margem.toLocaleString('pt-BR', { style: 'percent', maximumFractionDigits: 1 }))}</b>${resultado > 0 ? '<br>Desconto máximo sem prejuízo: <b>' + esc((resultado / preco).toLocaleString('pt-BR', { style: 'percent', maximumFractionDigits: 1 })) + '</b> do preço.' : ''}</div></div>`;
+  };
 }

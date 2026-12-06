@@ -16,18 +16,28 @@ export const safeHref = (v, fallback = '/catalogo') => {
 };
 const imageKey = (v) => { const s = str(v, 200); return KEY.test(s) && !s.includes('..') ? s : ''; };
 const bool = (v, d = true) => typeof v === 'boolean' ? v : d;
+/** Data/hora ISO válida (agendamento de banners), ou ''. */
+const when = (v) => { if (typeof v !== 'string' || !v || v.length > 40) return ''; const t = Date.parse(v); return Number.isFinite(t) ? new Date(t).toISOString() : ''; };
+/** Banner dentro do período configurado (sem datas = sempre). */
+export const isLive = (b, now = Date.now()) => (!b.starts_at || Date.parse(b.starts_at) <= now) && (!b.ends_at || Date.parse(b.ends_at) > now);
 
+/**
+ * Ordem padrão = jornada de compra: 1) conhecer a marca (banner + benefícios) → 2) encontrar a categoria →
+ * 3) descobrir produtos → 4) avaliar opções (guia por piso) → 5) confiar (avaliações + compra segura) → 6) comprar.
+ * O painel pode reordenar; seções novas entram no fim da ordem já publicada.
+ */
 export const HOME_SECTIONS = [
   ['beneficios', 'Barra de benefícios'],
   ['categorias', 'Escolha seu campo (categorias)'],
   ['destaques', 'Seleção da loja'],
-  ['mais-vendidos', 'Mais vendidos'],
-  ['promo', 'Banners promocionais'],
-  ['novidades', 'Novidades'],
   ['ofertas', 'Ofertas'],
+  ['mais-vendidos', 'Mais vendidos'],
+  ['novidades', 'Novidades'],
+  ['promo', 'Banners promocionais'],
   ['editorial', 'Para cada jogo, uma escolha (editorial)'],
   ['avaliacoes', 'Avaliações de clientes'],
   ['confianca', 'Compra segura e políticas'],
+  ['chamada', 'Chamada final para compra'],
 ];
 
 /** Configuração padrão: o que a loja mostra antes de alguém editar a página inicial. */
@@ -55,6 +65,10 @@ export function normalizeHome(raw) {
   const link = (x, fb) => ({ label: str(x?.label, 32), href: safeHref(x?.href, fb) });
   const banners = Array.isArray(raw.banners) ? raw.banners.slice(0, 4).map((b) => ({
     active: bool(b?.active),
+    name: str(b?.name, 60),
+    starts_at: when(b?.starts_at),
+    ends_at: when(b?.ends_at),
+    text_visible: bool(b?.text_visible),
     eyebrow: str(b?.eyebrow, 60),
     title: str(b?.title, 72),
     subtitle: str(b?.subtitle, 160),
@@ -80,7 +94,7 @@ export function normalizeHome(raw) {
     sections,
     featured: Array.isArray(raw.featured) ? [...new Set(raw.featured.map((s) => str(s, 100)).filter((s) => SLUG.test(s)))].slice(0, 12) : [],
     promo_banners: Array.isArray(raw.promo_banners) ? raw.promo_banners.slice(0, 2).map((p) => ({
-      active: bool(p?.active), title: str(p?.title, 60), text: str(p?.text, 140),
+      active: bool(p?.active), name: str(p?.name, 60), starts_at: when(p?.starts_at), ends_at: when(p?.ends_at), title: str(p?.title, 60), text: str(p?.text, 140),
       label: str(p?.label, 32) || 'Ver produtos', href: safeHref(p?.href), image_key: imageKey(p?.image_key),
     })).filter((p) => p.title) : [],
   };
@@ -139,12 +153,18 @@ export function vitrineRepository(db, { log = console.error } = {}) {
       return Object.fromEntries(rows.map((r) => [r.slug, r]));
     }),
     /** Avaliações aprovadas de um produto, com resumo e distribuição por nota. */
-    reviews: (slug, order = 'recentes') => safe(null, async () => {
+    /** Filtros opcionais (nota exata, só compras verificadas) afetam só a lista; o resumo usa todas as aprovadas. */
+    reviews: (slug, order = 'recentes', { stars = 0, verified = false } = {}) => safe(null, async () => {
       const sort = { recentes: 'reviewed_at DESC, id DESC', maior: 'rating DESC, reviewed_at DESC', menor: 'rating ASC, reviewed_at DESC' }[order] ?? 'reviewed_at DESC, id DESC';
-      const { rows } = await db.query(`SELECT id, public_name, rating, title, comment, photo_keys, verified_purchase, reviewed_at FROM sports.public_reviews WHERE slug = $1 ORDER BY ${sort} LIMIT 60`, [slug]);
+      const { rows } = await db.query(`SELECT id, public_name, rating, title, comment, photo_keys, verified_purchase, reviewed_at FROM sports.public_reviews WHERE slug = $1 ORDER BY ${sort} LIMIT 200`, [slug]);
       const dist = [5, 4, 3, 2, 1].map((n) => rows.filter((r) => r.rating === n).length);
       const avg = rows.length ? rows.reduce((s, r) => s + r.rating, 0) / rows.length : 0;
-      return { items: rows, count: rows.length, avg: Math.round(avg * 10) / 10, dist };
+      const items = rows.filter((r) => (!stars || r.rating === stars) && (!verified || r.verified_purchase)).slice(0, 60);
+      return {
+        items, count: rows.length, avg: Math.round(avg * 10) / 10, dist,
+        recommend: rows.length ? Math.floor((rows.filter((r) => r.rating >= 4).length * 100) / rows.length) : null,
+        verified: rows.filter((r) => r.verified_purchase).length,
+      };
     }),
     /** Avaliações recentes da loja (home): nota média geral e últimas aprovadas. */
     storeReviews: () => safe(null, async () => {

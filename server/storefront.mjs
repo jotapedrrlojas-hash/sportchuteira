@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { rateLimit } from 'express-rate-limit';
 import { catalogRepository, maxPage, pageSize, parseCatalogQuery, slugPattern } from './catalog-data.mjs';
 import {
-  brl, esc, icon, imageFor, mediaBase, pageLayout, productCard, emptyState, favicon, guideBody, stars, discountPercent,
+  brl, esc, icon, imageFor, mediaBase, pageLayout, productCard, emptyState, favicon, guideBody, stars, discountPercent, savings,
   categoryGuide, categoryLink, categoryStory, route, categorySample, inlineScriptHashes, trustGrid, benefitsBar, topBar,
   withSeo, siteJsonLd, productJsonLd, robotsTxt, sitemapXml, staticSitemapPaths,
 } from './store-markup.mjs';
@@ -13,7 +13,8 @@ import { registerStorePages, storePageSlugs } from './store-pages.mjs';
 import { cartItemCount } from './loja-checkout.mjs';
 import { createPublicTracking } from './rastreio-publico.mjs';
 import { createImageProxy, imagePath } from './imagens.mjs';
-import { vitrineRepository, parseReviewForm, defaultHome } from './vitrine-data.mjs';
+import { vitrineRepository, parseReviewForm, defaultHome, isLive } from './vitrine-data.mjs';
+import { createFunnel } from './funil.mjs';
 
 const css = readFileSync(new URL('./assets/store.css', import.meta.url), 'utf8');
 const storeJs = readFileSync(new URL('./assets/store.js', import.meta.url), 'utf8');
@@ -50,22 +51,25 @@ function bannerPicture(b, base, eager) {
 
 /** Hero cinematográfico: até 4 banners administráveis. Sem foto de campanha, usa a foto real do produto num palco de luz. */
 function hero(banners, products, base) {
-  const active = banners.filter((b) => b.active);
+  // Só banners ativos e dentro do período agendado no painel.
+  const active = banners.filter((b) => b.active && isLive(b));
   const slides = (active.length ? active : defaultHome().banners).map((b, i) => {
     const product = products.find((p) => p.slug === b.product_slug) ?? products[i % Math.max(products.length, 1)];
     const photo = bannerPicture(b, base, i === 0);
+    // Arte com o texto já na imagem: o texto fica só para leitores de tela e o banner inteiro vira link.
+    const imageOnly = Boolean(photo) && b.text_visible === false;
     const words = b.title.split(' ');
     const title = words.length > 2 ? words.slice(0, -2).map(esc).join(' ') + ' <span>' + words.slice(-2).map(esc).join(' ') + '</span>' : accent;
-    return `<article class="hero-slide${photo ? ' has-photo' : ''}" id="banner-${i + 1}" aria-roledescription="slide" aria-label="${i + 1} de ${active.length || 1}">` +
+    return `<article class="hero-slide${photo ? ' has-photo' : ''}${imageOnly ? ' is-image-only' : ''}" id="banner-${i + 1}" aria-roledescription="slide" aria-label="${i + 1} de ${active.length || 1}">` +
       photo +
-      '<div class="hero-bg" aria-hidden="true"><span class="hero-lines"></span><span class="hero-glow"></span></div>' +
-      `<div class="wrap hero-inner"><div class="hero-copy">${b.eyebrow ? `<p class="kicker">${esc(b.eyebrow)}</p>` : ''}` +
+      (imageOnly ? `<a class="hero-link" href="${esc(b.cta1.href)}" aria-label="${esc(b.cta1.label || b.title)}"></a>` : '<div class="hero-bg" aria-hidden="true"><span class="hero-lines"></span><span class="hero-glow"></span></div>') +
+      `<div class="wrap hero-inner"><div class="hero-copy${imageOnly ? ' visually-hidden' : ''}">${b.eyebrow ? `<p class="kicker">${esc(b.eyebrow)}</p>` : ''}` +
       `<${i === 0 ? 'h1' : 'h2'} class="hero-title">${title}</${i === 0 ? 'h1' : 'h2'}>` +
       (b.subtitle ? `<p class="hero-lede">${esc(b.subtitle)}</p>` : '') +
-      '<div class="hero-actions">' +
+      (imageOnly ? '' : '<div class="hero-actions">' +
       (b.cta1.label ? `<a class="button button--primary button--lg" href="${esc(b.cta1.href)}">${esc(b.cta1.label)} ${icon('arrow')}</a>` : '') +
       (b.cta2.label ? `<a class="button button--outline-light button--lg" href="${esc(b.cta2.href)}">${esc(b.cta2.label)}</a>` : '') +
-      '</div></div>' +
+      '</div>') + '</div>' +
       (!photo && product ? `<a class="hero-stage" href="${route(product.slug)}" aria-label="Ver ${esc(product.product_name)}">` +
         `<span class="hero-word" aria-hidden="true">${esc((product.brand_name || 'SPORTS').toUpperCase())}</span>` +
         `<span class="hero-disc">${imageFor(product, base, { eager: i === 0, sizes: '(min-width: 900px) 46vw, 92vw' })}</span>` +
@@ -127,8 +131,17 @@ function reviewsSection(data) {
     '</div></section>';
 }
 
+/** Último passo da home: levar direto à escolha (categorias) ou ao catálogo completo. */
+function finalCall() {
+  return '<section class="final-call" aria-labelledby="final-title"><div class="wrap final-call-inner"><div>' +
+    '<p class="kicker">Pronto para jogar?</p><h2 id="final-title" class="display">ESCOLHA A SUA<br><span>E ENTRE EM CAMPO.</span></h2>' +
+    `<p>${esc(site.slogan)} Numeração do 32 ao 46, pagamento via Pix e 7 dias para arrependimento.</p></div>` +
+    '<nav class="final-links" aria-label="Comprar por modalidade">' + categoryGuide.map(([slug, name]) => `<a href="${categoryLink(slug)}">${esc(name)} ${icon('arrow', 18)}</a>`).join('') +
+    `<a class="button button--primary button--lg" href="/catalogo">Ver todas as chuteiras ${icon('arrow')}</a></nav></div></section>`;
+}
+
 function promoBanners(items, base) {
-  const list = items.filter((p) => p.active);
+  const list = items.filter((p) => p.active && isLive(p));
   if (!list.length) return '';
   return `<section class="wrap section promos promos--${list.length}">` + list.map((p) =>
     `<a class="promo" href="${esc(p.href)}">${p.image_key && base ? imageFor({ storage_key: p.image_key, alt_text: '' }, base, { sizes: '(min-width: 900px) 50vw, 100vw', className: 'promo-photo' }) : '<span class="promo-art" aria-hidden="true"></span>'}` +
@@ -150,6 +163,7 @@ function home({ settings, recent, bestSellers, offers, featured, heroPool = [], 
     editorial: () => editorial(picks, base),
     avaliacoes: () => reviewsSection(reviews),
     confianca: () => trustGrid(),
+    chamada: () => finalCall(),
   };
   return layout({ cart: ui.cart, topbar: settings.topbar,
     title: 'Chuteiras de campo, society, futsal e trava mista',
@@ -159,7 +173,7 @@ function home({ settings, recent, bestSellers, offers, featured, heroPool = [], 
     whatsappContext: 'Olá! Vim pelo site da SportsChuteiras e gostaria de tirar uma dúvida.',
     bodyClass: 'page-home',
     body: (preview ? '<p class="preview-flag">Pré-visualização do rascunho · não publicado</p>' : '') +
-      hero(settings.banners, heroProducts, base) +
+      hero(settings.banners, heroProducts, base) + '<!--lembrete-carrinho-->' +
       settings.sections.filter((s) => s.active).map((s) => blocks[s.id]?.() ?? '').join(''),
   });
 }
@@ -219,7 +233,8 @@ function catalog(f, data, meta, base, ui = {}, { ratings = {}, promos = {}, topb
     description: story ? `Chuteiras de ${story.title.toLowerCase()} para ${story.surface.toLowerCase()}. ${story.text}` : 'Chuteiras de campo, society, futsal e trava mista com filtros por marca, numeração e preço.',
     active: f.category || (f.sale ? 'ofertas' : ''),
     bodyClass: 'page-catalog',
-    body: `<section class="catalog-hero${f.category ? ' catalog-hero--' + esc(f.category) : ''}"><div class="wrap">` +
+    analyticsEvent: f.q ? { name: 'search', payload: { search_term: f.q, results: data.total } } : null,
+    body: '<!--lembrete-carrinho-->' + `<section class="catalog-hero${f.category ? ' catalog-hero--' + esc(f.category) : ''}"><div class="wrap">` +
       '<nav class="crumb" aria-label="Você está em"><a href="/">Início</a><span>/</span>' + (f.category ? `<a href="/catalogo">Chuteiras</a><span>/</span><span>${esc(title)}</span>` : '<span>Chuteiras</span>') + '</nav>' +
       `<h1 class="display">${esc(title.toUpperCase())}</h1>` +
       `<p class="lede">${story ? esc(story.text) : 'Campo, society, futsal e trava mista. Numeração do 32 ao 46 e disponibilidade real por tamanho.'}</p>` +
@@ -258,7 +273,12 @@ function buyForm(p, variants, ui) {
   return '<form class="buy-box" id="comprar" method="post" action="/carrinho/adicionar" data-track-add-to-cart data-track-payload="' + esc(JSON.stringify(payload)) + '">' +
     `<input type="hidden" name="slug" value="${esc(p.slug)}">` +
     (ui.sizeError ? '<p class="notice notice--error" role="alert">Escolha uma numeração disponível para continuar.</p>' : '') +
-    `<fieldset class="size-picker"><legend><span>Numeração <small>(BR)</small></span><a class="link" href="/guia#tamanhos">${icon('ruler', 16)} Consulte o guia de tamanhos</a></legend><div class="size-options">` +
+    `<fieldset class="size-picker"><legend><span>Numeração <small>(BR)</small></span></legend>` +
+    `<details class="size-help"><summary>${icon('ruler', 16)} Guia de tamanhos: como acertar a numeração</summary><ol>` +
+    '<li>Com a meia de jogo, apoie o calcanhar na parede, em pé sobre uma folha.</li><li>Marque a ponta do dedo mais comprido e meça até a parede, em centímetros.</li>' +
+    '<li>Repita no outro pé e use a maior medida. Entre dois números, escolha o maior.</li></ol>' +
+    `<p>O ajuste varia por modelo. Em dúvida, ${whatsappLink() ? `<a href="${esc(whatsappLink(`Olá! Quero ajuda com a numeração do produto ${p.product_name}.`))}" target="_blank" rel="noopener">pergunte ao atendimento</a>` : '<a href="/contato">pergunte ao atendimento</a>'} antes de comprar. <a href="/guia#tamanhos">Guia completo</a></p></details>` +
+    '<div class="size-options">' +
     variants.map((v) => {
       const cents = v.sale ?? v.price;
       const label = esc(v.size) + (manyColors ? `<small>${esc(v.color)}</small>` : '');
@@ -268,21 +288,28 @@ function buyForm(p, variants, ui) {
     }).join('') + '</div>' +
     `<p class="size-price" data-size-price aria-live="polite">${only ? 'Numeração ' + esc(only.size) + ' selecionada.' : 'Selecione sua numeração para continuar.'}</p></fieldset>` +
     `<div class="qty-row"><label class="qty-field"><span>Quantidade</span><span class="stepper"><button type="button" class="icon-btn" data-step="-1" aria-label="Diminuir quantidade">${icon('minus', 18)}</button><input type="number" name="quantidade" min="1" max="10" value="1" inputmode="numeric"><button type="button" class="icon-btn" data-step="1" aria-label="Aumentar quantidade">${icon('plus', 18)}</button></span></label>` +
-    `<p class="stock-note">${icon('check', 16)} ${options.length === variants.length ? 'Todas as numerações disponíveis' : `${options.length} de ${variants.length} numerações disponíveis`}</p></div>` +
-    `<div class="buy-actions"><button class="button button--primary button--lg" name="destino" value="carrinho">${icon('bag')} Adicionar ao carrinho</button>` +
-    `<button class="button button--dark button--lg" name="destino" value="finalizar">Comprar agora ${icon('arrow')}</button></div></form>`;
+    `<p class="stock-note">${icon('check', 16)} ${options.length === variants.length ? 'Todas as numerações disponíveis' : `Disponível: ${esc([...new Set(options.map((v) => v.size))].join(', '))}`}</p></div>` +
+    `<div class="buy-actions"><button class="button button--buy button--lg" name="destino" value="finalizar">Comprar agora ${icon('arrow')}</button>` +
+    `<button class="button button--dark button--lg" name="destino" value="carrinho">${icon('bag')} Adicionar ao carrinho</button></div>` +
+    `<button type="button" class="link-button compare-toggle" data-compare="${esc(p.slug)}" data-compare-name="${esc(p.product_name)}" aria-pressed="false" hidden>${icon('swap', 16)} <span>Comparar com outros modelos</span></button></form>`;
 }
 
+/** Tudo o que o cliente precisa saber antes de comprar, na própria página (só informações reais e configuradas). */
 function deliveryBox() {
-  return '<ul class="pdp-perks">' +
-    shippingOptions.map((o) => `<li>${icon(o.cents ? 'bolt' : 'truck')}<span><b>${esc(o.name)}${o.cents ? ' · ' + esc(brl(o.cents)) : ''}</b>Entrega em até ${o.days} dias após a confirmação do pagamento</span></li>`).join('') +
-    `<li>${icon('pix')}<span><b>Pagamento via Pix</b>Confirmação automática; o pedido segue para separação</span></li>` +
-    `<li>${icon('swap')}<span><b>Trocas e devoluções</b>7 dias de arrependimento após o recebimento. <a href="/trocas-e-devolucoes">Ver política</a></span></li>` +
-    `<li>${icon('chat')}<span><b>Atendimento</b>${esc(site.support.hours)}. <a href="/contato">Falar com a loja</a></span></li></ul>`;
+  return '<section class="pdp-facts" aria-labelledby="facts-title"><h2 id="facts-title" class="visually-hidden">Entrega, pagamento e trocas</h2><ul class="pdp-perks">' +
+    shippingOptions.map((o) => `<li>${icon(o.cents ? 'bolt' : 'truck')}<span><b>${/frete/i.test(o.name) ? '' : 'Frete: '}${esc(o.name)}${o.cents ? ' · ' + esc(brl(o.cents)) : ''}</b>Prazo estimado: até ${o.days} dias após a confirmação do pagamento, para todo o Brasil</span></li>`).join('') +
+    `<li>${icon('pix')}<span><b>Forma de pagamento: Pix</b>Aprovação automática pelo banco; o pedido segue para separação. <a href="/termos">Como funciona</a></span></li>` +
+    `<li>${icon('swap')}<span><b>Trocas e devoluções</b>7 dias de arrependimento após o recebimento (CDC). <a href="/trocas-e-devolucoes">Ver política</a></span></li>` +
+    `<li>${icon('chat')}<span><b>Atendimento</b>${esc(site.support.hours)}. <a href="/contato">Falar com a loja</a></span></li></ul></section>`;
 }
 
 function reviewsBlock(p, reviews, ui) {
-  const sortLink = (key, label) => `<a href="${route(p.slug)}?avaliacoes=${key}#avaliacoes"${(ui.reviewOrder || 'recentes') === key ? ' aria-current="true"' : ''}>${label}</a>`;
+  const rf = { avaliacoes: ui.reviewOrder || 'recentes', nota: ui.reviewStars || '', verificadas: ui.reviewVerified ? '1' : '' };
+  const rhref = (patch) => {
+    const q = new URLSearchParams(Object.entries({ ...rf, ...patch }).filter(([k, v]) => v && !(k === 'avaliacoes' && v === 'recentes')));
+    return route(p.slug) + (q.size ? '?' + q : '') + '#avaliacoes';
+  };
+  const sortLink = (key, label) => `<a href="${esc(rhref({ avaliacoes: key }))}"${rf.avaliacoes === key ? ' aria-current="true"' : ''}>${label}</a>`;
   const date = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
   const form = '<details class="review-form"' + (ui.reviewErrors?.length ? ' open' : '') + `><summary class="button button--ghost">${icon('star', 18)} Escrever uma avaliação</summary>` +
     `<form method="post" action="${route(p.slug)}/avaliar" class="stack-form">` +
@@ -303,11 +330,19 @@ function reviewsBlock(p, reviews, ui) {
   return `<section class="wrap section pdp-reviews" id="avaliacoes" aria-labelledby="rev-title"><div class="sec-head"><div><p class="kicker">Avaliações</p><h2 id="rev-title">O que dizem os clientes</h2></div></div>` +
     '<div class="reviews-layout"><aside class="reviews-summary">' +
     `<p class="score"><b>${esc(String(reviews.avg).replace('.', ','))}</b><span>${stars(reviews.avg, { size: 18 })}<small>${reviews.count} ${reviews.count === 1 ? 'avaliação' : 'avaliações'}</small></span></p>` +
-    '<ul class="dist">' + reviews.dist.map((n, i) => `<li><span>${5 - i} ${icon('star', 12)}</span><progress max="${reviews.count}" value="${n}" aria-label="${n} de ${reviews.count}">${n}</progress><span>${n}</span></li>`).join('') + '</ul>' +
+    // Cada barra filtra pela nota; números calculados só com avaliações aprovadas.
+    '<ul class="dist">' + reviews.dist.map((n, i) => { const star = String(5 - i); const on = rf.nota === star;
+      return `<li><a href="${esc(rhref({ nota: on ? '' : star }))}"${on ? ' aria-current="true"' : ''}${n ? '' : ' tabindex="-1"'} aria-label="${on ? 'Remover filtro de' : 'Ver avaliações com'} ${star} ${star === '1' ? 'estrela' : 'estrelas'} (${n})"><span>${star} ${icon('star', 12)}</span><progress max="${reviews.count}" value="${n}">${n}</progress><span>${n}</span></a></li>`; }).join('') + '</ul>' +
+    `<p class="review-facts">${reviews.recommend != null ? `<span><b>${reviews.recommend}%</b> deram 4 ou 5 estrelas</span>` : ''}${reviews.verified ? `<span>${icon('check', 14)} <b>${reviews.verified}</b> de compra verificada</span>` : ''}</p>` +
     sent + form + '</aside><div class="reviews-list">' +
+    '<div class="review-tools">' +
     `<nav class="review-sort" aria-label="Ordenar avaliações">Ordenar: ${sortLink('recentes', 'Mais recentes')}${sortLink('maior', 'Maior nota')}${sortLink('menor', 'Menor nota')}</nav>` +
-    reviews.items.map((r) => `<article class="review">${stars(r.rating, { size: 14 })}${r.title ? `<h3>${esc(r.title)}</h3>` : ''}<p>${esc(r.comment)}</p>` +
-      `<footer><b>${esc(r.public_name)}</b>${r.verified_purchase ? `<span class="verified">${icon('check', 14)} Compra verificada</span>` : ''}<small>${esc(date(r.reviewed_at))}</small></footer></article>`).join('') +
+    `<nav class="review-filter" aria-label="Filtrar avaliações">${reviews.verified ? `<a class="filter-chip${rf.verificadas ? ' is-on' : ''}" href="${esc(rhref({ verificadas: rf.verificadas ? '' : '1' }))}" aria-pressed="${rf.verificadas ? 'true' : 'false'}">${icon('check', 14)} Só compras verificadas</a>` : ''}` +
+    `${rf.nota ? `<a class="filter-chip is-on" href="${esc(rhref({ nota: '' }))}" aria-label="Remover filtro de ${rf.nota} estrelas">${rf.nota} ${icon('star', 12)} ${icon('close', 14)}</a>` : ''}</nav></div>` +
+    (reviews.items.length !== reviews.count ? `<p class="muted review-count" role="status">Mostrando ${reviews.items.length} de ${reviews.count} avaliações.</p>` : '') +
+    (reviews.items.length ? reviews.items.map((r) => `<article class="review">${stars(r.rating, { size: 14 })}${r.title ? `<h3>${esc(r.title)}</h3>` : ''}<p>${esc(r.comment)}</p>` +
+      `<footer><b>${esc(r.public_name)}</b>${r.verified_purchase ? `<span class="verified">${icon('check', 14)} Compra verificada</span>` : ''}<small>${esc(date(r.reviewed_at))}</small></footer></article>`).join('')
+      : `<p class="notice">Nenhuma avaliação com esse filtro. <a href="${esc(rhref({ nota: '', verificadas: '' }))}">Ver todas</a></p>`) +
     '</div></div></section>';
 }
 
@@ -327,9 +362,11 @@ function product(p, base, ui = {}, related = [], { reviews = null, promo = null,
   const color = [...new Set(variants.map((v) => v.color))];
   const cover = gallery[0] && base ? new URL(gallery[0].storage_key.split('/').map(encodeURIComponent).join('/'), base).href : null;
   const ends = promo?.show_countdown && promo.ends_at ? new Date(promo.ends_at) : null;
-  const priceBlock = `<div class="pdp-price">${off ? `<p class="was"><del>${esc(brl(list))}</del><span class="badge badge--sale">−${off}%</span></p>` : ''}` +
-    `<p class="big-price">${lowest == null ? '' : (prices.every((x) => x === prices[0]) ? '' : '<small>a partir de </small>') + esc(brl(lowest))}</p>` +
-    `<p class="pay-line">${icon('pix', 16)} No Pix, com confirmação automática${off ? ` · <b>Você economiza ${esc(brl(list - lowest))}</b>` : ''}</p>` +
+  // Ancoragem honesta: preço original real do cadastro, preço atual, economia em reais e % arredondado para baixo.
+  const priceBlock = `<div class="pdp-price${off ? ' is-sale' : ''}">${off ? `<p class="was"><span>De <del>${esc(brl(list))}</del></span><span class="badge badge--sale">−${off}%</span></p>` : ''}` +
+    `<p class="big-price">${lowest == null ? '' : (off ? '<small>por </small>' : prices.every((x) => x === prices[0]) ? '' : '<small>a partir de </small>') + esc(brl(lowest))}</p>` +
+    (off ? `<p class="save-line">${icon('tag', 16)} Você economiza <b>${esc(brl(savings(list, lowest)))}</b> (${off}% de desconto)</p>` : '') +
+    `<p class="pay-line">${icon('pix', 16)} Pagamento via Pix, com aprovação automática</p>` +
     (ends ? `<p class="promo-ends" data-ends="${esc(ends.toISOString())}">${icon('clock', 16)} ${esc(promo.name)}: termina em <b data-countdown>${esc(ends.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}</b></p>` : '') + '</div>';
   const thumbs = gallery.length > 1 ? `<div class="thumbs" role="list">${gallery.map((photo, i) => `<button type="button" role="listitem" class="thumb${i === 0 ? ' is-on' : ''}" data-thumb="${i}" aria-label="Ver foto ${i + 1}">${imageFor({ ...photo, alt_text: '' }, base, { sizes: '96px' })}</button>`).join('')}</div>` : '';
   return layout({ cart: ui.cart, topbar,
@@ -370,12 +407,69 @@ function product(p, base, ui = {}, related = [], { reviews = null, promo = null,
   });
 }
 
+/* ------------------------------------------------------------------ COMPARAR */
+/** Preço exibido de um produto (mesma regra da página do produto). */
+function priceInfo(variants) {
+  const prices = variants.map((x) => x.sale ?? x.price);
+  const lowest = prices.length ? Math.min(...prices) : null;
+  const onSale = variants.filter((v) => v.sale != null && v.sale === lowest);
+  const list = onSale.length ? Math.min(...onSale.map((v) => v.price)) : null;
+  return { lowest, list, off: list ? discountPercent(list, lowest) : 0, varies: !prices.every((x) => x === prices[0]) };
+}
+
+export const MAX_COMPARE = 3;
+/** Lê ?p=slug1,slug2 (até 3 modelos válidos, sem repetir). */
+export const parseCompare = (value) => [...new Set(String(value ?? '').split(',').map((x) => x.trim()).filter((x) => x.length <= 100 && slugPattern.test(x)))].slice(0, MAX_COMPARE);
+
+function compare(items, base, ui, ratings) {
+  const href = (slugs) => slugs.length ? '/comparar?p=' + slugs.map(encodeURIComponent).join(',') : '/comparar';
+  const slugs = items.map((p) => p.slug);
+  const cell = (fn) => items.map((p) => `<td>${fn(p)}</td>`).join('');
+  const sizes = (p, ok) => [...new Set(p.variants.filter((v) => v.available === ok).map((v) => v.size))].join(', ');
+  const rows = [
+    ['Preço', (p) => { const x = priceInfo(p.variants); if (x.lowest == null) return '—';
+      return (x.off ? `<del>${esc(brl(x.list))}</del> <span class="badge badge--sale">−${x.off}%</span><br>` : '') + `<b class="cmp-price">${x.varies && !x.off ? '<small>a partir de </small>' : ''}${esc(brl(x.lowest))}</b>` +
+        (x.off ? `<br><span class="card-save">Economize ${esc(brl(savings(x.list, x.lowest)))}</span>` : ''); }],
+    ['Avaliação', (p) => ratings[p.slug]?.count ? `${stars(ratings[p.slug].avg, { size: 13 })} ${esc(String(ratings[p.slug].avg).replace('.', ','))} (${ratings[p.slug].count})` : '<span class="muted">Sem avaliações</span>'],
+    ['Categoria', (p) => esc(p.category_name || '—')],
+    ['Tipo de piso', (p) => esc(p.pitch || categoryStory[p.category_slug]?.surface || '—')],
+    ['Marca', (p) => esc(p.brand_name || '—')],
+    ['Material', (p) => esc(p.material || '—')],
+    ['Cor', (p) => esc([...new Set(p.variants.map((v) => v.color).filter(Boolean))].join(' · ') || '—')],
+    ['Numerações disponíveis', (p) => sizes(p, true) ? `<b>${esc(sizes(p, true))}</b>` : '<span class="muted">Sem estoque no momento</span>'],
+    ['Sem estoque', (p) => esc(sizes(p, false) || '—')],
+  ];
+  const freight = shippingOptions.map((o) => `${o.name}${o.cents ? ' (' + brl(o.cents) + ')' : ''}: até ${o.days} dias`).join(' · ');
+  return layout({ cart: ui.cart, robots: 'noindex,follow', title: 'Comparar chuteiras', description: 'Compare preço, piso, material e numerações disponíveis lado a lado.', bodyClass: 'page-compare',
+    body: '<section class="wrap block compare-page"><nav class="crumb" aria-label="Você está em"><a href="/">Início</a><span>/</span><a href="/catalogo">Chuteiras</a><span>/</span><span>Comparar</span></nav>' +
+      `<h1 class="page-title">Comparar chuteiras</h1>` +
+      (items.length
+        ? `<p class="muted">Até ${MAX_COMPARE} modelos lado a lado. Para todos: ${esc(freight)}, pagamento via Pix e 7 dias para arrependimento.</p>` +
+          '<div class="cmp-scroll"><table class="cmp"><thead><tr><th scope="col"><span class="visually-hidden">Característica</span></th>' +
+          items.map((p) => `<th scope="col"><a class="cmp-photo" href="${route(p.slug)}">${imageFor(p.images.find((i) => i.storage_key) ?? null, base, { sizes: '240px' })}</a>` +
+            `<a class="cmp-name" href="${route(p.slug)}">${esc(p.product_name)}</a>` +
+            `<small class="cmp-color">${esc([...new Set(p.variants.map((v) => v.color).filter(Boolean))].join(' · '))}</small>` +
+            `<a class="cmp-remove" href="${esc(href(slugs.filter((x) => x !== p.slug)))}" data-compare-remove="${esc(p.slug)}">${icon('close', 14)} Remover</a></th>`).join('') + '</tr></thead><tbody>' +
+          rows.map(([label, fn]) => `<tr><th scope="row">${esc(label)}</th>${cell(fn)}</tr>`).join('') +
+          `<tr><th scope="row"><span class="visually-hidden">Ação</span></th>${cell((p) => `<a class="button button--primary" href="${route(p.slug)}#comprar">Escolher numeração ${icon('arrow')}</a>`)}</tr>` +
+          '</tbody></table></div>' +
+          (items.length < MAX_COMPARE ? `<p><a class="link-arrow" href="/catalogo">Adicionar outro modelo ${icon('arrow', 18)}</a></p>` : '')
+        : emptyState('Nenhum modelo para comparar', 'No catálogo ou na página do produto, toque em "Comparar" em até 3 chuteiras.') + '<p class="empty-actions"><a class="button button--primary" href="/catalogo">Ir para o catálogo</a></p>') +
+      '</section>',
+  });
+}
+
+/** Faixa "você deixou itens no carrinho" (o carrinho fica salvo por 30 dias neste navegador). */
+const cartReminder = (count) => `<div class="cart-reminder"><div class="wrap"><p>${icon('bag', 18)} <span>Você tem <b>${count} ${count === 1 ? 'item' : 'itens'}</b> no carrinho.</span></p><a class="button button--buy" href="/carrinho">Finalizar compra ${icon('arrow')}</a></div></div>`;
+
 export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
   const router = express.Router();
   const repo = catalogRepository(db);
   const vitrine = vitrineRepository(db);
   const base = mediaBase(productMediaBaseUrl);
   router.use(createImageProxy({ base }));
+  // Funil anônimo próprio (POST /e); sem a migração 019 não grava nada.
+  router.use(createFunnel({ db }).router);
   // checkout: fábrica opcional (server/loja-checkout.mjs). Sem ela, a loja mostra só o catálogo.
   const ui = checkout ? { cart: { href: '/carrinho', count: '' }, buy: true } : {};
   const page = (options) => layout({ cart: ui.cart, ...options });
@@ -397,7 +491,9 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
       if (top) body = body.replace('<header class="site-head" data-site-head>', top + '<header class="site-head" data-site-head>');
     }
     // Contador do carrinho no cabeçalho (o cookie do carrinho é HttpOnly; contamos no servidor).
-    if (ui.cart) body = body.replace('data-cart-count></b>', `data-cart-count>${cartItemCount(res.req) || ''}</b>`);
+    const inCart = ui.cart ? cartItemCount(res.req) : 0;
+    if (ui.cart) body = body.replace('data-cart-count></b>', `data-cart-count>${inCart || ''}</b>`);
+    body = body.replace('<!--lembrete-carrinho-->', inCart > 0 ? cartReminder(inCart) : '');
     const hashes = (await inlineScriptHashes(body)).join(' ');
     const trackerPage = body.includes('data-widget-src');
     const trackerOrigin = trackerPage ? new URL(rastrocode.widgetSrc ?? rastrocode.baseUrl).origin : null;
@@ -430,6 +526,11 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
   router.get('/assets/store.css', (_, r) => asset(r, css, 'text/css'));
   router.get('/assets/store.js', (_, r) => asset(r, storeJs, 'application/javascript'));
   router.get('/assets/ui.js', (_, r) => asset(r, uiJs, 'application/javascript'));
+  // Logo oficial (arquivos gerados a partir da arte enviada; nomes fixos, cache longo).
+  for (const [file, type] of [['logo-96.webp', 'image/webp'], ['logo-320.webp', 'image/webp'], ['logo-640.jpg', 'image/jpeg'], ['favicon-64.png', 'image/png']]) {
+    const body = readFileSync(new URL('./assets/' + file, import.meta.url));
+    router.get('/assets/' + file, (_, r) => r.type(type).set('Cache-Control', 'public, max-age=604800').send(body));
+  }
   router.get('/assets/favicon.svg', (_, r) => r.type('image/svg+xml').set('Cache-Control', 'public, max-age=86400').send(favicon));
 
   registerStorePages(router, { send, layout: page });
@@ -502,19 +603,39 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
     const [data, meta, settings] = await Promise.all([repo.list(f), repo.facets(), homeSettings()]);
     send(r, catalog(f, data, meta, base, ui, { ...(await extras(data.products)), topbar: settings.topbar }));
   });
+  router.get('/comparar', async (q, r) => {
+    const slugs = parseCompare(q.query.p);
+    const items = (await Promise.all(slugs.map((s) => repo.product(s)))).filter(Boolean);
+    send(r, compare(items, base, ui, (await extras(items)).ratings));
+  });
+  // Sugestões da busca do topo (até 6 modelos). JSON simples, sem dados pessoais.
+  const suggestLimiter = rateLimit({ windowMs: 60_000, limit: 90, standardHeaders: 'draft-8', legacyHeaders: false });
+  router.get('/catalogo/sugestoes', suggestLimiter, async (q, r, next) => {
+    try {
+      const term = String(q.query.q ?? '').replace(/\s+/g, ' ').trim().slice(0, 100);
+      if (term.length < 2) return r.set('Cache-Control', 'no-store').json({ items: [] });
+      const data = await repo.list(parseCatalogQuery({ q: term, ordem: 'relevancia' }));
+      r.set('Cache-Control', 'public, max-age=60').json({
+        total: data.total,
+        items: data.products.slice(0, 6).map((p) => ({ name: p.product_name, href: route(p.slug), meta: [p.brand_name, p.category_name].filter(Boolean).join(' · '), price: brl(p.price), available: p.available !== false })),
+      });
+    } catch (error) { next(error); }
+  });
   router.get('/produto/:slug', async (q, r) => {
     const { slug } = q.params;
     if (slug.length > 100 || !slugPattern.test(slug)) return notFound(r);
     const p = await repo.product(slug);
     if (!p) return notFound(r);
     const order = ['recentes', 'maior', 'menor'].includes(q.query.avaliacoes) ? q.query.avaliacoes : 'recentes';
+    const reviewStars = /^[1-5]$/.test(q.query.nota ?? '') ? q.query.nota : '';
+    const reviewVerified = q.query.verificadas === '1';
     // Outros modelos reais da mesma categoria, com estoque (sem "mais vendidos" inventado).
     const [related, reviews, promoMap] = await Promise.all([
       p.category_slug ? repo.list(parseCatalogQuery({ categoria: p.category_slug, disponivel: '1', ordem: 'recentes' })).then((d) => d.products.filter((x) => x.slug !== p.slug).slice(0, 4)) : [],
-      vitrine.reviews(p.slug, order),
+      vitrine.reviews(p.slug, order, { stars: Number(reviewStars) || 0, verified: reviewVerified }),
       vitrine.promotions([p.slug]),
     ]);
-    return send(r, product(p, base, { ...ui, sizeError: q.query.erro === 'numeracao', reviewOrder: order, reviewSent: ['ok', 'verificada'].includes(q.query.avaliacao) ? q.query.avaliacao : '' },
+    return send(r, product(p, base, { ...ui, sizeError: q.query.erro === 'numeracao', reviewOrder: order, reviewStars, reviewVerified, reviewSent: ['ok', 'verificada'].includes(q.query.avaliacao) ? q.query.avaliacao : '' },
       related, { reviews, promo: promoMap[p.slug], ...(await extras(related)) }));
   });
 
