@@ -231,6 +231,7 @@ p { margin: 0 0 .75em; }
 .sec-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; margin-bottom: 28px; }
 .sec-head h2 { font-size: clamp(1.6rem, 3vw, 2.4rem); font-weight: 800; letter-spacing: -.03em; }
 .sec-head .display { font-size: clamp(2.2rem, 4.6vw, 3.8rem); }
+.sec-lede { margin: 10px 0 0; max-width: 60ch; color: var(--ink-soft); }
 .cats-section .display span { color: var(--ink); background: linear-gradient(transparent 62%, var(--blue) 62% 92%, transparent 92%); padding-inline: 4px; }
 
 /* ---------------------------------------------------------------- categorias */
@@ -654,6 +655,12 @@ p { margin: 0 0 .75em; }
 .checkout-form fieldset > p, .checkout-form fieldset > .check, .checkout-form fieldset > .coupon-row, .checkout-form fieldset > .coupon-ok, .checkout-form fieldset > .field-error, .checkout-form fieldset > .link-button { grid-column: 1 / -1; margin: 0; }
 .shipping-choice .check { grid-column: 1 / -1; padding: 16px; border-radius: var(--r-md); border: 1.5px solid var(--line-strong); transition: border-color .2s, background .2s; }
 .shipping-choice .check:has(input:checked) { border-color: var(--ink); background: var(--blue-soft); }
+.carrier-note { grid-column: 1 / -1; display: flex; align-items: center; gap: 18px; padding: 16px 20px; border-radius: var(--r-md); border: 1.5px solid #0072BC; background: #F3F8FD; }
+.carrier-logo { flex: none; width: 70px; height: auto; }
+.carrier-note p { margin: 0; display: grid; gap: 2px; }
+.carrier-note strong { color: #1F9D3A; font-weight: 800; }
+.carrier-note span { color: #0072BC; }
+@media (max-width: 520px) { .carrier-note { gap: 12px; padding: 12px 14px; } .carrier-logo { width: 58px; } .carrier-note p { font-size: .9rem; } }
 .coupon-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; }
 .coupon-row label { display: grid; gap: 6px; font-weight: 700; font-size: .84rem; }
 .coupon-ok { color: var(--green); }

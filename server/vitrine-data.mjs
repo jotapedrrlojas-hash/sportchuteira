@@ -73,7 +73,7 @@ export const defaultHome = () => ({
     cta2: { label: 'Encontre seu modelo', href: '/guia' },
     image_desktop: '', image_mobile: '', product_slug: '',
   }],
-  categories: categoryGuide.map(([slug]) => ({ slug, active: true, image_key: '', product_slug: '' })),
+  categories: categoryGuide.map(([slug]) => ({ slug, active: true, image_key: '', product_slug: '', text: '' })),
   sections: HOME_SECTIONS.map(([id]) => ({ id, active: true })),
   featured: [],
   promo_banners: [],
@@ -101,12 +101,12 @@ export function normalizeHome(raw) {
   })).filter((b) => b.title) : d.banners;
   const known = new Set(categoryGuide.map(([s]) => s));
   const cats = Array.isArray(raw.categories) ? raw.categories.filter((c) => known.has(c?.slug)).map((c) => ({
-    slug: c.slug, active: bool(c.active), image_key: imageKey(c.image_key),
+    slug: c.slug, active: bool(c.active), image_key: imageKey(c.image_key), text: str(c.text, 40),
     product_slug: SLUG.test(str(c.product_slug, 100)) ? str(c.product_slug, 100) : '',
   })) : [];
   for (const c of d.categories) if (!cats.some((x) => x.slug === c.slug)) cats.push(c);
   const ids = new Set(HOME_SECTIONS.map(([id]) => id));
-  const sections = Array.isArray(raw.sections) ? raw.sections.filter((s) => ids.has(s?.id)).map((s) => ({ id: s.id, active: bool(s.active) })) : [];
+  const sections = Array.isArray(raw.sections) ? raw.sections.filter((s) => ids.has(s?.id)).map((s) => ({ id: s.id, active: bool(s.active), ...sectionCopy(s) })) : [];
   addMissingSections(sections);
   return {
     topbar: { active: bool(raw.topbar?.active, d.topbar.active), text: str(raw.topbar?.text, 120), href: raw.topbar?.href ? safeHref(raw.topbar.href, '') : '' },
@@ -119,6 +119,12 @@ export function normalizeHome(raw) {
       label: str(p?.label, 32) || 'Ver produtos', href: safeHref(p?.href), image_key: imageKey(p?.image_key),
     })).filter((p) => p.title) : [],
   };
+}
+
+/** Textos opcionais de cada seção da home (vazio = texto padrão da loja). */
+function sectionCopy(s) {
+  const copy = { kicker: str(s?.kicker, 60), title: str(s?.title, 80), text: str(s?.text, 280) };
+  return Object.fromEntries(Object.entries(copy).filter(([, v]) => v));
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

@@ -83,10 +83,20 @@ function hero(banners, products, base) {
     '</section>';
 }
 
+/** Título grande digitado no painel: as duas últimas palavras ganham o destaque de cor, como nos títulos padrão. */
+function displayTitle(text) {
+  const words = String(text).split(' ');
+  return words.length > 2 ? words.slice(0, -2).map(esc).join(' ') + ' <span>' + words.slice(-2).map(esc).join(' ') + '</span>' : esc(text);
+}
+
 function categoryTiles(products, base, settings) {
   const config = new Map((settings?.categories ?? []).map((c) => [c.slug, c]));
-  return categoryGuide.filter(([slug]) => config.get(slug)?.active !== false).map(([slug, name, detail], i) => {
+  // Ordem e texto do card definidos no painel (Página inicial → Cards de categorias).
+  const guide = new Map(categoryGuide.map((g) => [g[0], g]));
+  const order = [...(settings?.categories ?? []).map((c) => c.slug).filter((s) => guide.has(s)), ...categoryGuide.map(([s]) => s)];
+  return [...new Set(order)].map((s) => guide.get(s)).filter(([slug]) => config.get(slug)?.active !== false).map(([slug, name, guideDetail], i) => {
     const c = config.get(slug) ?? {};
+    const detail = c.text || guideDetail;
     const sample = products.find((p) => p.slug === c.product_slug) ?? products.find((p) => p.slug === categorySample[slug]) ?? products.find((p) => slugify(p.category_name) === slug);
     const image = c.image_key && base
       ? imageFor({ storage_key: c.image_key, alt_text: '' }, base, { sizes: '(min-width: 900px) 25vw, 50vw', className: 'cat-photo' })
@@ -98,18 +108,18 @@ function categoryTiles(products, base, settings) {
   }).join('');
 }
 
-const shelf = ({ id, kicker, title, href, linkText = 'Ver todas', products, base, ratings = {}, promos = {}, tags = {}, className = '' }) => products.length
-  ? `<section class="wrap section shelf${className ? ' ' + className : ''}" aria-labelledby="${id}"><div class="sec-head"><div><p class="kicker">${esc(kicker)}</p><h2 id="${id}">${esc(title)}</h2></div>` +
+const shelf = ({ id, kicker, title, lede = '', href, linkText = 'Ver todas', products, base, ratings = {}, promos = {}, tags = {}, className = '' }) => products.length
+  ? `<section class="wrap section shelf${className ? ' ' + className : ''}" aria-labelledby="${id}"><div class="sec-head"><div><p class="kicker">${esc(kicker)}</p><h2 id="${id}">${esc(title)}</h2>${lede ? `<p class="sec-lede">${esc(lede)}</p>` : ''}</div>` +
     (href ? `<a class="link-arrow" href="${esc(href)}">${esc(linkText)} ${icon('arrow', 18)}</a>` : '') + '</div>' +
     `<div class="products products--rail">${products.map((p) => productCard(p, base, { rating: ratings[p.slug], promo: promos[p.slug], tags: tags[p.slug] })).join('')}</div></section>`
   : '';
 
 /** Vitrine Premium da home: faixa escura, sofisticada, só com produtos escolhidos no painel. */
-function premiumShelf(products, base, extra) {
+function premiumShelf(products, base, extra, c = {}) {
   if (!products.length) return '';
   return '<section class="premium-band" aria-labelledby="premium-title"><div class="wrap">' +
-    '<div class="sec-head"><div><p class="kicker">Coleção</p><h2 id="premium-title" class="display">CHUTEIRAS <span>PREMIUM.</span></h2>' +
-    '<p class="premium-lede">Seleção de alto desempenho escolhida pela SportsChuteiras. Cada modelo mantém sua modalidade, numeração e estoque reais.</p></div>' +
+    `<div class="sec-head"><div><p class="kicker">${esc(c.kicker || 'Coleção')}</p><h2 id="premium-title" class="display">${c.title ? displayTitle(c.title) : 'CHUTEIRAS <span>PREMIUM.</span>'}</h2>` +
+    `<p class="premium-lede">${esc(c.text || 'Seleção de alto desempenho escolhida pela SportsChuteiras. Cada modelo mantém sua modalidade, numeração e estoque reais.')}</p></div>` +
     `<a class="link-arrow" href="${collectionLink('premium')}">Ver coleção ${icon('arrow', 18)}</a></div>` +
     `<div class="products products--rail">${products.map((p) => productCard(p, base, { rating: extra.ratings?.[p.slug], promo: extra.promos?.[p.slug], tags: extra.tags?.[p.slug] })).join('')}</div></div></section>`;
 }
@@ -124,11 +134,11 @@ function campaignHref(c, firstProduct) {
 }
 
 /** "Promoções especiais": campanhas vigentes de brinde ou desconto, com a condição real e a data de fim. */
-function campaignCards(campaigns, base) {
+function campaignCards(campaigns, base, c = {}) {
   if (!campaigns.length) return '';
   const date = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
-  return '<section class="wrap section campaigns" aria-labelledby="camp-title"><div class="sec-head"><div><p class="kicker">Promoções especiais</p>' +
-    '<h2 id="camp-title">Vantagens em vigor</h2></div></div><div class="campaign-cards">' +
+  return `<section class="wrap section campaigns" aria-labelledby="camp-title"><div class="sec-head"><div><p class="kicker">${esc(c.kicker || 'Promoções especiais')}</p>` +
+    `<h2 id="camp-title">${esc(c.title || 'Vantagens em vigor')}</h2>${c.text ? `<p class="sec-lede">${esc(c.text)}</p>` : ''}</div></div><div class="campaign-cards">` +
     campaigns.map((c) => `<a class="campaign-card campaign-card--${c.benefit === 'gift' ? 'gift' : 'off'}" href="${esc(campaignHref(c, c.first_product))}">` +
       (c.benefit === 'gift' && c.gift_image && base ? `<span class="campaign-art">${imageFor({ storage_key: c.gift_image, alt_text: '' }, base, { sizes: '160px' })}</span>` : `<span class="campaign-art campaign-art--icon" aria-hidden="true">${icon(c.benefit === 'gift' ? 'box' : 'tag', 36)}</span>`) +
       `<span class="campaign-copy"><small>${c.benefit === 'gift' ? 'Brinde' : 'Desconto no carrinho'}</small><b>${esc(c.headline || c.name)}</b>` +
@@ -136,10 +146,10 @@ function campaignCards(campaigns, base) {
       `<em>Ver produtos ${icon('arrow', 16)}</em></span></a>`).join('') + '</div></section>';
 }
 
-function editorial(products, base) {
+function editorial(products, base, c = {}) {
   return '<section class="editorial" aria-labelledby="editorial-title"><div class="wrap">' +
-    '<div class="editorial-head"><p class="kicker">Guia rápido</p><h2 id="editorial-title" class="display">PARA CADA JOGO,<br><span>UMA ESCOLHA.</span></h2>' +
-    '<p>O piso define a chuteira. Usar o modelo certo melhora a aderência, o conforto e reduz o risco de lesão.</p></div>' +
+    `<div class="editorial-head"><p class="kicker">${esc(c.kicker || 'Guia rápido')}</p><h2 id="editorial-title" class="display">${c.title ? displayTitle(c.title) : 'PARA CADA JOGO,<br><span>UMA ESCOLHA.</span>'}</h2>` +
+    `<p>${esc(c.text || 'O piso define a chuteira. Usar o modelo certo melhora a aderência, o conforto e reduz o risco de lesão.')}</p></div>` +
     '<div class="surfaces">' + categoryGuide.map(([slug], i) => {
       const s = categoryStory[slug];
       const sample = products.find((p) => p.slug === categorySample[slug]) ?? products.find((p) => slugify(p.category_name) === slug);
@@ -148,17 +158,17 @@ function editorial(products, base) {
     }).join('') + '</div></div></section>';
 }
 
-function reviewsSection(data) {
+function reviewsSection(data, c = {}) {
   if (!data?.count) {
     return '<section class="wrap section social-proof social-proof--invite" aria-labelledby="reviews-title"><div class="invite">' +
       `<div class="invite-stars" aria-hidden="true">${stars(5, { size: 22, label: false })}</div>` +
-      '<p class="kicker">Avaliações de clientes</p><h2 id="reviews-title" class="display">SUA OPINIÃO<br><span>ENTRA EM CAMPO.</span></h2>' +
-      '<p>Estamos começando a reunir as avaliações de quem já joga com uma chuteira da SportsChuteiras. Comprou com a gente? Avalie na página do produto: compras conferidas pelo número do pedido recebem o selo de compra verificada.</p>' +
+      `<p class="kicker">${esc(c.kicker || 'Avaliações de clientes')}</p><h2 id="reviews-title" class="display">${c.title ? displayTitle(c.title) : 'SUA OPINIÃO<br><span>ENTRA EM CAMPO.</span>'}</h2>` +
+      `<p>${esc(c.text || 'Estamos começando a reunir as avaliações de quem já joga com uma chuteira da SportsChuteiras. Comprou com a gente? Avalie na página do produto: compras conferidas pelo número do pedido recebem o selo de compra verificada.')}</p>` +
       '<a class="button button--primary" href="/catalogo">Encontrar meu modelo ' + icon('arrow') + '</a></div></section>';
   }
   const date = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
-  return '<section class="wrap section social-proof" aria-labelledby="reviews-title"><div class="sec-head"><div><p class="kicker">Quem comprou, aprova</p>' +
-    `<h2 id="reviews-title">Avaliações de clientes</h2></div><p class="score"><b>${esc(String(data.avg).replace('.', ','))}</b>${stars(data.avg, { size: 18 })}<span>${data.count} ${data.count === 1 ? 'avaliação' : 'avaliações'}</span></p></div>` +
+  return `<section class="wrap section social-proof" aria-labelledby="reviews-title"><div class="sec-head"><div><p class="kicker">${esc(c.kicker || 'Quem comprou, aprova')}</p>` +
+    `<h2 id="reviews-title">${esc(c.title || 'Avaliações de clientes')}</h2></div><p class="score"><b>${esc(String(data.avg).replace('.', ','))}</b>${stars(data.avg, { size: 18 })}<span>${data.count} ${data.count === 1 ? 'avaliação' : 'avaliações'}</span></p></div>` +
     '<div class="review-cards">' + data.items.map((r) => `<figure class="review-card">${stars(r.rating, { size: 14 })}` +
       (r.title ? `<h3>${esc(r.title)}</h3>` : '') + `<blockquote>${esc(r.comment.length > 260 ? r.comment.slice(0, 257) + '…' : r.comment)}</blockquote>` +
       `<figcaption><b>${esc(r.public_name)}</b>${r.verified_purchase ? `<span class="verified">${icon('check', 14)} Compra verificada</span>` : ''}<small>${esc(date(r.reviewed_at))} · <a href="${route(r.slug)}#avaliacoes">${esc(r.product_name)}</a></small></figcaption></figure>`).join('') +
@@ -166,10 +176,10 @@ function reviewsSection(data) {
 }
 
 /** Último passo da home: levar direto à escolha (categorias) ou ao catálogo completo. */
-function finalCall() {
+function finalCall(c = {}) {
   return '<section class="final-call" aria-labelledby="final-title"><div class="wrap final-call-inner"><div>' +
-    '<p class="kicker">Pronto para jogar?</p><h2 id="final-title" class="display">ESCOLHA A SUA<br><span>E ENTRE EM CAMPO.</span></h2>' +
-    `<p>${esc(site.slogan)} Numeração do 32 ao 46, pagamento via ${payMethodsText} e 7 dias para arrependimento.</p></div>` +
+    `<p class="kicker">${esc(c.kicker || 'Pronto para jogar?')}</p><h2 id="final-title" class="display">${c.title ? displayTitle(c.title) : 'ESCOLHA A SUA<br><span>E ENTRE EM CAMPO.</span>'}</h2>` +
+    `<p>${esc(c.text || `${site.slogan} Numeração do 32 ao 46, pagamento via ${payMethodsText} e 7 dias para arrependimento.`)}</p></div>` +
     '<nav class="final-links" aria-label="Comprar por modalidade">' + categoryGuide.map(([slug, name]) => `<a href="${categoryLink(slug)}">${esc(name)} ${icon('arrow', 18)}</a>`).join('') +
     `<a class="button button--primary button--lg" href="/catalogo">Ver todas as chuteiras ${icon('arrow')}</a></nav></div></section>`;
 }
@@ -186,24 +196,27 @@ function home({ settings, recent, bestSellers, offers, featured, heroPool = [], 
   const heroProducts = [...heroPool, ...featured, ...recent.products];
   const extra = { ratings, promos, tags };
   const hasCollection = (slug) => (ui.menu?.collections ?? []).some((c) => c.slug === slug);
+  // Textos de cada seção editáveis no painel (vazio = texto padrão abaixo).
+  const copy = (id) => settings.sections.find((s) => s.id === id) ?? {};
+  const txt = (id, d) => ({ kicker: copy(id).kicker || d.kicker, title: copy(id).title || d.title, lede: copy(id).text || '' });
   const blocks = {
     beneficios: () => benefitsBar(),
-    categorias: () => '<section class="wrap section cats-section" aria-labelledby="cats-title"><div class="sec-head"><div><p class="kicker">Compre por modalidade</p>' +
-      '<h2 id="cats-title" class="display">ESCOLHA <span>SEU CAMPO.</span></h2></div><a class="link-arrow" href="/guia">Qual é o meu piso? ' + icon('arrow', 18) + '</a></div>' +
+    categorias: () => `<section class="wrap section cats-section" aria-labelledby="cats-title"><div class="sec-head"><div><p class="kicker">${esc(copy('categorias').kicker || 'Compre por modalidade')}</p>` +
+      `<h2 id="cats-title" class="display">${copy('categorias').title ? displayTitle(copy('categorias').title) : 'ESCOLHA <span>SEU CAMPO.</span>'}</h2>${copy('categorias').text ? `<p class="sec-lede">${esc(copy('categorias').text)}</p>` : ''}</div><a class="link-arrow" href="/guia">Qual é o meu piso? ` + icon('arrow', 18) + '</a></div>' +
       `<div class="categories">${categoryTiles(picks, base, settings)}</div></section>`,
-    destaques: () => shelf({ id: 'sel-title', kicker: 'Chuteiras em destaque', title: 'Chuteiras que merecem entrar em campo', href: departmentLink('chuteiras'), products: (featured.length ? featured : recent.products).slice(0, 8), base, ...extra }),
-    premium: () => premiumShelf(premium, base, extra),
-    'mais-vendidos': () => shelf({ id: 'mv-title', kicker: 'Os preferidos', title: 'Mais vendidos', href: hasCollection('mais-vendidos') ? collectionLink('mais-vendidos') : '/catalogo?ordem=mais-vendidos', products: bestSellers, base, ...extra }),
-    novidades: () => shelf({ id: 'new-title', kicker: 'Acabaram de chegar', title: 'Novidades', href: hasCollection('novidades') ? collectionLink('novidades') : '/catalogo?ordem=recentes', products: recent.products.slice(0, 8), base, ...extra }),
-    ofertas: () => shelf({ id: 'off-title', kicker: 'Preço especial', title: 'Ofertas', href: '/catalogo?promocao=1', linkText: 'Ver ofertas', products: offers, base, ...extra }),
+    destaques: () => shelf({ id: 'sel-title', ...txt('destaques', { kicker: 'Chuteiras em destaque', title: 'Chuteiras que merecem entrar em campo' }), href: departmentLink('chuteiras'), products: (featured.length ? featured : recent.products).slice(0, 8), base, ...extra }),
+    premium: () => premiumShelf(premium, base, extra, copy('premium')),
+    'mais-vendidos': () => shelf({ id: 'mv-title', ...txt('mais-vendidos', { kicker: 'Os preferidos', title: 'Mais vendidos' }), href: hasCollection('mais-vendidos') ? collectionLink('mais-vendidos') : '/catalogo?ordem=mais-vendidos', products: bestSellers, base, ...extra }),
+    novidades: () => shelf({ id: 'new-title', ...txt('novidades', { kicker: 'Acabaram de chegar', title: 'Novidades' }), href: hasCollection('novidades') ? collectionLink('novidades') : '/catalogo?ordem=recentes', products: recent.products.slice(0, 8), base, ...extra }),
+    ofertas: () => shelf({ id: 'off-title', ...txt('ofertas', { kicker: 'Preço especial', title: 'Ofertas' }), href: '/catalogo?promocao=1', linkText: 'Ver ofertas', products: offers, base, ...extra }),
     // Título e link seguem os departamentos que têm produto (nunca levam a uma página vazia).
-    'bolas-acessorios': () => shelf({ id: 'gear-title', kicker: 'Complete seu jogo', title: gearDepts.length === 1 ? gearDepts[0].name : 'Bolas e acessórios', href: gearDepts[0]?.href ?? '/catalogo', linkText: 'Ver ' + String(gearDepts[0]?.name ?? 'produtos').toLowerCase(), products: gear, base, ...extra, className: 'shelf--gear' }),
-    'promocoes-especiais': () => campaignCards(campaigns, base),
+    'bolas-acessorios': () => shelf({ id: 'gear-title', ...txt('bolas-acessorios', { kicker: 'Complete seu jogo', title: gearDepts.length === 1 ? gearDepts[0].name : 'Bolas e acessórios' }), href: gearDepts[0]?.href ?? '/catalogo', linkText: 'Ver ' + String(gearDepts[0]?.name ?? 'produtos').toLowerCase(), products: gear, base, ...extra, className: 'shelf--gear' }),
+    'promocoes-especiais': () => campaignCards(campaigns, base, copy('promocoes-especiais')),
     promo: () => promoBanners(settings.promo_banners, base),
-    editorial: () => editorial(picks, base),
-    avaliacoes: () => reviewsSection(reviews),
-    confianca: () => trustGrid(),
-    chamada: () => finalCall(),
+    editorial: () => editorial(picks, base, copy('editorial')),
+    avaliacoes: () => reviewsSection(reviews, copy('avaliacoes')),
+    confianca: () => trustGrid(copy('confianca')),
+    chamada: () => finalCall(copy('chamada')),
   };
   return layout({ cart: ui.cart, topbar: settings.topbar, menu: ui.menu,
     title: 'Chuteiras de campo, society, futsal e trava mista',
@@ -645,7 +658,7 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
   const stripeFormJs = readFileSync(new URL('./assets/stripe-form.js', import.meta.url), 'utf8');
   router.get('/assets/stripe-form.js', (_, r) => asset(r, stripeFormJs, 'application/javascript'));
   // Logo oficial (arquivos gerados a partir da arte enviada; nomes fixos, cache longo).
-  for (const [file, type] of [['logo-96.webp', 'image/webp'], ['logo-320.webp', 'image/webp'], ['logo-640.jpg', 'image/jpeg'], ['favicon-64.png', 'image/png']]) {
+  for (const [file, type] of [['logo-96.webp', 'image/webp'], ['logo-320.webp', 'image/webp'], ['logo-640.jpg', 'image/jpeg'], ['favicon-64.png', 'image/png'], ['correios.webp', 'image/webp']]) {
     const body = readFileSync(new URL('./assets/' + file, import.meta.url));
     router.get('/assets/' + file, (_, r) => r.type(type).set('Cache-Control', 'public, max-age=604800').send(body));
   }
