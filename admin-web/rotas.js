@@ -7,6 +7,8 @@ import { homepage } from './homepage.js';
 import { avaliacoes } from './avaliacoes.js';
 import { cupons } from './cupons.js';
 import { promocoes } from './promocoes.js';
+import { colecoes } from './colecoes.js';
+import { brindes } from './brindes.js';
 import { listaGestao, usuarios, integracoes, saude, vitrineTexto } from './gestao.js';
 import { importacao } from './importacao.js';
 import { ferramentas } from './ferramentas.js';
@@ -35,10 +37,12 @@ export const VIEWS = [
 
   { id: 'banners', titulo: 'Banners', grupo: 'Aparência da loja', icone: 'banner', termos: 'carrossel hero campanha imagem promocional', pode: perfil(...vitrinistas), render: banners },
   { id: 'home', titulo: 'Página inicial', grupo: 'Aparência da loja', icone: 'home', termos: 'vitrines secoes destaques editor home', pode: perfil(...vitrinistas), render: homepage },
+  { id: 'colecoes', titulo: 'Menu, categorias e coleções', grupo: 'Aparência da loja', icone: 'layers', termos: 'premium colecao menu categoria bolas bolsas garrafas acessorios visibilidade', pode: perfil(...vitrinistas, 'estoque'), render: colecoes },
   { id: 'vitrine', titulo: 'Texto do banner (legado)', grupo: 'Aparência da loja', icone: 'text', termos: 'vitrine titulo', pode: tem('vitrine'), render: vitrineTexto },
 
   { id: 'funil', titulo: 'Funil e conversão', grupo: 'Marketing', icone: 'chart', termos: 'conversao carrinho abandono ticket medio receita visitante busca', pode: perfil(...vitrinistas), render: funil },
   { id: 'promocoes', titulo: 'Promoções', grupo: 'Marketing', icone: 'percent', termos: 'oferta desconto campanha preco', pode: perfil(...vitrinistas), render: promocoes },
+  { id: 'brindes', titulo: 'Brindes e descontos', grupo: 'Marketing', icone: 'sparkle', termos: 'brinde garrafa bolsa compre ganhe desconto carrinho campanha premium', pode: perfil(...vitrinistas), render: brindes },
   { id: 'campanhas', titulo: 'Campanhas (UTM)', grupo: 'Marketing', icone: 'megaphone', termos: 'utm trafego', pode: tem('campanhas'), render: listaGestao('campanhas') },
   { id: 'ferramentas', titulo: 'Ferramentas', grupo: 'Marketing', icone: 'tool', termos: 'link margem calculadora', pode: () => true, render: ferramentas },
 

@@ -28,6 +28,9 @@ export function parseCatalogQuery(query = {}) {
     pitch: cleaned(query.campo, 60),
     min: cents(query.min), max: cents(query.max),
     available: query.disponivel === '1', sale: query.promocao === '1',
+    // Migração 020: departamento (chuteiras, bolas…) e coleção manual (premium, pronta-entrega).
+    department: slugged(query.departamento), collection: slugged(query.colecao),
+    soldOnly: query.vendidos === '1', newest: query.novidades === '1',
     order: sortOrders.has(order) ? order : 'relevancia',
     page: Math.max(1, Math.min(page, maxPage)),
   };
@@ -38,6 +41,13 @@ export function catalogRepository(db) {
     async list(filters) {
       const args = [filters.q, filters.category, filters.brand, filters.size, filters.pitch,
         filters.min, filters.max, filters.available, filters.sale, pageSize, (filters.page - 1) * pageSize];
+      // Filtros da migração 020 entram só quando usados (o SQL base funciona sem ela).
+      const extra = [];
+      if (filters.department) { args.push(filters.department); extra.push(`AND category_slug IN (SELECT slug FROM sports.categories WHERE department = $${args.length})`); }
+      if (filters.collection) { args.push(filters.collection); extra.push(`AND product_id IN (SELECT product_id FROM sports.public_collection_products WHERE collection_slug = $${args.length})`); }
+      // Novidades: os 24 modelos publicados mais recentemente.
+      if (filters.newest) extra.push('AND published_at >= (SELECT min(published_at) FROM (SELECT published_at FROM sports.catalog_items GROUP BY product_id, published_at ORDER BY published_at DESC LIMIT 24) n)');
+      const having = filters.soldOnly ? 'HAVING sum(units_sold) > 0' : '';
       const ordering = sortOrders.get(filters.order) ?? sortOrders.get('relevancia');
       const { rows } = await db.query(`
         WITH matches AS (
@@ -53,7 +63,9 @@ export function catalogRepository(db) {
             AND ($6::int IS NULL OR current_price_cents >= $6)
             AND ($7::int IS NULL OR current_price_cents <= $7)
             AND (NOT $8::boolean OR available) AND (NOT $9::boolean OR sale_price_cents IS NOT NULL)
+            ${extra.join(' ')}
           GROUP BY product_id, slug, product_name, category_name, brand_name, published_at
+          ${having}
         ), page AS (
           SELECT * FROM matches ORDER BY ${ordering} LIMIT $10 OFFSET $11
         )
@@ -96,19 +108,26 @@ export function catalogRepository(db) {
       const bySlug = new Map(rows.map((r) => [r.slug, r]));
       return list.map((s) => bySlug.get(s)).filter(Boolean);
     },
-    async facets() {
+    /** Opções de filtro. Com departamento (migração 020), só as do departamento (ex.: numerações de chuteira). */
+    async facets(department = '', collection = '') {
+      const args = [];
+      const conds = [];
+      if (department) { args.push(department); conds.push(`category_slug IN (SELECT slug FROM sports.categories WHERE department = $${args.length})`); }
+      if (collection) { args.push(collection); conds.push(`product_id IN (SELECT product_id FROM sports.public_collection_products WHERE collection_slug = $${args.length})`); }
+      const scope = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
+      const and = scope ? scope + ' AND' : 'WHERE';
       const { rows } = await db.query(`
       SELECT
-        coalesce((SELECT json_agg(f ORDER BY f.name) FROM (SELECT DISTINCT category_slug AS slug, category_name AS name FROM sports.catalog_items) f), '[]'::json) AS categories,
-        coalesce((SELECT json_agg(f ORDER BY f.name) FROM (SELECT DISTINCT brand_slug AS slug, brand_name AS name FROM sports.catalog_items WHERE brand_slug IS NOT NULL) f), '[]'::json) AS brands,
-        coalesce((SELECT json_agg(f.size_label ORDER BY length(f.size_label), f.size_label) FROM (SELECT DISTINCT size_label FROM sports.catalog_items) f), '[]'::json) AS sizes,
-        coalesce((SELECT json_agg(f.pitch ORDER BY f.pitch) FROM (SELECT DISTINCT pitch FROM sports.catalog_items WHERE nullif(pitch, '') IS NOT NULL) f), '[]'::json) AS pitches
-      `);
+        coalesce((SELECT json_agg(f ORDER BY f.name) FROM (SELECT DISTINCT category_slug AS slug, category_name AS name FROM sports.catalog_items ${scope}) f), '[]'::json) AS categories,
+        coalesce((SELECT json_agg(f ORDER BY f.name) FROM (SELECT DISTINCT brand_slug AS slug, brand_name AS name FROM sports.catalog_items ${and} brand_slug IS NOT NULL) f), '[]'::json) AS brands,
+        coalesce((SELECT json_agg(f.size_label ORDER BY length(f.size_label), f.size_label) FROM (SELECT DISTINCT size_label FROM sports.catalog_items ${scope}) f), '[]'::json) AS sizes,
+        coalesce((SELECT json_agg(f.pitch ORDER BY f.pitch) FROM (SELECT DISTINCT pitch FROM sports.catalog_items ${and} nullif(pitch, '') IS NOT NULL) f), '[]'::json) AS pitches
+      `, args);
       return rows[0];
     },
     async product(slug) {
       const { rows } = await db.query(`
-        SELECT product_name, slug, description, category_name, category_slug, brand_name, pitch, material, manufacturing_details,
+        SELECT product_id, product_name, slug, description, category_name, category_slug, brand_name, pitch, material, manufacturing_details,
           json_agg(json_build_object('size', size_label, 'color', color_label, 'price', price_cents,
             'sale', sale_price_cents, 'available', available) ORDER BY length(size_label), size_label, color_label) AS variants,
           coalesce((SELECT json_agg(i ORDER BY i.position) FROM (

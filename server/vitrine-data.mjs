@@ -28,17 +28,37 @@ export const isLive = (b, now = Date.now()) => (!b.starts_at || Date.parse(b.sta
  */
 export const HOME_SECTIONS = [
   ['beneficios', 'Barra de benefícios'],
-  ['categorias', 'Escolha seu campo (categorias)'],
-  ['destaques', 'Seleção da loja'],
+  ['categorias', 'Compre por modalidade (categorias)'],
+  ['destaques', 'Chuteiras em destaque'],
+  ['premium', 'Chuteiras Premium'],
   ['ofertas', 'Ofertas'],
+  ['promocoes-especiais', 'Promoções especiais (brindes e descontos)'],
   ['mais-vendidos', 'Mais vendidos'],
   ['novidades', 'Novidades'],
+  ['bolas-acessorios', 'Bolas e acessórios'],
   ['promo', 'Banners promocionais'],
   ['editorial', 'Para cada jogo, uma escolha (editorial)'],
   ['avaliacoes', 'Avaliações de clientes'],
   ['confianca', 'Compra segura e políticas'],
   ['chamada', 'Chamada final para compra'],
 ];
+
+/**
+ * Seções novas entram logo depois da seção que as precede na ordem padrão (ex.: "Chuteiras Premium" depois
+ * de "Chuteiras em destaque"), respeitando a ordem que o painel já publicou. Elas não aparecem quando vazias.
+ */
+export function addMissingSections(sections) {
+  HOME_SECTIONS.forEach(([id], i) => {
+    if (sections.some((s) => s.id === id)) return;
+    let at = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const k = sections.findIndex((s) => s.id === HOME_SECTIONS[j][0]);
+      if (k >= 0) { at = k + 1; break; }
+    }
+    sections.splice(at, 0, { id, active: true });
+  });
+  return sections;
+}
 
 /** Configuração padrão: o que a loja mostra antes de alguém editar a página inicial. */
 export const defaultHome = () => ({
@@ -86,7 +106,7 @@ export function normalizeHome(raw) {
   for (const c of d.categories) if (!cats.some((x) => x.slug === c.slug)) cats.push(c);
   const ids = new Set(HOME_SECTIONS.map(([id]) => id));
   const sections = Array.isArray(raw.sections) ? raw.sections.filter((s) => ids.has(s?.id)).map((s) => ({ id: s.id, active: bool(s.active) })) : [];
-  for (const s of d.sections) if (!sections.some((x) => x.id === s.id)) sections.push(s);
+  addMissingSections(sections);
   return {
     topbar: { active: bool(raw.topbar?.active, d.topbar.active), text: str(raw.topbar?.text, 120), href: raw.topbar?.href ? safeHref(raw.topbar.href, '') : '' },
     banners: banners.length ? banners : d.banners,
