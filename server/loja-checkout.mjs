@@ -684,7 +684,9 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       } else if (pending && o.pay.pix_code) {
         main = '<div class="pix-box"><h2>Pague com Pix</h2><p>Abra o app do seu banco, escolha Pix e leia o QR Code ou use o código copia e cola.</p>' +
           (o.pay.pix_qr_data_uri?.startsWith('data:image/png;base64,') ? `<img class="pix-qr" src="${esc(o.pay.pix_qr_data_uri)}" alt="QR Code Pix do pedido ${esc(o.order_number)}" width="240" height="240">` : '') +
-          `<label>Pix copia e cola<textarea readonly rows="4">${esc(o.pay.pix_code)}</textarea></label>` +
+          `<label>Pix copia e cola<textarea id="pix-code" readonly rows="4">${esc(o.pay.pix_code)}</textarea></label>` +
+          // O botão só aparece com JavaScript (ui.js); sem ele o código continua selecionável no campo.
+          `<button type="button" class="button button--primary button--lg pix-copy" data-copy-pix aria-controls="pix-code" hidden>${icon('check', 18)} <span data-copy-label>Copiar código Pix</span></button>` +
           `<p class="muted">Válido até ${esc(new Date(o.pay.expires_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}. Esta página se atualiza sozinha.</p>` +
           `<meta http-equiv="refresh" content="15"><p><a class="button button--ghost" href="/pedido/${esc(o.id)}">Já paguei — atualizar</a></p></div>`;
       } else if (pending) {

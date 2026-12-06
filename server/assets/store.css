@@ -667,6 +667,9 @@ p { margin: 0 0 .75em; }
 .pix-box--ok { border: 2px solid var(--green); background: #F1FAF4; }
 .pix-box label { display: grid; gap: 6px; width: 100%; font-weight: 700; font-size: .86rem; }
 .pix-box textarea { font-family: ui-monospace, Consolas, monospace; font-size: .8rem; }
+.pix-copy { width: 100%; justify-content: center; }
+.pix-copy.is-copied { background: var(--green); border-color: var(--green); }
+.pay-chip--card svg { color: var(--ink); }
 .pix-qr { width: 240px; height: 240px; border-radius: var(--r-md); border: 1px solid var(--line); image-rendering: pixelated; }
 
 /* ---------------------------------------------------------------- páginas, guia, rastreio */
@@ -709,6 +712,8 @@ p { margin: 0 0 .75em; }
 .whatsapp { position: fixed; right: 18px; bottom: 18px; z-index: 44; display: inline-flex; align-items: center; gap: 8px; padding: 13px 18px; border-radius: 999px; background: #1EBE5A; color: var(--white); font-weight: 700; text-decoration: none; box-shadow: var(--shadow-md); transition: transform .2s var(--ease); }
 .whatsapp:hover { transform: translateY(-2px); }
 .page-product .whatsapp { bottom: 90px; }
+/* Na página de pagamento o botão flutuante cobria campos do cartão no celular. */
+body:has(.card-box) .whatsapp { display: none; }
 .toast { position: fixed; left: 50%; top: calc(var(--head-h) + 14px); z-index: 70; transform: translateX(-50%); min-width: 260px; max-width: 92vw; padding: 14px 18px; border-radius: var(--r-md); background: var(--ink); color: var(--white); font-weight: 600; box-shadow: var(--shadow-lg); border-left: 4px solid var(--blue); animation: rise .3s var(--ease); }
 .consent { position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 80; }
 .consent-card { max-width: 920px; margin: auto; display: grid; grid-template-columns: 1fr auto; gap: 18px; align-items: center; padding: 20px 22px; border-radius: var(--r-lg); background: var(--white); border: 1px solid var(--line); box-shadow: var(--shadow-lg); }

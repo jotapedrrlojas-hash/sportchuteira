@@ -5,6 +5,7 @@
  * configuração padrão, não mostra avaliações e não aplica promoções — nunca quebra a página.
  */
 import { categoryGuide } from './store-markup.mjs';
+import { cardPayments } from './store-config.mjs';
 
 const KEY = /^[A-Za-z0-9][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*){0,3}$/;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -62,7 +63,7 @@ export function addMissingSections(sections) {
 
 /** Configuração padrão: o que a loja mostra antes de alguém editar a página inicial. */
 export const defaultHome = () => ({
-  topbar: { active: true, text: 'Frete grátis para todo o Brasil · Pagamento via Pix', href: '/entrega' },
+  topbar: { active: true, text: 'Frete grátis para todo o Brasil · ' + (cardPayments ? 'Pix ou cartão de crédito' : 'Pagamento via Pix'), href: '/entrega' },
   banners: [{
     active: true,
     eyebrow: 'Coleção de campo, society e futsal',

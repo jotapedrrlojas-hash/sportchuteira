@@ -110,7 +110,7 @@ function result({ o, history, shipment, events }) {
     return head + `<div class="notice"><strong>${o.status === 'cancelled' ? 'Pedido cancelado' : 'Pedido reembolsado'}</strong><p>Se tiver dúvidas, fale com o atendimento informando o número do pedido.</p></div>`;
   }
   if (o.status === 'awaiting_payment') {
-    return head + '<div class="notice"><strong>Aguardando pagamento</strong><p>O pedido segue para preparação assim que o Pix for confirmado. Se o Pix expirou, você pode refazer o pedido pela página da compra.</p></div>';
+    return head + '<div class="notice"><strong>Aguardando pagamento</strong><p>O pedido segue para preparação assim que o pagamento for confirmado. Se o prazo para pagar terminou, você pode refazer o pedido pela página da compra.</p></div>';
   }
   const steps = trackingSteps({ createdAt: o.created_at, history, shipment, events });
   const current = [...steps].reverse().find((s) => s.done);

@@ -25,7 +25,7 @@ test('session params: Checkout Studio fields exactly, one BRL line with the orde
   const { mode, return_url, line_items, client_reference_id, metadata, payment_intent_data, customer_email, expires_at, ...fixed } = p;
   assert.deepEqual(fixed, {
     ui_mode: 'form', billing_address_collection: 'auto', phone_number_collection: { enabled: false }, automatic_tax: { enabled: false },
-    submit_type: 'auto', name_collection: { individual: { enabled: true } }, integration_identifier: 'custom_embedded_web_0002',
+    submit_type: 'auto', name_collection: { individual: { enabled: true } }, integration_identifier: 'custom_embedded_web_0002', locale: 'pt-BR',
   });
   assert.equal(mode, 'payment');
   assert.equal(return_url, `${origin}/pedido/${order.id}?session_id={CHECKOUT_SESSION_ID}`);
