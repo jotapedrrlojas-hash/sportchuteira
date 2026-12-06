@@ -37,7 +37,9 @@ async function enviarFoto(pasta, arquivo) {
   const nome = pasta + '/' + new Date().toISOString().slice(0, 10) + '-' + crypto.randomUUID().slice(0, 8) + '.' + tipos[arquivo.type];
   const res = await fetch(endpoint + '/storage/v1/object/produtos/' + nome, { method: 'POST', headers: { apikey: key, Authorization: 'Bearer ' + token, 'Content-Type': arquivo.type, 'x-upsert': 'false' }, body: arquivo, signal: AbortSignal.timeout(60000) })
     .catch(() => { throw Error('Sem conexão para enviar a imagem.'); });
-  if (!res.ok) throw Error(res.status === 403 || res.status === 401 ? 'Sem permissão para enviar imagens (confira a migração 017 no banco).' : res.status === 501 ? 'Envio de imagens indisponível neste ambiente.' : 'Não foi possível enviar a imagem.');
+  // O Storage do Supabase responde 400 com { statusCode: "403" } quando a regra de upload recusa o envio.
+  const negado = res.status === 403 || res.status === 401 || (res.status === 400 && /"statusCode"\s*:\s*"40[13]"|row-level security/i.test(await res.clone().text().catch(() => '')));
+  if (!res.ok) throw Error(negado ? 'Sem permissão para enviar imagens (rode a migração 022 no SQL Editor do Supabase).' : res.status === 501 ? 'Envio de imagens indisponível neste ambiente.' : 'Não foi possível enviar a imagem.');
   return nome;
 }
 
