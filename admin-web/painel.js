@@ -46,6 +46,8 @@ async function show(next){
   if(next==='resumo'){
     data.agrupamento=periodo.agrupamento||'day';
     data.relatorio=await request('/rest/v1/rpc/sc_relatorio',{inicio:data.inicio,fim:data.fim,agrupamento:data.agrupamento});
+    // Pendências (migração 016). Sem ela, o resumo segue funcionando sem este bloco.
+    data.pendencias=await request('/rest/v1/rpc/sc_pendencias',{}).catch(()=>null);
   }
   if(serial!==sequence||!token)return;
   if(next==='produtos'){produtos(box,data,esc,bindSave,role,paging,produtoBusca,val=>{produtoBusca=val;page=0;show(next).catch(fail)});return}
@@ -93,7 +95,8 @@ async function show(next){
 function fail(e){message(e.message||'Falha de conexão.')}
 function bindSave(form,acao,initial,extra=false){form.onsubmit=async e=>{e.preventDefault();const b=form.querySelector('button');b.disabled=true;try{const dados={...initial,...Object.fromEntries(new FormData(form))};if(acao==='acesso_usuario')dados.ativo=dados.ativo==='true';await (extra?operacao:rpc)(acao,dados);await show(view);message('Alteração salva.')}catch(e){fail(e)}finally{b.disabled=false}}}
 el('abas').onclick=e=>{if(e.target.dataset.view){page=0;show(e.target.dataset.view).catch(fail)}};
-el('conteudo').onclick=e=>{if(e.target.dataset.page){page+=Number(e.target.dataset.page);show(view).catch(fail)}};
+el('conteudo').onclick=e=>{if(e.target.dataset.page){page+=Number(e.target.dataset.page);show(view).catch(fail)}
+  const ir=e.target.closest('[data-ir]');if(ir){page=0;if(ir.dataset.ir==='pedidos')pedidosFiltro=ir.dataset.estado?{estado:ir.dataset.estado}:{};show(ir.dataset.ir).catch(fail)}};
 el('entrar').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector('button');b.disabled=true;message('');try{const data=await request('/auth/v1/token?grant_type=password',{email:f.email.value.trim(),password:f.senha.value});token=data.access_token;f.reset();await openPanel();sessionStorage.setItem('sc.admin.session',token)}catch(e){clearSession();fail(e)}finally{b.disabled=false}};
 el('sair').onclick=async()=>{try{await request('/auth/v1/logout?scope=local',{})}catch{}finally{clearSession();message('Sessão encerrada.')}};
 if(token)openPanel().catch(e=>{clearSession();fail(e)});

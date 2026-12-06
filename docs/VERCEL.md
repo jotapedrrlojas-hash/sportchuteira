@@ -60,3 +60,7 @@ Como funciona: preços e frete são recalculados no servidor; o pedido é criado
 - Criar e desativar no painel: **Marketing → Cupons** (perfis superadmin, administrador da loja, gerente e marketing). Nenhum cupom vem criado.
 - Regras: desconto só sobre os produtos (frete não muda); percentual de 1% a 90%; valor fixo exige pedido mínimo maior que o desconto; limite de usos conta pedidos não cancelados (Pix expirado devolve o uso).
 - O banco recalcula e confere o cupom ao criar o pedido, antes do Pix. O valor enviado ao gateway já vem com desconto.
+
+## Visão geral do painel
+- **Uma vez**, no Supabase → SQL Editor: rodar `db/migrations/016_visao_geral.sql` (cria `sc_pendencias`, só leitura). Sem isso, a visão geral continua igual, sem o bloco "Precisa de atenção agora".
+- Mostra, com dados reais: pedidos pagos para preparar (e há quanto tempo o mais antigo espera), em preparação, em transporte, Pix válidos aguardando, pagamentos marcados para conferência, chamados abertos, SKUs esgotados, conversão de Pix em 7 dias e os últimos pagamentos.

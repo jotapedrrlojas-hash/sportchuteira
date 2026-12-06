@@ -36,3 +36,26 @@ export function atalhos(form,filtrar,referencia,agrupamento){
  }
  form.agrupamento.value=agrupamento;
 }
+const quando=v=>v?new Date(v).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'}):'—';
+const espera=v=>{if(!v)return '';const h=Math.floor((Date.now()-new Date(v))/3600000);return h<1?'pago há menos de 1 h':h<48?'mais antigo pago há '+h+' h':'mais antigo pago há '+Math.floor(h/24)+' dias'};
+/** Bloco "Precisa de atenção": números do banco agora (não do período), com atalho para a tela certa. */
+export function pendencias(box,p,esc,access){
+ const pode=v=>access.includes(v);
+ const itens=[
+  ['Pagos para preparar',p.a_preparar,espera(p.a_preparar_desde),pode('pedidos')&&{ir:'pedidos',estado:'confirmed'},p.a_preparar>0],
+  ['Em preparação (registrar envio)',p.em_preparacao,'',pode('pedidos')&&{ir:'pedidos',estado:'preparing'},p.em_preparacao>0],
+  ['Em transporte',p.em_transporte,'',pode('pedidos')&&{ir:'pedidos',estado:'shipped'},false],
+  ['Pix aguardando pagamento',p.aguardando_pix,'cobranças ainda válidas',pode('pedidos')&&{ir:'pedidos',estado:'awaiting_payment'},false],
+  ['Pagamentos para conferir',p.pagamentos_revisar,'últimos 30 dias',pode('financeiro')&&{ir:'financeiro'},p.pagamentos_revisar>0],
+  ['Chamados em aberto',p.chamados_abertos,'',pode('chamados')&&{ir:'chamados'},p.chamados_abertos>0],
+  ['SKUs esgotados',p.skus_esgotados,'publicados, sem estoque',pode('estoque')&&{ir:'estoque'},p.skus_esgotados>0],
+ ];
+ const sec=document.createElement('section');sec.className='pendencias';
+ sec.innerHTML='<h3>Precisa de atenção agora</h3><div class="cards-pendencias">'+itens.map(([t,n,nota,link,alerta])=>
+  '<article'+(alerta?' class="alerta"':'')+'><span>'+esc(t)+'</span><strong>'+esc(n)+'</strong>'+(nota?'<small>'+esc(nota)+'</small>':'')+
+  (link?'<button class="secondary" data-ir="'+esc(link.ir)+'"'+(link.estado?' data-estado="'+esc(link.estado)+'"':'')+'>Abrir</button>':'')+'</article>').join('')+'</div>'+
+  '<p>Pix nos últimos 7 dias: '+esc(p.pix_7d.gerados)+' gerado(s), '+esc(p.pix_7d.pagos)+' pago(s)'+(p.pix_7d.gerados?' ('+Math.round(100*p.pix_7d.pagos/p.pix_7d.gerados)+'%)':'')+'.</p>'+
+  '<div class="panel"><h3>Últimos pagamentos confirmados</h3>'+(p.ultimos_pagos.length?'<div class="tabela" tabindex="0"><table><thead><tr><th>Pedido</th><th>Valor</th><th>Cupom</th><th>Situação</th><th>Gateway</th><th>Pago em</th></tr></thead><tbody>'+
+  p.ultimos_pagos.map(r=>'<tr><td>'+esc(r.numero)+'</td><td>'+moeda(r.centavos)+'</td><td>'+(r.desconto?'− '+moeda(r.desconto):'—')+'</td><td>'+esc(estados[r.status]||r.status)+'</td><td>'+esc(r.gateway==='omegapay'?'OmegaPay':r.gateway==='paradise'?'Paradise':r.gateway)+'</td><td>'+esc(quando(r.pago))+'</td></tr>').join('')+'</tbody></table></div>':'<p>Nenhum pagamento confirmado ainda.</p>')+'</div>';
+ box.querySelector('h2').after(sec);
+}

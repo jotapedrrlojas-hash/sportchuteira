@@ -1,4 +1,4 @@
-import {relatorio,atalhos} from './relatorios.js';
+import {relatorio,atalhos,pendencias} from './relatorios.js';
 export const secoes = {
  resumo:'Visão geral', pedidos:'Pedidos', historico:'Histórico dos pedidos', catalogo:'Produtos e SKUs',
  estoque:'Saldos de estoque', movimentos:'Movimentações', clientes:'Clientes', entregas:'Entregas',
@@ -19,7 +19,8 @@ function formatar(chave,valor){
 export function desenharGestao({box,view,data,esc,bindSave,paging,access,filtrar}){
  box.innerHTML='<h2>'+secoes[view]+'</h2>';
  if(view==='resumo'){
-  box.insertAdjacentHTML('beforeend','<form class="periodo"><label>De<input name="inicio" type="date" required></label><label>Até<input name="fim" type="date" required></label><label>Agrupar por<select name="agrupamento"><option value="day">Dia</option><option value="week">Semana</option><option value="month">Mês</option></select></label><button>Aplicar período</button></form><div class="metricas"></div>');
+  if(data.pendencias)pendencias(box,data.pendencias,esc,access);
+  box.insertAdjacentHTML('beforeend','<h3>Resultados do período</h3><form class="periodo"><label>De<input name="inicio" type="date" required></label><label>Até<input name="fim" type="date" required></label><label>Agrupar por<select name="agrupamento"><option value="day">Dia</option><option value="week">Semana</option><option value="month">Mês</option></select></label><button>Aplicar período</button></form><div class="metricas"></div>');
   const f=box.querySelector('form');f.inicio.value=data.inicio;f.fim.value=data.fim;
   f.onsubmit=e=>{e.preventDefault();filtrar(Object.fromEntries(new FormData(f)))};
   for(const [titulo,valor] of [['Pedidos criados',data.pedidos],['Pedidos com pagamento recebido',data.pagos],['Recebido no período',moeda(data.recebido)]]){
