@@ -153,6 +153,10 @@ export function parseBuyer(body = {}) {
   return { buyer: b, errors };
 }
 
+// Faixa de transportadora no passo "Entrega" do checkout (logo oficial dos Correios em /assets/correios.webp).
+const correiosMark = '<img class="carrier-logo" src="/assets/correios.webp" width="70" height="48" alt="Correios" decoding="async">';
+const carrierNote = `<div class="carrier-note">${correiosMark}<p><strong>Frete grátis para todo o Brasil</strong><span>Frete expresso com rastreio para todo o Brasil.</span></p></div>`;
+
 /**
  * @param {object} o
  * @param o.db           pg.Pool (ou PGlite nos testes)
@@ -464,7 +468,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         field('bairro', 'Bairro', buyer, 'required maxlength="80"') +
         field('cidade', 'Cidade', buyer, 'required maxlength="80" autocomplete="address-level2"') +
         `<label>Estado<select name="uf" required><option value="">Escolha</option>${UFS.map((u) => `<option${buyer.uf === u ? ' selected' : ''}>${u}</option>`).join('')}</select></label></fieldset>` +
-        '<fieldset class="shipping-choice"><legend><span class="step-n">3</span>Entrega</legend>' + shipping.map((o) =>
+        '<fieldset class="shipping-choice"><legend><span class="step-n">3</span>Entrega</legend>' + carrierNote + shipping.map((o) =>
           `<label class="check"><input type="radio" name="frete" value="${esc(o.id)}" data-cents="${o.cents}" data-name="${esc(o.name)}"${(buyer.frete ?? shipping[0].id) === o.id ? ' checked' : ''} required><span><strong>${esc(o.name)}</strong> — ${esc(price(o.cents))} · entrega em até ${o.days} dias<br><small>Total: ${esc(brl(subtotal - discount + o.cents))}</small></span></label>`).join('') + '</fieldset>' +
         (couponsOn ? couponField(coupon) : '') +
         (card

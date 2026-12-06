@@ -162,3 +162,30 @@ test('banners: schedule window, internal name and image-only mode survive normal
   assert.equal(isLive(futuro, Date.parse('2027-01-02T00:00:00Z')), true);
   assert.equal(isLive(vencido, Date.parse('2026-12-04T00:00:00Z')), true);
 });
+
+test('home: section texts, category order, card text and panel cover come from the published config', async (t) => {
+  const { db } = await setup(t);
+  const h = normalizeHome({
+    sections: [{ id: 'destaques', active: true, kicker: '  Escolha da semana ', title: 'Os mais pedidos do mês', text: 'x'.repeat(400) }, { id: 'categorias', active: true, title: 'Escolha seu terreno de jogo' }],
+    categories: [{ slug: 'futsal', active: true, text: 'Quadra lisa' }, { slug: 'campo', active: true, image_key: 'banners/capa-campo.webp' }],
+  });
+  const destaques = h.sections.find((s) => s.id === 'destaques');
+  assert.equal(destaques.kicker, 'Escolha da semana');
+  assert.equal(destaques.text.length, 280);
+  assert.deepEqual(h.categories.slice(0, 2).map((c) => c.slug), ['futsal', 'campo'], 'panel order is kept');
+  assert.equal(h.categories[0].text, 'Quadra lisa');
+  assert.equal(normalizeHome({ categories: [{ slug: 'campo', image_key: '../x' }] }).categories.find((c) => c.slug === 'campo').image_key, '');
+
+  await db.query('update sports.home_settings set published = $1::jsonb', [JSON.stringify(h)]);
+  const { default: express } = await import('express');
+  const { createStorefront } = await import('../server/storefront.mjs');
+  const server = express().use(createStorefront({ db, productMediaBaseUrl: 'https://midia.example.test/produtos/' })).listen(0);
+  t.after(() => server.close());
+  const html = await (await fetch(`http://127.0.0.1:${server.address().port}/`)).text();
+  assert.match(html, /<p class="kicker">Escolha da semana<\/p><h2 id="[^"]+">Os mais pedidos do mês<\/h2><p class="sec-lede">x{280}<\/p>/);
+  assert.match(html, /Escolha seu terreno <span>de jogo<\/span>/);
+  const tiles = [...html.matchAll(/class="cat cat--([a-z-]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(tiles.slice(0, 2), ['futsal', 'campo']);
+  assert.match(html, /<small>Quadra lisa<\/small><b>Futsal<\/b>/);
+  assert.match(html, /class="cat-photo"[^>]*src="\/img\/\d+\/banners\/capa-campo\.webp"|src="\/img\/\d+\/banners\/capa-campo\.webp"[^>]*class="cat-photo"/);
+});

@@ -404,7 +404,7 @@ export const brandStatement = () => `<section class="statement"><div class="wrap
 </div></section>`;
 
 /** Benefícios reais e configurados — sem garantia extra ou prazos não confirmados. */
-export function trustGrid() {
+export function trustGrid(c = {}) {
   const items = [
     ['truck', 'Entrega para todo o Brasil', `Prazo de ${site.deliveryEstimate} após a confirmação do pagamento.`, '/entrega'],
     ['box', 'Pedido acompanhado', 'Consulte as etapas registradas do seu pedido na página de rastreio.', '/rastrear-pedido'],
@@ -412,7 +412,7 @@ export function trustGrid() {
     ['chat', 'Atendimento', `${site.support.hours}.`, '/contato'],
     ['shield', 'Compra segura', 'Preço e estoque conferidos no servidor; pagamento processado ' + (cardPayments ? 'pelo provedor Pix ou pela Stripe (cartão).' : 'pelo provedor Pix.'), '/termos'],
   ];
-  return `<section class="wrap section trust" aria-labelledby="trust-title"><div class="sec-head"><div><p class="kicker">Compre com tranquilidade</p><h2 id="trust-title">Do clique ao gramado</h2></div></div><ul class="trust-grid">${items.map(([ic, title, text, href]) =>
+  return `<section class="wrap section trust" aria-labelledby="trust-title"><div class="sec-head"><div><p class="kicker">${esc(c.kicker || 'Compre com tranquilidade')}</p><h2 id="trust-title">${esc(c.title || 'Do clique ao gramado')}</h2>${c.text ? `<p class="sec-lede">${esc(c.text)}</p>` : ''}</div></div><ul class="trust-grid">${items.map(([ic, title, text, href]) =>
     `<li><a href="${href}">${icon(ic, 24)}<b>${esc(title)}</b><span>${esc(text)}</span></a></li>`).join('')}</ul></section>`;
 }
 
