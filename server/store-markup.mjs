@@ -4,7 +4,7 @@
  * Identidade oficial: azul #086BFF · preto #101214 · branco (apoio: grafite, off-white e cinza).
  * Azul = marca e navegação. Verde #22C55E só nas ações de compra (.button--buy). O produto é o protagonista.
  */
-import { site, whatsappLink, needsConsent, hasAnalytics, analytics, shippingOptions, publicOrigin } from './store-config.mjs';
+import { site, whatsappLink, needsConsent, hasAnalytics, analytics, shippingOptions, publicOrigin, cardPayments, payMethodsText } from './store-config.mjs';
 import { IMAGE_WIDTHS, imagePath } from './imagens.mjs';
 
 const brlFormat = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -63,6 +63,7 @@ const paths = {
   user: '<circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
   minus: '<path d="M5 12h14"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  card: '<rect x="2.5" y="5.5" width="19" height="13" rx="2.2"/><path d="M2.5 10h19M6 14.8h4"/>',
   bolt: '<path d="M13 2.8 5.5 13.2h6l-1 8 7.5-10.4h-6l1-8Z"/>',
 };
 export const icon = (name, size = 20) => `<svg aria-hidden="true" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">` + (paths[name] ?? '') + '</svg>';
@@ -237,7 +238,7 @@ export function siteFooter({ preview = false, cart = true, menu = null } = {}) {
     <p class="foot-slogan">O FUTEBOL COMEÇA<br><span>NOS SEUS PÉS.</span></p>
     <ul class="foot-trust">
       <li>${icon('truck')}<span><b>${esc(shippingOptions[0]?.name ?? 'Entrega')}</b> para todo o Brasil</span></li>
-      <li>${icon('pix')}<span><b>Pagamento via Pix</b> com confirmação automática</span></li>
+      <li>${icon(cardPayments ? 'card' : 'pix')}<span><b>${cardPayments ? 'Pix ou cartão' : 'Pagamento via Pix'}</b> com confirmação automática</span></li>
       <li>${icon('swap')}<span><b>7 dias</b> para arrependimento (CDC)</span></li>
     </ul>
   </div></div>
@@ -254,7 +255,7 @@ export function siteFooter({ preview = false, cart = true, menu = null } = {}) {
     ${col('Políticas', [['/trocas-e-devolucoes', 'Trocas e devoluções'], ['/reembolso', 'Reembolso'], ['/entrega', 'Entrega e envio'], ['/privacidade', 'Privacidade'], ['/termos', 'Termos de uso'], ['/cookies', 'Cookies']])}
     <div class="footer-info">
       <strong>Pagamento</strong>
-      <p class="pay-methods"><span class="pay-chip">${icon('pix', 16)} Pix</span></p>
+      <p class="pay-methods"><span class="pay-chip">${icon('pix', 16)} Pix</span>${cardPayments ? `<span class="pay-chip pay-chip--card">${icon('card', 16)} Cartão de crédito</span>` : ''}</p>
       <p>Prazo de entrega: ${esc(site.deliveryEstimate)} após a confirmação do pagamento.</p>
       <p>${esc(site.support.hours)}.</p>
       ${preview ? '<details class="local-stats"><summary>Preferências de medição</summary><label><input type="checkbox" data-local-stats> Permitir contagem de navegação neste navegador</label><p>Guarda somente totais por ação neste dispositivo. Desmarque para apagar.</p></details>' : ''}
@@ -378,7 +379,7 @@ export function benefitsBar() {
   const items = [
     ['truck', free ? `${free.name} para todo o Brasil` : 'Entrega para todo o Brasil', free ? `Entrega em até ${free.days} dias após o pagamento` : `Prazo de ${site.deliveryEstimate}`, '/entrega'],
     ['box', 'Entrega acompanhada', 'Consulte cada etapa do pedido', '/rastrear-pedido'],
-    ['lock', 'Compra segura', 'Pix com confirmação automática do banco', '/termos'],
+    ['lock', 'Compra segura', cardPayments ? 'Pix ou cartão, com confirmação automática' : 'Pix com confirmação automática do banco', '/termos'],
     ['swap', 'Trocas e devoluções', '7 dias de arrependimento, conforme o CDC', '/trocas-e-devolucoes'],
     ['chat', 'Atendimento', site.support.hours, '/contato'],
   ];
@@ -409,7 +410,7 @@ export function trustGrid() {
     ['box', 'Pedido acompanhado', 'Consulte as etapas registradas do seu pedido na página de rastreio.', '/rastrear-pedido'],
     ['swap', 'Trocas e devoluções', 'Arrependimento em até 7 dias do recebimento, conforme o CDC.', '/trocas-e-devolucoes'],
     ['chat', 'Atendimento', `${site.support.hours}.`, '/contato'],
-    ['shield', 'Compra segura', 'Preço e estoque conferidos no servidor; pagamento processado pelo provedor Pix.', '/termos'],
+    ['shield', 'Compra segura', 'Preço e estoque conferidos no servidor; pagamento processado ' + (cardPayments ? 'pelo provedor Pix ou pela Stripe (cartão).' : 'pelo provedor Pix.'), '/termos'],
   ];
   return `<section class="wrap section trust" aria-labelledby="trust-title"><div class="sec-head"><div><p class="kicker">Compre com tranquilidade</p><h2 id="trust-title">Do clique ao gramado</h2></div></div><ul class="trust-grid">${items.map(([ic, title, text, href]) =>
     `<li><a href="${href}">${icon(ic, 24)}<b>${esc(title)}</b><span>${esc(text)}</span></a></li>`).join('')}</ul></section>`;

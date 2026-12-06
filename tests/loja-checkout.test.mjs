@@ -295,6 +295,8 @@ test('orders up to R$ 200 go to OmegaPay; larger ones to Paradise', async (t) =>
 
   const page = await s.request(orderPath);
   assert.match(page.html, /00020126OMEGAomg1/);
+  assert.match(page.html, /<textarea id="pix-code" readonly/);
+  assert.match(page.html, /<button type="button"[^>]*data-copy-pix aria-controls="pix-code" hidden>.*Copiar código Pix/);
   assert.match(page.html, /<img class="pix-qr" src="data:image\/png;base64,/);
   const queries = () => s.omega.calls.filter((c) => c.path === '/api/v1/gateway/transactions').length;
   assert.equal(queries(), 0, 'no polling right after the charge is created');

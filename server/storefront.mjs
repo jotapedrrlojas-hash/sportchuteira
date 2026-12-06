@@ -8,7 +8,7 @@ import {
   categoryGuide, categoryLink, categoryStory, route, categorySample, inlineScriptHashes, trustGrid, benefitsBar, topBar,
   withSeo, siteJsonLd, productJsonLd, robotsTxt, sitemapXml, staticSitemapPaths,
 } from './store-markup.mjs';
-import { shippingOptions, site, needsConsent, hasAnalytics, analytics, rastrocode, whatsappLink, publicOrigin } from './store-config.mjs';
+import { shippingOptions, site, needsConsent, hasAnalytics, analytics, rastrocode, whatsappLink, publicOrigin, cardPayments, payMethodsText } from './store-config.mjs';
 import { registerStorePages, storePageSlugs } from './store-pages.mjs';
 import { cartItemCount } from './loja-checkout.mjs';
 import { createPublicTracking } from './rastreio-publico.mjs';
@@ -169,7 +169,7 @@ function reviewsSection(data) {
 function finalCall() {
   return '<section class="final-call" aria-labelledby="final-title"><div class="wrap final-call-inner"><div>' +
     '<p class="kicker">Pronto para jogar?</p><h2 id="final-title" class="display">ESCOLHA A SUA<br><span>E ENTRE EM CAMPO.</span></h2>' +
-    `<p>${esc(site.slogan)} Numeração do 32 ao 46, pagamento via Pix e 7 dias para arrependimento.</p></div>` +
+    `<p>${esc(site.slogan)} Numeração do 32 ao 46, pagamento via ${payMethodsText} e 7 dias para arrependimento.</p></div>` +
     '<nav class="final-links" aria-label="Comprar por modalidade">' + categoryGuide.map(([slug, name]) => `<a href="${categoryLink(slug)}">${esc(name)} ${icon('arrow', 18)}</a>`).join('') +
     `<a class="button button--primary button--lg" href="/catalogo">Ver todas as chuteiras ${icon('arrow')}</a></nav></div></section>`;
 }
@@ -275,7 +275,7 @@ function catalogView(f, menu, collection) {
     : footwear ? [['', 'Todas'], ...categoryGuide.map(([slug, name]) => [slug, name])] : [];
   const lede = collection?.description || (story ? story.text
     : catName ? `${catName}: modelos reais com tamanhos e estoque conferidos por item.`
-      : f.department && !footwear ? `${deptName} com estoque real por item e pagamento via Pix.`
+      : f.department && !footwear ? `${deptName} com estoque real por item e pagamento via ${payMethodsText}.`
         : 'Campo, society, futsal e trava mista. Numeração do 32 ao 46 e disponibilidade real por tamanho.');
   const seoTitle = collection ? collection.name
     : f.category ? (footwear && story ? `Chuteiras de ${catName.toLowerCase()}` : catName)
@@ -311,7 +311,7 @@ function catalog(f, data, meta, base, ui = {}, { ratings = {}, promos = {}, tags
   return layout({ cart: ui.cart, topbar, menu: ui.menu,
     title: view.seoTitle,
     description: collection ? `${collection.name}: ${collection.description || 'seleção da SportsChuteiras'}`.slice(0, 160)
-      : story ? `Chuteiras de ${story.title.toLowerCase()} para ${story.surface.toLowerCase()}. ${story.text}` : view.footwear ? 'Chuteiras de campo, society, futsal e trava mista com filtros por marca, numeração e preço.' : `${title} na SportsChuteiras, com estoque real e pagamento via Pix.`,
+      : story ? `Chuteiras de ${story.title.toLowerCase()} para ${story.surface.toLowerCase()}. ${story.text}` : view.footwear ? 'Chuteiras de campo, society, futsal e trava mista com filtros por marca, numeração e preço.' : `${title} na SportsChuteiras, com estoque real e pagamento via ${payMethodsText}.`,
     active: activeNav,
     bodyClass: 'page-catalog' + (premium ? ' page-premium' : ''),
     analyticsEvent: f.q ? { name: 'search', payload: { search_term: f.q, results: data.total } } : null,
@@ -383,7 +383,9 @@ function buyForm(p, variants, ui) {
 function deliveryBox() {
   return '<section class="pdp-facts" aria-labelledby="facts-title"><h2 id="facts-title" class="visually-hidden">Entrega, pagamento e trocas</h2><ul class="pdp-perks">' +
     shippingOptions.map((o) => `<li>${icon(o.cents ? 'bolt' : 'truck')}<span><b>${/frete/i.test(o.name) ? '' : 'Frete: '}${esc(o.name)}${o.cents ? ' · ' + esc(brl(o.cents)) : ''}</b>Prazo estimado: até ${o.days} dias após a confirmação do pagamento, para todo o Brasil</span></li>`).join('') +
-    `<li>${icon('pix')}<span><b>Forma de pagamento: Pix</b>Aprovação automática pelo banco; o pedido segue para separação. <a href="/termos">Como funciona</a></span></li>` +
+    (cardPayments
+      ? `<li>${icon('card')}<span><b>Formas de pagamento: Pix ou cartão de crédito</b>Confirmação automática; o pedido segue para separação. <a href="/termos">Como funciona</a></span></li>`
+      : `<li>${icon('pix')}<span><b>Forma de pagamento: Pix</b>Aprovação automática pelo banco; o pedido segue para separação. <a href="/termos">Como funciona</a></span></li>`) +
     `<li>${icon('swap')}<span><b>Trocas e devoluções</b>7 dias de arrependimento após o recebimento (CDC). <a href="/trocas-e-devolucoes">Ver política</a></span></li>` +
     `<li>${icon('chat')}<span><b>Atendimento</b>${esc(site.support.hours)}. <a href="/contato">Falar com a loja</a></span></li></ul></section>`;
 }
@@ -462,7 +464,7 @@ function product(p, base, ui = {}, related = [], { reviews = null, promo = null,
   const priceBlock = `<div class="pdp-price${off ? ' is-sale' : ''}">${off ? `<p class="was"><span>De <del>${esc(brl(list))}</del></span><span class="badge badge--sale">−${off}%</span></p>` : ''}` +
     `<p class="big-price">${lowest == null ? '' : (off ? '<small>por </small>' : prices.every((x) => x === prices[0]) ? '' : '<small>a partir de </small>') + esc(brl(lowest))}</p>` +
     (off ? `<p class="save-line">${icon('tag', 16)} Você economiza <b>${esc(brl(savings(list, lowest)))}</b> (${off}% de desconto)</p>` : '') +
-    `<p class="pay-line">${icon('pix', 16)} Pagamento via Pix, com aprovação automática</p>` +
+    `<p class="pay-line">${icon('pix', 16)} ${cardPayments ? `Pix ou ${icon('card', 16)} cartão de crédito, com aprovação automática` : 'Pagamento via Pix, com aprovação automática'}</p>` +
     (ends ? `<p class="promo-ends" data-ends="${esc(ends.toISOString())}">${icon('clock', 16)} ${esc(promo.name)}: termina em <b data-countdown>${esc(ends.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}</b></p>` : '') + '</div>';
   const thumbs = gallery.length > 1 ? `<div class="thumbs" role="list">${gallery.map((photo, i) => `<button type="button" role="listitem" class="thumb${i === 0 ? ' is-on' : ''}" data-thumb="${i}" aria-label="Ver foto ${i + 1}">${imageFor({ ...photo, alt_text: '' }, base, { sizes: '96px' })}</button>`).join('')}</div>` : '';
   return layout({ cart: ui.cart, topbar, menu: ui.menu,
@@ -543,7 +545,7 @@ function compare(items, base, ui, ratings) {
     body: '<section class="wrap block compare-page"><nav class="crumb" aria-label="Você está em"><a href="/">Início</a><span>/</span><a href="/catalogo">Chuteiras</a><span>/</span><span>Comparar</span></nav>' +
       `<h1 class="page-title">Comparar chuteiras</h1>` +
       (items.length
-        ? `<p class="muted">Até ${MAX_COMPARE} modelos lado a lado. Para todos: ${esc(freight)}, pagamento via Pix e 7 dias para arrependimento.</p>` +
+        ? `<p class="muted">Até ${MAX_COMPARE} modelos lado a lado. Para todos: ${esc(freight)}, pagamento via ${payMethodsText} e 7 dias para arrependimento.</p>` +
           '<div class="cmp-scroll"><table class="cmp"><thead><tr><th scope="col"><span class="visually-hidden">Característica</span></th>' +
           items.map((p) => `<th scope="col"><a class="cmp-photo" href="${route(p.slug)}">${imageFor(p.images.find((i) => i.storage_key) ?? null, base, { sizes: '240px' })}</a>` +
             `<a class="cmp-name" href="${route(p.slug)}">${esc(p.product_name)}</a>` +

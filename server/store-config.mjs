@@ -46,6 +46,13 @@ export const analytics = {
   ga4: pixelId(process.env.GA4_MEASUREMENT_ID, /^G-[A-Z0-9]{4,20}$/),
 };
 export const hasAnalytics = Boolean(analytics.metaPixel || analytics.tiktokPixel || analytics.ga4);
+/** Cartão (Stripe) ligado: as duas chaves no formato certo e do mesmo modo (mesma regra de server/stripe-checkout.mjs). */
+export const cardPayments = (() => {
+  const sk = /^(?:sk|rk)_(test|live)_/.exec(env('STRIPE_SECRET_KEY')), pk = /^pk_(test|live)_/.exec(env('STRIPE_PUBLISHABLE_KEY'));
+  return Boolean(sk && pk && sk[1] === pk[1]);
+})();
+/** Formas de pagamento em texto corrido. */
+export const payMethodsText = cardPayments ? 'Pix ou cartão de crédito' : 'Pix';
 /** O aviso só existe quando há algo não essencial para consentir. */
 export const needsConsent = consentMode === 'on' || (consentMode === 'auto' && hasAnalytics);
 

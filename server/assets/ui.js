@@ -444,4 +444,27 @@
     });
     input.addEventListener('blur', function () { setTimeout(close, 180); });
   });
+  // Pix copia e cola: copia o código com um toque (sem JavaScript o campo continua selecionável).
+  $$('[data-copy-pix]').forEach(function (btn) {
+    var field = document.getElementById(btn.getAttribute('aria-controls'));
+    if (!field) return;
+    var label = btn.querySelector('[data-copy-label]') || btn;
+    var original = label.textContent;
+    btn.hidden = false;
+    btn.addEventListener('click', function () {
+      var done = function (ok) {
+        label.textContent = ok ? 'Código copiado!' : 'Selecione e copie o código';
+        btn.classList.toggle('is-copied', ok);
+        setTimeout(function () { label.textContent = original; btn.classList.remove('is-copied'); }, 2500);
+      };
+      var fallback = function () {
+        field.focus(); field.select(); field.setSelectionRange(0, field.value.length);
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+        done(ok);
+      };
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(field.value).then(function () { done(true); }, fallback);
+      else fallback();
+    });
+  });
 })();

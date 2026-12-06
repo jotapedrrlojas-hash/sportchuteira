@@ -31,6 +31,7 @@ export function orderSessionParams({ order, items = [], email = '', origin, expi
     submit_type: 'auto',
     name_collection: { individual: { enabled: true } },
     integration_identifier: 'custom_embedded_web_0002',
+    locale: 'pt-BR',
     mode: 'payment',
     return_url: `${origin}/pedido/${order.id}?session_id={CHECKOUT_SESSION_ID}`,
     line_items: [{

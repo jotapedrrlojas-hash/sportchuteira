@@ -7,7 +7,8 @@
   const falhar = (e) => { console.error('Stripe:', e); if (erro) erro.hidden = false; };
   if (!box || typeof Stripe !== 'function') return falhar('Stripe.js não carregou');
   try {
-    const stripe = Stripe(box.dataset.stripeKey);
+    // Formulário em português (Stripe.js e sessão com locale pt-BR).
+    const stripe = Stripe(box.dataset.stripeKey, { locale: 'pt-BR' });
     const appearance = {
       theme: 'stripe',
       labels: 'auto',
@@ -19,7 +20,8 @@
         colorPrimary: '#0570de',
         colorSuccess: '#00c853',
         colorText: '#30313d',
-        fontFamily: 'default',
+        // 'default' virava fonte serifada no Safari do iPhone; usamos a fonte do sistema, a mesma família da loja.
+        fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
         fontSizeBase: '16px',
         spacingUnit: '4px',
       },
