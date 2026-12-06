@@ -58,7 +58,7 @@ function categoryCards(products, base) {
   }).join('');
 }
 
-function home(data, base) {
+function home(data, base, picks = data.products) {
   const cards = data.products.slice(0, 4);
   const hero = cards[0];
   return layout({
@@ -82,7 +82,7 @@ function home(data, base) {
       ]) +
       '<section class="wrap section"><div class="sec-head"><div><p class="kicker">Encontre seu jogo</p><h2>Compre por tipo de chuteira</h2></div>' +
       '<a class="link" href="/catalogo">Ver catálogo</a></div>' +
-      `<div class="categories">${categoryCards(data.products, base)}</div></section>` +
+      `<div class="categories">${categoryCards(picks, base)}</div></section>` +
       '<section class="wrap section"><div class="sec-head"><div><p class="kicker">Seleção da loja</p><h2>Chuteiras em destaque</h2></div>' +
       '<a class="link" href="/catalogo?ordem=recentes">Ver todas</a></div>' +
       (cards.length
@@ -219,14 +219,21 @@ export function createStorefront({ db, productMediaBaseUrl }) {
   });
 
   router.get('/guia', async (_, r) => {
-    const data = await repo.list(parseCatalogQuery({}));
+    const picks = await categoryPicks();
     send(r, layout({
       title: 'Guia de chuteiras e tamanhos',
       description: 'Entenda a diferença entre campo, society, futsal e trava mista e saiba como medir o pé.',
-      body: guideBody(categoryCards(data.products, base)),
+      body: guideBody(categoryCards(picks, base)),
     }));
   });
-  router.get('/', async (_, r) => send(r, home(await repo.list(parseCatalogQuery({ ordem: 'recentes' })), base)));
+  // Uma consulta por categoria: a vitrine "recentes" pode trazer só uma categoria e deixar as outras sem foto.
+  const categoryPicks = async () => (await Promise.all(
+    categoryGuide.map(([slug]) => repo.list(parseCatalogQuery({ categoria: slug }))),
+  )).flatMap((d) => d.products);
+  router.get('/', async (_, r) => {
+    const [data, picks] = await Promise.all([repo.list(parseCatalogQuery({ ordem: 'recentes' })), categoryPicks()]);
+    send(r, home(data, base, picks));
+  });
   router.get('/catalogo', async (q, r) => {
     const f = parseCatalogQuery(q.query);
     const [data, meta] = await Promise.all([repo.list(f), repo.facets()]);
