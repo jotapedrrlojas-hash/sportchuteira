@@ -1,0 +1,131 @@
+/**
+ * Ambiente LOCAL de desenvolvimento e conferência visual da loja (não é usado em produção).
+ *
+ *   node scripts/dev-local.mjs          → http://127.0.0.1:3030 (loja) e http://127.0.0.1:3030/admin (painel)
+ *
+ * - Banco: PGlite em memória com TODAS as migrações de db/migrations + checkout-supabase.sql +
+ *   o catálogo real de catalogo-supabase/catalogo.sql (371 modelos). Nada é gravado no Supabase.
+ * - Fotos: lidas de catalogo-supabase/fotos e reduzidas com sharp (mesma rota /img da loja).
+ * - Pagamento: NENHUM gateway é configurado; o checkout mostra as telas, mas não gera cobrança.
+ * - Painel: os arquivos reais de admin-web, com as chamadas ao Supabase redirecionadas para este
+ *   servidor (RPCs reais executadas no PGlite como um superadministrador local). Login local:
+ *   qualquer senha com o e-mail admin@local.test. Só existe neste processo.
+ * - Conteúdo de exemplo (avaliações e uma campanha) é criado só aqui e marcado como "exemplo local".
+ */
+import express from 'express';
+import { readFile, readdir } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
+import sharp from 'sharp';
+import { createStorefront } from '../server/storefront.mjs';
+import { createLojaCheckout } from '../server/loja-checkout.mjs';
+import { IMAGE_WIDTHS, imageKey } from '../server/imagens.mjs';
+
+const root = new URL('../', import.meta.url);
+const PORT = Number(process.env.PORT) || 3030;
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+const ADMIN_EMAIL = 'admin@local.test';
+const withSamples = !process.argv.includes('--sem-exemplos');
+
+const db = new PGlite();
+await db.exec("create role anon; create role authenticated; create schema auth; create function auth.uid() returns uuid language sql as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;");
+const dir = new URL('db/migrations/', root);
+for (const nome of (await readdir(dir)).filter((s) => s.endsWith('.sql')).sort()) await db.exec(await readFile(new URL(nome, dir), 'utf8'));
+for (const extra of ['db/checkout-supabase.sql', 'catalogo-supabase/catalogo.sql']) {
+  const file = new URL(extra, root);
+  if (existsSync(file)) await db.exec(await readFile(file, 'utf8'));
+}
+const adminId = randomUUID();
+await db.query("INSERT INTO sports.admins (subject_id, role) VALUES ($1, 'superadmin')", [adminId]);
+
+if (withSamples) {
+  // Exemplos SOMENTE do ambiente local, para ver as telas preenchidas. Nunca rodar em produção.
+  const { rows } = await db.query("SELECT id, slug FROM sports.products WHERE published_at IS NOT NULL ORDER BY slug LIMIT 3");
+  const nota = 'Exemplo do ambiente local (não é avaliação real).';
+  const samples = [
+    [rows[0], 'Exemplo local A.', 5, 'Exemplo: encaixe firme', 'Texto de exemplo do ambiente local para conferir o layout das avaliações.', 'approved', true],
+    [rows[0], 'Exemplo local B.', 4, 'Exemplo: confortável', 'Outro texto de exemplo, só para visualizar a distribuição de notas.', 'approved', false],
+    [rows[1], 'Exemplo local C.', 3, '', 'Exemplo pendente de moderação no painel.', 'pending', false],
+    [rows[2], 'Exemplo local D.', 5, 'Exemplo pendente', 'Mais um exemplo pendente para a fila de moderação.', 'pending', false],
+  ];
+  for (const [p, name, rating, title, comment, status, verified] of samples) {
+    await db.query(`INSERT INTO sports.product_reviews (product_id, public_name, rating, title, comment, status, verified_purchase, source, authorization_note)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, 'admin', $8)`, [p.id, name, rating, title, comment, status, verified, nota]);
+  }
+  await db.query(`INSERT INTO sports.promotions (name, percent, starts_at, ends_at, category_slug, product_slugs, show_countdown)
+    VALUES ('Exemplo local: semana do society', 15, now() - interval '1 hour', now() + interval '3 days', 'society', '{}', true)`);
+  await db.query('SELECT sports.sync_promotions()');
+}
+
+const app = express();
+app.disable('x-powered-by');
+
+// Fotos locais com a mesma rota de redimensionamento da loja.
+const fotos = new URL('catalogo-supabase/fotos/', root);
+const cache = new Map();
+app.get('/img/:w/*key', async (req, res) => {
+  const width = Number(req.params.w);
+  const key = imageKey(req.params.key);
+  if (!IMAGE_WIDTHS.includes(width) || !key || key.includes('/')) return res.status(404).end();
+  const id = width + '/' + key;
+  try {
+    if (!cache.has(id)) cache.set(id, await sharp(await readFile(new URL(key, fotos))).resize({ width, withoutEnlargement: true }).webp({ quality: 74 }).toBuffer());
+    res.type('image/webp').set('Cache-Control', 'public, max-age=3600').send(cache.get(id));
+  } catch { res.status(404).end(); }
+});
+
+// Painel real (admin-web) apontando para este servidor.
+const adminDir = new URL('admin-web/', root);
+app.get(['/admin', '/admin/'], async (_req, res) => {
+  const html = (await readFile(new URL('index.html', adminDir), 'utf8'))
+    .replace(/connect-src [^;]+;/, "connect-src 'self';")
+    .replace('https://www.sportschuteiras.com/', ORIGIN + '/');
+  res.type('html').send(html);
+});
+app.get('/admin/conexao.js', (_req, res) => res.type('application/javascript').send(
+  `export const endpoint=${JSON.stringify(ORIGIN + '/local-supabase')};\nexport const loja=${JSON.stringify(ORIGIN)};\nexport const key="local";\n`));
+app.get('/admin/:file', async (req, res) => {
+  if (!/^[a-z-]+\.(js|css)$/.test(req.params.file)) return res.status(404).end();
+  try { res.type(req.params.file.endsWith('.css') ? 'text/css' : 'application/javascript').send(await readFile(new URL(req.params.file, adminDir), 'utf8')); }
+  catch { res.status(404).end(); }
+});
+const api = express.Router();
+api.use(express.json({ limit: '1mb' }));
+api.post('/auth/v1/token', (req, res) => {
+  if (req.body?.email !== ADMIN_EMAIL) return res.status(400).json({ message: 'Use ' + ADMIN_EMAIL });
+  res.json({ access_token: 'local-' + adminId });
+});
+api.post('/auth/v1/logout', (_req, res) => res.status(204).end());
+api.post('/rest/v1/rpc/:fn', async (req, res) => {
+  const fn = req.params.fn;
+  const token = (req.get('authorization') ?? '').replace(/^Bearer local-/, '');
+  if (!/^sc_[a-z_]+$/.test(fn) || token !== adminId) return res.status(401).json({ message: 'Sessão local inválida.' });
+  const entries = Object.entries(req.body ?? {});
+  if (!entries.every(([k]) => /^[a-z_]+$/.test(k))) return res.status(400).end();
+  const args = entries.map(([k], i) => `${k} => $${i + 1}`).join(', ');
+  const values = entries.map(([, v]) => v === null || v === undefined ? null : typeof v === 'object' ? JSON.stringify(v) : String(v));
+  try {
+    const result = await db.transaction(async (tx) => {
+      await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [adminId]);
+      await tx.query('set local role authenticated');
+      return (await tx.query(`select to_jsonb(public.${fn}(${args})) as r`, values)).rows[0].r;
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(error.code === '42501' ? 403 : 400).json({ code: error.code === 'P0001' ? 'P0001' : error.code, message: error.message });
+  }
+});
+api.post('/storage/v1/object/produtos/*name', (_req, res) => res.status(501).json({ message: 'Envio de imagens só com o Supabase real.' }));
+app.use('/local-supabase', api);
+
+let loja;
+app.use(createStorefront({
+  db, productMediaBaseUrl: 'https://fotos.local.invalid/produtos/',
+  checkout: ({ render, thumb }) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, render, thumb })),
+}));
+
+app.listen(PORT, '127.0.0.1', () => {
+  console.log(`Loja local: ${ORIGIN}  ·  Painel local: ${ORIGIN}/admin (e-mail ${ADMIN_EMAIL})`);
+  console.log('Ambiente local: banco em memória, sem gateway de pagamento, exemplos marcados como "exemplo local".');
+});

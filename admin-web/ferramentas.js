@@ -18,7 +18,7 @@ export function ferramentas(box){
 export function navegacao(nav,telas){
  nav.replaceChildren();
  const busca=document.createElement('input');busca.type='search';busca.placeholder='Buscar no menu';busca.setAttribute('aria-label','Buscar no menu administrativo');nav.append(busca);
- const grupos=[['Visão geral',['resumo']],['Vendas',['pedidos','historico','financeiro']],['Produtos e estoque',['produtos','catalogo','estoque','movimentos','importacao','arquivos']],['Clientes e pós-venda',['clientes','entregas','chamados']],['Marketing',['cupons','campanhas','ferramentas']],['Administração',['vitrine','usuarios','integracoes','saude','auditoria']]];
+ const grupos=[['Visão geral',['resumo']],['Vendas',['pedidos','historico','financeiro']],['Produtos e estoque',['produtos','catalogo','estoque','movimentos','importacao','arquivos']],['Clientes e pós-venda',['clientes','entregas','chamados']],['Loja e vitrine',['home','avaliacoes','vitrine']],['Marketing',['promocoes','cupons','campanhas','ferramentas']],['Administração',['usuarios','integracoes','saude','auditoria']]];
  const lista=new Map(telas);
  for(const [nome,itens] of grupos){
   const permitidos=itens.filter(k=>lista.has(k));if(!permitidos.length)continue;

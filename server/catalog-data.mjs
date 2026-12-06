@@ -42,7 +42,7 @@ export function catalogRepository(db) {
       const { rows } = await db.query(`
         WITH matches AS (
           SELECT product_id, slug, product_name, category_name, brand_name,
-            published_at, min(current_price_cents) AS price, bool_or(available) AS available,
+            published_at, min(current_price_cents) AS price, min(price_cents) FILTER (WHERE sale_price_cents IS NOT NULL) AS list_price, bool_or(available) AS available,
             bool_or(sale_price_cents IS NOT NULL) AS has_sale, sum(units_sold) AS sold,
             CASE WHEN $1 <> '' AND position(lower($1) in lower(product_name)) = 1 THEN 2
                  WHEN $1 <> '' AND position(lower($1) in lower(product_name)) > 0 THEN 1 ELSE 0 END AS rank
@@ -72,6 +72,29 @@ export function catalogRepository(db) {
           ) colors
         ) card), '[]'::json) AS products`, args);
       return rows[0];
+    },
+    /** Cards de produtos escolhidos (seleção da loja), na ordem pedida. Só produtos publicados. */
+    async cards(slugs) {
+      const list = [...new Set(slugs)].filter((s) => slugPattern.test(s)).slice(0, 24);
+      if (!list.length) return [];
+      const { rows } = await db.query(`
+        SELECT m.*, i.storage_key, i.alt_text, colors.color_count,
+          CASE WHEN colors.color_count = 1 THEN colors.first_label END AS color_label
+        FROM (
+          SELECT product_id, slug, product_name, category_name, brand_name, published_at,
+            min(current_price_cents) AS price, min(price_cents) FILTER (WHERE sale_price_cents IS NOT NULL) AS list_price,
+            bool_or(available) AS available, bool_or(sale_price_cents IS NOT NULL) AS has_sale, sum(units_sold) AS sold
+          FROM sports.catalog_items WHERE slug = ANY($1::text[])
+          GROUP BY product_id, slug, product_name, category_name, brand_name, published_at
+        ) m LEFT JOIN LATERAL (
+          SELECT storage_key, alt_text FROM sports.catalog_images ci WHERE ci.product_id = m.product_id ORDER BY position LIMIT 1
+        ) i ON true
+        CROSS JOIN LATERAL (
+          SELECT count(DISTINCT lower(nullif(btrim(ci.color_label), '')))::int AS color_count, min(nullif(btrim(ci.color_label), '')) AS first_label
+          FROM sports.catalog_items ci WHERE ci.product_id = m.product_id
+        ) colors`, [list]);
+      const bySlug = new Map(rows.map((r) => [r.slug, r]));
+      return list.map((s) => bySlug.get(s)).filter(Boolean);
     },
     async facets() {
       const { rows } = await db.query(`

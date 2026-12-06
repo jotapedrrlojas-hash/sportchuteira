@@ -1,16 +1,19 @@
 import express from 'express';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { rateLimit } from 'express-rate-limit';
 import { catalogRepository, maxPage, pageSize, parseCatalogQuery, slugPattern } from './catalog-data.mjs';
 import {
-  brl, esc, icon, imageFor, mediaBase, pageLayout, productCard, emptyState, favicon, guideBody,
-  categoryGuide, categoryLink, route, benefitsStrip, categorySample, inlineScriptHashes, brandStatement, trustGrid, withSeo, siteJsonLd, productJsonLd, robotsTxt, sitemapXml, staticSitemapPaths,
+  brl, esc, icon, imageFor, mediaBase, pageLayout, productCard, emptyState, favicon, guideBody, stars, discountPercent,
+  categoryGuide, categoryLink, categoryStory, route, categorySample, inlineScriptHashes, trustGrid, benefitsBar, topBar,
+  withSeo, siteJsonLd, productJsonLd, robotsTxt, sitemapXml, staticSitemapPaths,
 } from './store-markup.mjs';
 import { shippingOptions, site, needsConsent, hasAnalytics, analytics, rastrocode, whatsappLink, publicOrigin } from './store-config.mjs';
 import { registerStorePages, storePageSlugs } from './store-pages.mjs';
 import { cartItemCount } from './loja-checkout.mjs';
 import { createPublicTracking } from './rastreio-publico.mjs';
-import { createImageProxy } from './imagens.mjs';
+import { createImageProxy, imagePath } from './imagens.mjs';
+import { vitrineRepository, parseReviewForm, defaultHome } from './vitrine-data.mjs';
 
 const css = readFileSync(new URL('./assets/store.css', import.meta.url), 'utf8');
 const storeJs = readFileSync(new URL('./assets/store.js', import.meta.url), 'utf8');
@@ -31,186 +34,368 @@ const analyticsOrigins = [
   analytics.tiktokPixel ? 'https://analytics.tiktok.com' : '',
 ].filter(Boolean).join(' ');
 
-const labelSort = [['relevancia', 'Relevância'], ['recentes', 'Mais recentes'], ['menor-preco', 'Menor preço'], ['maior-preco', 'Maior preço'], ['mais-vendidos', 'Mais vendidos']];
-const opt = (items, selected, defaultText) => `<option value="">${defaultText}</option>` + items.map(([v, t]) => `<option value="${esc(v)}"${v === selected ? ' selected' : ''}>${esc(t)}</option>`).join('');
+const labelSort = [['relevancia', 'Relevância'], ['menor-preco', 'Menor preço'], ['maior-preco', 'Maior preço'], ['recentes', 'Mais recentes'], ['mais-vendidos', 'Mais vendidos']];
 const val = (n) => n == null ? '' : (n / 100).toFixed(2);
 const slugify = (value) => String(value ?? '').toLowerCase().replaceAll(' ', '-');
+const freeShipping = shippingOptions.find((o) => o.cents === 0);
+const priceRanges = [['', '100', 'Até R$ 100'], ['100', '150', 'R$ 100 a R$ 150'], ['150', '200', 'R$ 150 a R$ 200'], ['200', '', 'Acima de R$ 200']];
+
+/** Imagem de banner enviada pelo painel (pasta banners/ do bucket), com versões desktop e mobile. */
+function bannerPicture(b, base, eager) {
+  if (!base || !b.image_desktop) return '';
+  const srcset = (key) => [720, 1000].map((w) => `${imagePath(key, w)} ${w}w`).join(', ');
+  return `<picture class="hero-photo">${b.image_mobile ? `<source media="(max-width: 699px)" srcset="${esc(srcset(b.image_mobile))}" sizes="100vw">` : ''}` +
+    `<img src="${esc(imagePath(b.image_desktop, 1000))}" srcset="${esc(srcset(b.image_desktop))}" sizes="100vw" alt="" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async"></picture>`;
+}
+
+/** Hero cinematográfico: até 4 banners administráveis. Sem foto de campanha, usa a foto real do produto num palco de luz. */
+function hero(banners, products, base) {
+  const active = banners.filter((b) => b.active);
+  const slides = (active.length ? active : defaultHome().banners).map((b, i) => {
+    const product = products.find((p) => p.slug === b.product_slug) ?? products[i % Math.max(products.length, 1)];
+    const photo = bannerPicture(b, base, i === 0);
+    const words = b.title.split(' ');
+    const title = words.length > 2 ? words.slice(0, -2).map(esc).join(' ') + ' <span>' + words.slice(-2).map(esc).join(' ') + '</span>' : accent;
+    return `<article class="hero-slide${photo ? ' has-photo' : ''}" id="banner-${i + 1}" aria-roledescription="slide" aria-label="${i + 1} de ${active.length || 1}">` +
+      photo +
+      '<div class="hero-bg" aria-hidden="true"><span class="hero-lines"></span><span class="hero-glow"></span></div>' +
+      `<div class="wrap hero-inner"><div class="hero-copy">${b.eyebrow ? `<p class="kicker">${esc(b.eyebrow)}</p>` : ''}` +
+      `<${i === 0 ? 'h1' : 'h2'} class="hero-title">${title}</${i === 0 ? 'h1' : 'h2'}>` +
+      (b.subtitle ? `<p class="hero-lede">${esc(b.subtitle)}</p>` : '') +
+      '<div class="hero-actions">' +
+      (b.cta1.label ? `<a class="button button--primary button--lg" href="${esc(b.cta1.href)}">${esc(b.cta1.label)} ${icon('arrow')}</a>` : '') +
+      (b.cta2.label ? `<a class="button button--outline-light button--lg" href="${esc(b.cta2.href)}">${esc(b.cta2.label)}</a>` : '') +
+      '</div></div>' +
+      (!photo && product ? `<a class="hero-stage" href="${route(product.slug)}" aria-label="Ver ${esc(product.product_name)}">` +
+        `<span class="hero-word" aria-hidden="true">${esc((product.brand_name || 'SPORTS').toUpperCase())}</span>` +
+        `<span class="hero-disc">${imageFor(product, base, { eager: i === 0, sizes: '(min-width: 900px) 46vw, 92vw' })}</span>` +
+        `<span class="hero-tag"><small>${esc([product.category_name, product.brand_name].filter(Boolean).join(' · '))}</small><b>${esc(product.product_name)}</b><em>${esc(brl(product.price))}</em></span></a>` : '') +
+      '</div></article>';
+  });
+  return `<section class="hero" aria-label="Destaques" data-hero><div class="hero-track" data-hero-track>${slides.join('')}</div>` +
+    (slides.length > 1 ? `<div class="hero-dots" role="tablist" aria-label="Escolher banner">${slides.map((_, i) => `<a href="#banner-${i + 1}" role="tab" aria-label="Banner ${i + 1}"${i === 0 ? ' aria-selected="true"' : ''} data-hero-dot="${i}"></a>`).join('')}</div>` : '') +
+    '</section>';
+}
+
+function categoryTiles(products, base, settings) {
+  const config = new Map((settings?.categories ?? []).map((c) => [c.slug, c]));
+  return categoryGuide.filter(([slug]) => config.get(slug)?.active !== false).map(([slug, name, detail], i) => {
+    const c = config.get(slug) ?? {};
+    const sample = products.find((p) => p.slug === c.product_slug) ?? products.find((p) => p.slug === categorySample[slug]) ?? products.find((p) => slugify(p.category_name) === slug);
+    const image = c.image_key && base
+      ? imageFor({ storage_key: c.image_key, alt_text: '' }, base, { sizes: '(min-width: 900px) 25vw, 50vw', className: 'cat-photo' })
+      : sample ? imageFor({ ...sample, alt_text: '' }, base, { sizes: '(min-width: 900px) 25vw, 50vw' }) : `<span class="placeholder">${icon('field')}</span>`;
+    return `<a class="cat cat--${esc(slug)}" href="${categoryLink(slug)}">` +
+      `<span class="cat-num" aria-hidden="true">0${i + 1}</span>` +
+      `<span class="cat-media">${image}</span>` +
+      `<span class="cat-body"><small>${esc(detail)}</small><b>${esc(name)}</b><span class="cat-cta">Ver chuteiras ${icon('arrow', 18)}</span></span></a>`;
+  }).join('');
+}
+
+const shelf = ({ id, kicker, title, href, linkText = 'Ver todas', products, base, ratings = {}, promos = {} }) => products.length
+  ? `<section class="wrap section shelf" aria-labelledby="${id}"><div class="sec-head"><div><p class="kicker">${esc(kicker)}</p><h2 id="${id}">${esc(title)}</h2></div>` +
+    (href ? `<a class="link-arrow" href="${esc(href)}">${esc(linkText)} ${icon('arrow', 18)}</a>` : '') + '</div>' +
+    `<div class="products products--rail">${products.map((p) => productCard(p, base, { rating: ratings[p.slug], promo: promos[p.slug] })).join('')}</div></section>`
+  : '';
+
+function editorial(products, base) {
+  return '<section class="editorial" aria-labelledby="editorial-title"><div class="wrap">' +
+    '<div class="editorial-head"><p class="kicker">Guia rápido</p><h2 id="editorial-title" class="display">PARA CADA JOGO,<br><span>UMA ESCOLHA.</span></h2>' +
+    '<p>O piso define a chuteira. Usar o modelo certo melhora a aderência, o conforto e reduz o risco de lesão.</p></div>' +
+    '<div class="surfaces">' + categoryGuide.map(([slug], i) => {
+      const s = categoryStory[slug];
+      const sample = products.find((p) => p.slug === categorySample[slug]) ?? products.find((p) => slugify(p.category_name) === slug);
+      return `<article class="surface surface--${esc(slug)}"><div class="surface-art" aria-hidden="true">${sample ? imageFor({ ...sample, alt_text: '' }, base, { sizes: '(min-width: 900px) 22vw, 45vw' }) : ''}</div>` +
+        `<p class="surface-n">0${i + 1} · ${esc(s.surface)}</p><h3>${esc(s.title)}</h3><p>${esc(s.text)}</p><a class="link-arrow" href="${categoryLink(slug)}">Ver ${esc(s.title.toLowerCase())} ${icon('arrow', 16)}</a></article>`;
+    }).join('') + '</div></div></section>';
+}
+
+function reviewsSection(data) {
+  if (!data?.count) {
+    return '<section class="wrap section social-proof social-proof--invite" aria-labelledby="reviews-title"><div class="invite">' +
+      `<div class="invite-stars" aria-hidden="true">${stars(5, { size: 22, label: false })}</div>` +
+      '<p class="kicker">Avaliações de clientes</p><h2 id="reviews-title" class="display">SUA OPINIÃO<br><span>ENTRA EM CAMPO.</span></h2>' +
+      '<p>Estamos começando a reunir as avaliações de quem já joga com uma chuteira da SportsChuteiras. Comprou com a gente? Avalie na página do produto: compras conferidas pelo número do pedido recebem o selo de compra verificada.</p>' +
+      '<a class="button button--primary" href="/catalogo">Encontrar meu modelo ' + icon('arrow') + '</a></div></section>';
+  }
+  const date = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
+  return '<section class="wrap section social-proof" aria-labelledby="reviews-title"><div class="sec-head"><div><p class="kicker">Quem comprou, aprova</p>' +
+    `<h2 id="reviews-title">Avaliações de clientes</h2></div><p class="score"><b>${esc(String(data.avg).replace('.', ','))}</b>${stars(data.avg, { size: 18 })}<span>${data.count} ${data.count === 1 ? 'avaliação' : 'avaliações'}</span></p></div>` +
+    '<div class="review-cards">' + data.items.map((r) => `<figure class="review-card">${stars(r.rating, { size: 14 })}` +
+      (r.title ? `<h3>${esc(r.title)}</h3>` : '') + `<blockquote>${esc(r.comment.length > 260 ? r.comment.slice(0, 257) + '…' : r.comment)}</blockquote>` +
+      `<figcaption><b>${esc(r.public_name)}</b>${r.verified_purchase ? `<span class="verified">${icon('check', 14)} Compra verificada</span>` : ''}<small>${esc(date(r.reviewed_at))} · <a href="${route(r.slug)}#avaliacoes">${esc(r.product_name)}</a></small></figcaption></figure>`).join('') +
+    '</div></section>';
+}
+
+function promoBanners(items, base) {
+  const list = items.filter((p) => p.active);
+  if (!list.length) return '';
+  return `<section class="wrap section promos promos--${list.length}">` + list.map((p) =>
+    `<a class="promo" href="${esc(p.href)}">${p.image_key && base ? imageFor({ storage_key: p.image_key, alt_text: '' }, base, { sizes: '(min-width: 900px) 50vw, 100vw', className: 'promo-photo' }) : '<span class="promo-art" aria-hidden="true"></span>'}` +
+    `<span class="promo-copy"><b>${esc(p.title)}</b>${p.text ? `<span>${esc(p.text)}</span>` : ''}<em>${esc(p.label)} ${icon('arrow', 18)}</em></span></a>`).join('') + '</section>';
+}
+
+function home({ settings, recent, bestSellers, offers, featured, heroPool = [], picks, reviews, ratings, promos }, base, ui = {}, { preview = false } = {}) {
+  const heroProducts = [...heroPool, ...featured, ...recent.products];
+  const blocks = {
+    beneficios: () => benefitsBar(),
+    categorias: () => '<section class="wrap section cats-section" aria-labelledby="cats-title"><div class="sec-head"><div><p class="kicker">Modalidades</p>' +
+      '<h2 id="cats-title" class="display">ESCOLHA <span>SEU CAMPO.</span></h2></div><a class="link-arrow" href="/guia">Qual é o meu piso? ' + icon('arrow', 18) + '</a></div>' +
+      `<div class="categories">${categoryTiles(picks, base, settings)}</div></section>`,
+    destaques: () => shelf({ id: 'sel-title', kicker: 'Seleção da loja', title: 'Chuteiras que merecem entrar em campo', href: '/catalogo', products: (featured.length ? featured : recent.products).slice(0, 8), base, ratings, promos }),
+    'mais-vendidos': () => shelf({ id: 'mv-title', kicker: 'Os preferidos', title: 'Mais vendidos', href: '/catalogo?ordem=mais-vendidos', products: bestSellers, base, ratings, promos }),
+    novidades: () => shelf({ id: 'new-title', kicker: 'Acabaram de chegar', title: 'Novidades', href: '/catalogo?ordem=recentes', products: recent.products.slice(0, 8), base, ratings, promos }),
+    ofertas: () => shelf({ id: 'off-title', kicker: 'Preço especial', title: 'Ofertas', href: '/catalogo?promocao=1', linkText: 'Ver ofertas', products: offers, base, ratings, promos }),
+    promo: () => promoBanners(settings.promo_banners, base),
+    editorial: () => editorial(picks, base),
+    avaliacoes: () => reviewsSection(reviews),
+    confianca: () => trustGrid(),
+  };
+  return layout({ cart: ui.cart, topbar: settings.topbar,
+    title: 'Chuteiras de campo, society, futsal e trava mista',
+    description: `${site.slogan} Chuteiras de campo, society, futsal e trava mista com numeração do 32 ao 46.`,
+    jsonLd: preview ? null : siteJsonLd(publicOrigin),
+    robots: preview ? 'noindex,nofollow' : null,
+    whatsappContext: 'Olá! Vim pelo site da SportsChuteiras e gostaria de tirar uma dúvida.',
+    bodyClass: 'page-home',
+    body: (preview ? '<p class="preview-flag">Pré-visualização do rascunho · não publicado</p>' : '') +
+      hero(settings.banners, heroProducts, base) +
+      settings.sections.filter((s) => s.active).map((s) => blocks[s.id]?.() ?? '').join(''),
+  });
+}
+
+/* ------------------------------------------------------------------ CATÁLOGO */
+function pageHref(f, p, extra = {}) {
+  const g = { ...f, ...extra };
+  return '/catalogo?' + new URLSearchParams(Object.entries({
+    q: g.q, categoria: g.category, marca: g.brand, numero: g.size, campo: g.pitch, min: val(g.min), max: val(g.max),
+    disponivel: g.available ? '1' : '', promocao: g.sale ? '1' : '', ordem: g.order === 'relevancia' ? '' : g.order, pagina: p > 1 ? String(p) : '',
+  }).filter(([, v]) => v)).toString();
+}
 
 function filtersForm(f, meta) {
   const cats = new Map(categoryGuide.map(([key, name]) => [key, name]));
   meta.categories.forEach((x) => cats.set(x.slug, x.name));
-  return `<form class="filters" action="/catalogo" method="get"><div class="controls">
-  <label>Buscar <input type="search" name="q" maxlength="100" placeholder="Modelo ou marca" value="${esc(f.q)}"></label>
-  <label>Tipo<select name="categoria">${opt([...cats], f.category, 'Todos')}</select></label>
-  <label>Marca<select name="marca">${opt(meta.brands.map((x) => [x.slug, x.name]), f.brand, 'Todas')}</select></label>
-  <label>Numeração<select name="numero">${opt(meta.sizes.map((x) => [x, x]), f.size, 'Todas')}</select></label>
-  ${meta.pitches.length ? `<label>Tipo de piso<select name="campo">${opt(meta.pitches.map((x) => [x, x]), f.pitch, 'Todos')}</select></label>` : ''}
-  <label>Preço mínimo (R$)<input name="min" value="${val(f.min)}" inputmode="decimal" placeholder="0,00" maxlength="10"></label>
-  <label>Preço máximo (R$)<input name="max" value="${val(f.max)}" inputmode="decimal" placeholder="Sem limite" maxlength="10"></label>
-  <label>Ordenar<select name="ordem">${opt(labelSort, f.order, 'Relevância')}</select></label></div>
-  <div class="filter-actions"><label><input type="checkbox" name="disponivel" value="1"${f.available ? ' checked' : ''}> Disponíveis</label><label><input type="checkbox" name="promocao" value="1"${f.sale ? ' checked' : ''}> Em oferta</label><button class="button lime">Aplicar filtros</button><a href="/catalogo">Limpar</a></div></form>`;
+  const radio = (name, value, label, checked) => `<label class="opt"><input type="radio" name="${name}" value="${esc(value)}"${checked ? ' checked' : ''}><span>${esc(label)}</span></label>`;
+  const range = priceRanges.find(([a, b]) => val(f.min) === (a ? Number(a).toFixed(2) : '') && val(f.max) === (b ? Number(b).toFixed(2) : ''));
+  return `<form class="filters" id="filtros" action="/catalogo" method="get" data-filters>
+  <div class="filters-head"><h2>Filtrar</h2><button class="icon-btn" type="button" data-close-filters aria-label="Fechar filtros">${icon('close', 22)}</button></div>
+  <div class="filters-body">
+  <label class="filter-search"><span class="visually-hidden">Buscar no catálogo</span>${icon('search', 18)}<input id="busca-catalogo" type="search" name="q" maxlength="100" placeholder="Modelo, marca ou cor" value="${esc(f.q)}"></label>
+  <fieldset><legend>Categoria</legend><div class="opts">${radio('categoria', '', 'Todos', !f.category)}${[...cats].map(([k, n]) => radio('categoria', k, n, f.category === k)).join('')}</div></fieldset>
+  ${meta.brands.length ? `<fieldset><legend>Marca</legend><div class="opts">${radio('marca', '', 'Todas', !f.brand)}${meta.brands.map((x) => radio('marca', x.slug, x.name, f.brand === x.slug)).join('')}</div></fieldset>` : ''}
+  <fieldset><legend>Numeração</legend><div class="size-filter">${radio('numero', '', 'Todas', !f.size)}${meta.sizes.map((x) => radio('numero', x, x, f.size === x)).join('')}</div></fieldset>
+  ${meta.pitches.length ? `<fieldset><legend>Tipo de piso</legend><div class="opts">${radio('campo', '', 'Todas', !f.pitch)}${meta.pitches.map((x) => radio('campo', x, x, f.pitch === x)).join('')}</div></fieldset>` : ''}
+  <fieldset><legend>Preço</legend><div class="opts opts--stack">${priceRanges.map(([a, b, label]) => `<a class="opt-link${range && range[2] === label ? ' is-on' : ''}" href="${esc(pageHref(f, 1, { min: a ? Number(a) * 100 : null, max: b ? Number(b) * 100 : null }))}">${esc(label)}</a>`).join('')}</div>
+    <div class="price-row"><label>Mín. (R$)<input name="min" value="${val(f.min)}" inputmode="decimal" placeholder="0" maxlength="10"></label><label>Máx. (R$)<input name="max" value="${val(f.max)}" inputmode="decimal" placeholder="Sem limite" maxlength="10"></label></div></fieldset>
+  <fieldset><legend>Disponibilidade</legend>
+    <label class="switch"><input type="checkbox" name="disponivel" value="1"${f.available ? ' checked' : ''}><span>Somente com estoque</span></label>
+    <label class="switch"><input type="checkbox" name="promocao" value="1"${f.sale ? ' checked' : ''}><span>Somente ofertas</span></label></fieldset>
+  ${f.order !== 'relevancia' ? `<input type="hidden" name="ordem" value="${esc(f.order)}">` : ''}
+  </div>
+  <div class="filters-foot"><a class="button button--ghost" href="/catalogo">Limpar</a><button class="button button--primary" type="submit">Ver resultados</button></div></form>`;
 }
 
-function pageHref(f, p) {
-  return '/catalogo?' + new URLSearchParams(Object.entries({
-    q: f.q, categoria: f.category, marca: f.brand, numero: f.size, campo: f.pitch, min: val(f.min), max: val(f.max),
-    disponivel: f.available ? '1' : '', promocao: f.sale ? '1' : '', ordem: f.order, pagina: String(p),
-  }).filter(([, v]) => v)).toString();
-}
-
-function categoryCards(products, base) {
-  return categoryGuide.map(([slug, name, detail]) => {
-    const sample = products.find((p) => p.slug === categorySample[slug]) ?? products.find((p) => slugify(p.category_name) === slug);
-    return `<a class="cat" href="${categoryLink(slug)}">` +
-      `<span class="cat-media">${sample ? imageFor(sample, base, { sizes: '(min-width: 900px) 22vw, 45vw' }) : `<span class="placeholder">${icon('field')}</span>`}</span>` +
-      `<span class="cat-body"><span><b>${esc(name)}</b><small>${esc(detail)}</small></span>${icon('arrow')}</span></a>`;
-  }).join('');
-}
-
-function home(data, base, picks = data.products, ui = {}) {
-  const cards = data.products.slice(0, 4);
-  const hero = cards[0];
-  return layout({ cart: ui.cart,
-    title: 'Chuteiras de campo, society, futsal e trava mista',
-    description: `${site.slogan} Chuteiras de campo, society, futsal e trava mista com numeração do 32 ao 46.`,
-    jsonLd: siteJsonLd(publicOrigin),
-    whatsappContext: 'Olá! Vim pelo site da SportsChuteiras e gostaria de tirar uma dúvida.',
-    body:
-      '<section class="hero"><div class="wrap hero-inner"><div class="hero-copy">' +
-      '<p class="kicker">Futebol · Performance</p><h1>O FUTEBOL<br>COMEÇA <span>NOS SEUS PÉS.</span></h1>' +
-      '<p class="hero-lede">Encontre a chuteira ideal para o seu jogo — campo, society, futsal ou trava mista.</p>' +
-      `<div class="hero-actions"><a class="cta" href="/catalogo">Encontre sua chuteira ${icon('arrow')}</a>` +
-      '<a class="link" href="/guia">Como escolher a minha?</a></div>' +
-      '</div><div class="hero-media">' +
-      (hero ? `<a class="hero-shot" href="${route(hero.slug)}" aria-label="Ver ${esc(hero.product_name)}">${imageFor(hero, base, { eager: true, sizes: '(min-width: 900px) 45vw, 100vw' })}</a>` : '') +
-      `<p class="hero-tag"><small>${hero ? 'Destaque · ' + esc(hero.category_name) : 'Catálogo publicado'}</small><b>${hero ? esc(hero.product_name) : 'Campo · Society · Futsal · Trava mista'}</b></p></div></div></section>` +
-      benefitsStrip([
-        ['01', 'Escolha pelo piso', 'Campo, society, futsal ou trava mista'],
-        ['02', 'Estoque por numeração', 'Tamanho esgotado aparece desativado'],
-        ['03', 'Entrega acompanhada', `Prazo estimado de ${site.deliveryEstimate}`],
-      ]) +
-      '<section class="wrap section"><div class="sec-head"><div><p class="kicker">Encontre seu jogo</p><h2>Compre por tipo de chuteira</h2></div>' +
-      '<a class="link" href="/catalogo">Ver catálogo</a></div>' +
-      `<div class="categories">${categoryCards(picks, base)}</div></section>` +
-      '<section class="wrap section"><div class="sec-head"><div><p class="kicker">Seleção da loja</p><h2>Chuteiras em destaque</h2></div>' +
-      '<a class="link" href="/catalogo?ordem=recentes">Ver todas</a></div>' +
-      (cards.length
-        ? `<div class="products">${cards.map((p) => productCard(p, base)).join('')}</div>`
-        : emptyState('Nenhum produto publicado', 'Assim que os modelos forem cadastrados, eles aparecem aqui.')) +
-      '</section>' +
-      brandStatement() + trustGrid(),
-  });
-}
-
-function catalog(f, data, meta, base, ui = {}) {
+function catalog(f, data, meta, base, ui = {}, { ratings = {}, promos = {}, topbar = null } = {}) {
   const totalPages = Math.min(maxPage, Math.ceil(data.total / pageSize));
   const invalidRange = f.min !== null && f.max !== null && f.min > f.max;
-  const title = f.category ? (categoryGuide.find(([slug]) => slug === f.category)?.[1] ?? 'Catálogo') : 'Todas as chuteiras';
-  return layout({ cart: ui.cart,
-    title: f.category ? `Chuteiras de ${title.toLowerCase()}` : 'Catálogo de chuteiras',
-    description: `Chuteiras ${f.category ? title.toLowerCase() : 'de campo, society, futsal e trava mista'} com filtros por marca, numeração e preço.`,
-    active: f.category,
-    body: '<section class="wrap"><div class="catalog-top">' +
-      '<nav class="crumb" aria-label="Você está em"><a href="/">Início</a><span>/</span><span>Catálogo</span></nav>' +
-      `<h1 class="page-title">${esc(title)}</h1>` +
+  const story = categoryStory[f.category];
+  const title = f.category ? (categoryGuide.find(([slug]) => slug === f.category)?.[1] ?? 'Catálogo') : f.sale ? 'Ofertas' : 'Todas as chuteiras';
+  const brandName = meta.brands.find((b) => b.slug === f.brand)?.name;
+  const chips = [
+    f.q && ['q', `“${f.q}”`], f.category && ['category', title], f.brand && ['brand', brandName ?? f.brand], f.size && ['size', 'Nº ' + f.size],
+    f.pitch && ['pitch', f.pitch], f.min != null && ['min', 'A partir de ' + brl(f.min)], f.max != null && ['max', 'Até ' + brl(f.max)],
+    f.available && ['available', 'Com estoque'], f.sale && ['sale', 'Ofertas'],
+  ].filter(Boolean);
+  const activeCount = chips.filter(([k]) => k !== 'category').length;
+  const pages = () => {
+    const nums = [...new Set([1, f.page - 1, f.page, f.page + 1, totalPages])].filter((n) => n >= 1 && n <= totalPages).sort((a, b) => a - b);
+    let last = 0;
+    return nums.map((n) => { const gap = n - last > 1 ? '<span class="gap">…</span>' : ''; last = n;
+      return gap + (n === f.page ? `<span aria-current="page">${n}</span>` : `<a href="${esc(pageHref(f, n))}">${n}</a>`); }).join('');
+  };
+  return layout({ cart: ui.cart, topbar,
+    title: f.category ? `Chuteiras de ${title.toLowerCase()}` : f.sale ? 'Ofertas de chuteiras' : 'Catálogo de chuteiras',
+    description: story ? `Chuteiras de ${story.title.toLowerCase()} para ${story.surface.toLowerCase()}. ${story.text}` : 'Chuteiras de campo, society, futsal e trava mista com filtros por marca, numeração e preço.',
+    active: f.category || (f.sale ? 'ofertas' : ''),
+    bodyClass: 'page-catalog',
+    body: `<section class="catalog-hero${f.category ? ' catalog-hero--' + esc(f.category) : ''}"><div class="wrap">` +
+      '<nav class="crumb" aria-label="Você está em"><a href="/">Início</a><span>/</span>' + (f.category ? `<a href="/catalogo">Chuteiras</a><span>/</span><span>${esc(title)}</span>` : '<span>Chuteiras</span>') + '</nav>' +
+      `<h1 class="display">${esc(title.toUpperCase())}</h1>` +
+      `<p class="lede">${story ? esc(story.text) : 'Campo, society, futsal e trava mista. Numeração do 32 ao 46 e disponibilidade real por tamanho.'}</p>` +
       '<nav class="catalog-tabs" aria-label="Tipos de chuteira">' +
       [['', 'Todas'], ...categoryGuide.map(([slug, name]) => [slug, name])]
         .map(([slug, name]) => `<a href="${esc(pageHref({ ...f, category: slug }, 1))}"${f.category === slug ? ' aria-current="page"' : ''}>${esc(name)}</a>`).join('') +
-      '</nav></div>' +
-      `<div class="catalog-layout"><details class="filter-panel" open data-collapse-mobile data-active-filters="${f.q || f.brand || f.size || f.pitch || f.min != null || f.max != null || f.available || f.sale ? 1 : 0}"><summary>` + 'Filtros e ordenação</summary>' + filtersForm(f, meta) + '</details>' +
-      `<div class="catalog-results"><p class="results">${data.total} ${data.total === 1 ? 'produto encontrado' : 'produtos encontrados'}</p>` +
+      '</nav></div></section>' +
+      '<section class="wrap catalog-wrap"><div class="catalog-layout">' +
+      `<details class="filter-panel" open data-collapse-mobile data-active-filters="${activeCount ? 1 : 0}"><summary class="button button--ghost filter-toggle">${icon('filter', 18)} Filtrar${activeCount ? ` <b class="count">${activeCount}</b>` : ''}</summary>` + filtersForm(f, meta) + '</details>' +
+      '<div class="catalog-results">' +
+      `<div class="toolbar"><p class="results" aria-live="polite"><b>${data.total}</b> ${data.total === 1 ? 'chuteira' : 'chuteiras'}</p>` +
+      `<label class="sort">Ordenar por <select name="ordem" form="filtros" data-autosubmit>${labelSort.map(([v, t]) => `<option value="${v}"${f.order === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>` +
+      '<noscript><button class="button button--ghost" form="filtros">Ordenar</button></noscript></div>' +
+      (chips.length ? `<div class="chips">${chips.map(([key, label]) => `<a class="filter-chip" href="${esc(pageHref({ ...f, [key]: key === 'available' || key === 'sale' ? false : key === 'min' || key === 'max' ? null : '' }, 1))}" aria-label="Remover filtro ${esc(label)}">${esc(label)} ${icon('close', 14)}</a>`).join('')}<a class="chips-clear" href="/catalogo">Limpar tudo</a></div>` : '') +
       (data.products.length
-        ? `<div class="grid">${data.products.map((p) => productCard(p, base)).join('')}</div>`
+        ? `<div class="grid" data-grid>${data.products.map((p, i) => productCard(p, base, { eager: i < 2, rating: ratings[p.slug], promo: promos[p.slug] })).join('')}</div>`
         : invalidRange
           ? emptyState('Confira a faixa de preço', 'O valor mínimo não pode ser maior que o máximo.')
-          : emptyState('Nenhum produto encontrado', 'Tente limpar os filtros ou buscar por outro termo.')) +
-      (totalPages > 1 || f.page > 1
-        ? `<nav class="pagination" aria-label="Paginação">${f.page > 1 ? `<a href="${esc(pageHref(f, f.page - 1))}">← Anterior</a>` : ''}<span>Página ${f.page} de ${totalPages}</span>${f.page < totalPages ? `<a href="${esc(pageHref(f, f.page + 1))}">Próxima →</a>` : ''}</nav>`
+          : emptyState('Nenhum produto encontrado', 'Tente remover algum filtro ou buscar por outro termo.') + '<p class="empty-actions"><a class="button button--primary" href="/catalogo">Ver todas as chuteiras</a></p>') +
+      (totalPages > 1
+        ? `<nav class="pagination" aria-label="Paginação">${f.page > 1 ? `<a class="pg-step" href="${esc(pageHref(f, f.page - 1))}" aria-label="Página anterior">${icon('back', 18)}</a>` : ''}${pages()}${f.page < totalPages ? `<a class="pg-step" href="${esc(pageHref(f, f.page + 1))}" aria-label="Próxima página">${icon('arrow', 18)}</a>` : ''}</nav>`
         : '') +
       '</div></div></section>',
   });
 }
 
-/** Caixa de compra: botões de numeração (esgotadas aparecem desativadas), quantidade, carrinho ou compra direta.
+/* ------------------------------------------------------------------ PRODUTO */
+/** Caixa de compra: botões de numeração (esgotadas desativadas), quantidade, carrinho ou compra direta.
  * O preço exibido é só informativo: o servidor recalcula tudo no carrinho e na finalização. */
 function buyForm(p, variants, ui) {
   const options = variants.filter((v) => v.available);
-  if (!options.length) return '<p class="notice">Sem numerações disponíveis no momento.</p>';
+  if (!options.length) return '<p class="notice">Todas as numerações estão sem estoque no momento. <a href="/contato">Fale com o atendimento</a> para saber de reposição.</p>';
   const manyColors = new Set(variants.map((v) => v.color)).size > 1;
   const payload = { content_ids: [p.slug], content_type: 'product', currency: 'BRL', value: (options[0].sale ?? options[0].price) / 100 };
   const only = options.length === 1 ? options[0] : null;
-  return '<form class="buy-box" method="post" action="/carrinho/adicionar" data-track-add-to-cart data-track-payload="' + esc(JSON.stringify(payload)) + '">' +
+  return '<form class="buy-box" id="comprar" method="post" action="/carrinho/adicionar" data-track-add-to-cart data-track-payload="' + esc(JSON.stringify(payload)) + '">' +
     `<input type="hidden" name="slug" value="${esc(p.slug)}">` +
-    (ui.sizeError ? '<p class="notice notice--error" role="alert">Escolha uma numeração disponível.</p>' : '') +
-    '<fieldset class="size-picker"><legend>Numeração <a class="link" href="/guia#tamanhos">Guia de tamanhos</a></legend><div class="size-options">' +
+    (ui.sizeError ? '<p class="notice notice--error" role="alert">Escolha uma numeração disponível para continuar.</p>' : '') +
+    `<fieldset class="size-picker"><legend><span>Numeração <small>(BR)</small></span><a class="link" href="/guia#tamanhos">${icon('ruler', 16)} Consulte o guia de tamanhos</a></legend><div class="size-options">` +
     variants.map((v) => {
       const cents = v.sale ?? v.price;
       const label = esc(v.size) + (manyColors ? `<small>${esc(v.color)}</small>` : '');
       return `<label class="size-option${v.available ? '' : ' is-out'}"><input type="radio" name="variante" value="${esc(v.size + '|' + v.color)}"` +
         (v.available ? ` data-cents="${cents}"${v === options[0] ? ' required' : ''}${only === v ? ' checked' : ''}` : ' disabled') +
-        `><span>${label}</span>${v.available ? '' : '<span class="sr-only"> (sem estoque)</span>'}</label>`;
+        `><span>${label}</span>${v.available ? '' : '<span class="sr-only"> Sem estoque</span>'}</label>`;
     }).join('') + '</div>' +
-    `<p class="muted size-price" data-size-price aria-live="polite">${only ? 'Numeração ' + esc(only.size) + ': ' + esc(brl(only.sale ?? only.price)) : 'Escolha a numeração.'}</p></fieldset>` +
-    '<label class="qty-field">Quantidade<input type="number" name="quantidade" min="1" max="10" value="1" inputmode="numeric"></label>' +
-    '<div class="buy-actions"><button class="button button--primary" name="destino" value="finalizar">Comprar agora</button>' +
-    '<button class="button button--ghost" name="destino" value="carrinho">Adicionar ao carrinho</button></div>' +
-    '<p class="muted">Pagamento via Pix. ' + shippingOptions.map((o) => `${esc(o.name)}: entrega em até ${o.days} dias${o.cents ? ' (' + esc(brl(o.cents)) + ')' : ''}`).join(' · ') + ', após a confirmação do pagamento.</p></form>';
+    `<p class="size-price" data-size-price aria-live="polite">${only ? 'Numeração ' + esc(only.size) + ' selecionada.' : 'Selecione sua numeração para continuar.'}</p></fieldset>` +
+    `<div class="qty-row"><label class="qty-field"><span>Quantidade</span><span class="stepper"><button type="button" class="icon-btn" data-step="-1" aria-label="Diminuir quantidade">${icon('minus', 18)}</button><input type="number" name="quantidade" min="1" max="10" value="1" inputmode="numeric"><button type="button" class="icon-btn" data-step="1" aria-label="Aumentar quantidade">${icon('plus', 18)}</button></span></label>` +
+    `<p class="stock-note">${icon('check', 16)} ${options.length === variants.length ? 'Todas as numerações disponíveis' : `${options.length} de ${variants.length} numerações disponíveis`}</p></div>` +
+    `<div class="buy-actions"><button class="button button--primary button--lg" name="destino" value="carrinho">${icon('bag')} Adicionar ao carrinho</button>` +
+    `<button class="button button--dark button--lg" name="destino" value="finalizar">Comprar agora ${icon('arrow')}</button></div></form>`;
 }
 
-function product(p, base, ui = {}, related = []) {
+function deliveryBox() {
+  return '<ul class="pdp-perks">' +
+    shippingOptions.map((o) => `<li>${icon(o.cents ? 'bolt' : 'truck')}<span><b>${esc(o.name)}${o.cents ? ' · ' + esc(brl(o.cents)) : ''}</b>Entrega em até ${o.days} dias após a confirmação do pagamento</span></li>`).join('') +
+    `<li>${icon('pix')}<span><b>Pagamento via Pix</b>Confirmação automática; o pedido segue para separação</span></li>` +
+    `<li>${icon('swap')}<span><b>Trocas e devoluções</b>7 dias de arrependimento após o recebimento. <a href="/trocas-e-devolucoes">Ver política</a></span></li>` +
+    `<li>${icon('chat')}<span><b>Atendimento</b>${esc(site.support.hours)}. <a href="/contato">Falar com a loja</a></span></li></ul>`;
+}
+
+function reviewsBlock(p, reviews, ui) {
+  const sortLink = (key, label) => `<a href="${route(p.slug)}?avaliacoes=${key}#avaliacoes"${(ui.reviewOrder || 'recentes') === key ? ' aria-current="true"' : ''}>${label}</a>`;
+  const date = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
+  const form = '<details class="review-form"' + (ui.reviewErrors?.length ? ' open' : '') + `><summary class="button button--ghost">${icon('star', 18)} Escrever uma avaliação</summary>` +
+    `<form method="post" action="${route(p.slug)}/avaliar" class="stack-form">` +
+    (ui.reviewErrors?.length ? `<div class="notice notice--error" role="alert"><ul>${ui.reviewErrors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>` : '') +
+    '<fieldset class="rate-input"><legend>Sua nota</legend>' + [5, 4, 3, 2, 1].map((n) => `<input type="radio" id="nota-${n}" name="nota" value="${n}" required${Number(ui.reviewDraft?.nota) === n ? ' checked' : ''}><label for="nota-${n}" title="${n} de 5">${icon('star', 26)}<span class="sr-only">${n} ${n === 1 ? 'estrela' : 'estrelas'}</span></label>`).join('') + '</fieldset>' +
+    `<label>Como seu nome deve aparecer<input name="nome" maxlength="60" required placeholder="Ex.: Rafael S." value="${esc(ui.reviewDraft?.nome ?? '')}"></label>` +
+    `<label>Título (opcional)<input name="titulo" maxlength="120" value="${esc(ui.reviewDraft?.titulo ?? '')}"></label>` +
+    `<label>Sua avaliação<textarea name="comentario" rows="4" minlength="10" maxlength="2000" required placeholder="Conforto, numeração, aderência no piso…">${esc(ui.reviewDraft?.comentario ?? '')}</textarea></label>` +
+    '<div class="two"><label>Número do pedido (opcional)<input name="pedido" inputmode="numeric" maxlength="12"></label><label>E-mail da compra (opcional)<input name="email" type="email" maxlength="160"></label></div>' +
+    '<p class="muted">Com o número do pedido e o e-mail da compra, conferimos o pedido e a avaliação recebe o selo de compra verificada. Esses dados não são publicados.</p>' +
+    '<label class="check"><input type="checkbox" name="aceite" required><span>Autorizo a SportsChuteiras a publicar meu nome público e minha avaliação após moderação.</span></label>' +
+    '<button class="button button--primary">Enviar avaliação</button></form></details>';
+  const sent = ui.reviewSent ? `<p class="notice notice--ok" role="status">${icon('check')} Obrigado! Sua avaliação foi recebida e aparece aqui depois da moderação${ui.reviewSent === 'verificada' ? ', com o selo de compra verificada' : ''}.</p>` : '';
+  if (!reviews?.count) {
+    return `<section class="wrap section pdp-reviews" id="avaliacoes" aria-labelledby="rev-title"><div class="reviews-empty"><div><p class="kicker">Avaliações</p><h2 id="rev-title">Seja o primeiro a avaliar</h2>` +
+      '<p class="muted">Este modelo ainda não tem avaliações publicadas. Sua experiência ajuda outros jogadores a escolher.</p></div>' + sent + form + '</div></section>';
+  }
+  return `<section class="wrap section pdp-reviews" id="avaliacoes" aria-labelledby="rev-title"><div class="sec-head"><div><p class="kicker">Avaliações</p><h2 id="rev-title">O que dizem os clientes</h2></div></div>` +
+    '<div class="reviews-layout"><aside class="reviews-summary">' +
+    `<p class="score"><b>${esc(String(reviews.avg).replace('.', ','))}</b><span>${stars(reviews.avg, { size: 18 })}<small>${reviews.count} ${reviews.count === 1 ? 'avaliação' : 'avaliações'}</small></span></p>` +
+    '<ul class="dist">' + reviews.dist.map((n, i) => `<li><span>${5 - i} ${icon('star', 12)}</span><progress max="${reviews.count}" value="${n}" aria-label="${n} de ${reviews.count}">${n}</progress><span>${n}</span></li>`).join('') + '</ul>' +
+    sent + form + '</aside><div class="reviews-list">' +
+    `<nav class="review-sort" aria-label="Ordenar avaliações">Ordenar: ${sortLink('recentes', 'Mais recentes')}${sortLink('maior', 'Maior nota')}${sortLink('menor', 'Menor nota')}</nav>` +
+    reviews.items.map((r) => `<article class="review">${stars(r.rating, { size: 14 })}${r.title ? `<h3>${esc(r.title)}</h3>` : ''}<p>${esc(r.comment)}</p>` +
+      `<footer><b>${esc(r.public_name)}</b>${r.verified_purchase ? `<span class="verified">${icon('check', 14)} Compra verificada</span>` : ''}<small>${esc(date(r.reviewed_at))}</small></footer></article>`).join('') +
+    '</div></div></section>';
+}
+
+function product(p, base, ui = {}, related = [], { reviews = null, promo = null, ratings = {}, promos = {}, topbar = null } = {}) {
   const variants = p.variants;
   const prices = variants.map((x) => x.sale ?? x.price);
   const lowest = prices.length ? Math.min(...prices) : null;
+  const onSale = variants.filter((v) => v.sale != null && v.sale === lowest);
+  const list = onSale.length ? Math.min(...onSale.map((v) => v.price)) : null;
+  const off = list ? discountPercent(list, lowest) : 0;
   const availableSizes = variants.filter((v) => v.available).map((v) => v.size);
-  const soldOut = variants.filter((v) => !v.available).map((v) => v.size);
   const gallery = p.images.filter((i) => base && i.storage_key);
-  const specs = [['Piso', p.pitch], ['Material', p.material], ['Fabricação', p.manufacturing_details]].filter(([, v]) => v);
+  const specs = [['Tipo de piso', p.pitch || categoryStory[p.category_slug]?.surface], ['Material', p.material], ['Fabricação', p.manufacturing_details], ['Categoria', p.category_name], ['Marca', p.brand_name]].filter(([, v]) => v);
   const desc = p.description?.trim() ?? '';
-  const category = categoryGuide.find(([, name]) => name.toLowerCase() === p.category_name?.toLowerCase());
+  const category = categoryGuide.find(([slug, name]) => slug === p.category_slug || name.toLowerCase() === p.category_name?.toLowerCase());
+  const story = categoryStory[category?.[0]];
+  const color = [...new Set(variants.map((v) => v.color))];
   const cover = gallery[0] && base ? new URL(gallery[0].storage_key.split('/').map(encodeURIComponent).join('/'), base).href : null;
-  return layout({ cart: ui.cart,
+  const ends = promo?.show_countdown && promo.ends_at ? new Date(promo.ends_at) : null;
+  const priceBlock = `<div class="pdp-price">${off ? `<p class="was"><del>${esc(brl(list))}</del><span class="badge badge--sale">−${off}%</span></p>` : ''}` +
+    `<p class="big-price">${lowest == null ? '' : (prices.every((x) => x === prices[0]) ? '' : '<small>a partir de </small>') + esc(brl(lowest))}</p>` +
+    `<p class="pay-line">${icon('pix', 16)} No Pix, com confirmação automática${off ? ` · <b>Você economiza ${esc(brl(list - lowest))}</b>` : ''}</p>` +
+    (ends ? `<p class="promo-ends" data-ends="${esc(ends.toISOString())}">${icon('clock', 16)} ${esc(promo.name)}: termina em <b data-countdown>${esc(ends.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}</b></p>` : '') + '</div>';
+  const thumbs = gallery.length > 1 ? `<div class="thumbs" role="list">${gallery.map((photo, i) => `<button type="button" role="listitem" class="thumb${i === 0 ? ' is-on' : ''}" data-thumb="${i}" aria-label="Ver foto ${i + 1}">${imageFor({ ...photo, alt_text: '' }, base, { sizes: '96px' })}</button>`).join('')}</div>` : '';
+  return layout({ cart: ui.cart, topbar,
     title: p.product_name,
-    description: desc.slice(0, 155) || `${p.product_name} — ${p.category_name ?? 'chuteira'} na SportsChuteiras.`,
+    description: desc.slice(0, 155) || `${p.product_name}${p.brand_name ? ' ' + p.brand_name : ''} — chuteira de ${(p.category_name ?? '').toLowerCase()} na SportsChuteiras. Numeração 32 ao 46.`,
     active: category?.[0] ?? '',
+    bodyClass: 'page-product',
     whatsappContext: `Olá! Tenho uma dúvida sobre o produto ${p.product_name}.`,
     analyticsEvent: { name: 'view_item', payload: { content_ids: [p.slug], content_type: 'product', currency: 'BRL', value: lowest == null ? undefined : lowest / 100 } },
     image: cover,
-    jsonLd: productJsonLd(p, { origin: publicOrigin, price: lowest, inStock: availableSizes.length > 0, image: cover }),
+    jsonLd: productJsonLd(p, { origin: publicOrigin, price: lowest, inStock: availableSizes.length > 0, image: cover, rating: reviews?.count ? reviews : null }),
     body: '<section class="wrap pdp">' +
-      `<nav class="crumb" aria-label="Você está em"><a href="/">Início</a><span>/</span><a href="${category ? categoryLink(category[0]) : '/catalogo'}">${esc(p.category_name || 'Catálogo')}</a><span>/</span><span>Produto</span></nav>` +
-      '<div class="product"><div class="gallery">' +
-      `<div class="primary-photo">${imageFor(gallery[0], base, { eager: true, sizes: '(min-width: 900px) 50vw, 100vw' })}</div>` +
-      (gallery.length > 1 ? `<nav class="gallery-nav" aria-label="Fotos do produto">${gallery.slice(1).map((photo) => `<span>${imageFor(photo, base, { sizes: '(min-width: 900px) 25vw, 50vw' })}</span>`).join('')}</nav>` : '') +
-      '</div><div class="product-info">' +
-      `<p class="kicker">${esc([p.brand_name, p.category_name].filter(Boolean).join(' · '))}</p><h1 class="page-title">${esc(p.product_name)}</h1>` +
-      `<p class="big-price">${lowest == null ? '' : (prices.every((x) => x === prices[0]) ? '' : '<small>A partir de </small>') + esc(brl(lowest))}</p>` +
-      (ui.buy && availableSizes.length ? '' : `<p class="product-color">${availableSizes.length ? `Numerações disponíveis: <strong>${esc(availableSizes.join(', '))}</strong>` : 'Sem estoque no momento.'}</p>` +
-      (soldOut.length ? `<p class="muted">Sem estoque: ${esc(soldOut.join(', '))}.</p>` : '')) +
-      (ui.buy ? buyForm(p, variants, ui) : '<h2>Numerações e cores</h2>' +
-      `<div class="variant-grid">${variants.map((v) =>
-        `<div class="checkout-block"><strong>${esc(v.size)}</strong> <span class="muted">${esc(v.color)}</span><p class="price">${v.sale != null ? `<del>${esc(brl(v.price))}</del> ` : ''}${esc(brl(v.sale ?? v.price))}</p>` +
-        `<span class="badge ${v.available ? 'badge--ok' : 'badge--out'}">${v.available ? 'Disponível' : 'Sem estoque'}</span></div>`).join('')}</div>`) +
-      (desc ? `<details open><summary>Sobre esta chuteira</summary><p class="description">${esc(desc)}</p></details>` : '') +
-      (specs.length ? `<details><summary>Características</summary><dl>${specs.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></details>` : '') +
-      '<details><summary>Entrega e trocas</summary>' +
-      `<p class="description">Prazo estimado de ${esc(site.deliveryEstimate)} após a confirmação do pagamento. Trocas e devoluções seguem a <a href="/trocas-e-devolucoes">política da loja</a> e o Código de Defesa do Consumidor.</p></details>` +
-      (ui.buy ? '' : whatsappLink() ? `<p class="notice">A compra online deste modelo ainda não está disponível. <a href="${esc(whatsappLink(`Olá! Tenho interesse no produto ${p.product_name}.`))}" target="_blank" rel="noopener">Fale com o atendimento</a> para consultar.</p>` : '<p class="notice">A compra online deste modelo ainda não está disponível.</p>') +
-      '</div></div></section>' +
-      (related.length ? `<section class="wrap section related" aria-labelledby="related-title"><div class="sec-head"><div><p class="kicker">Mesma categoria</p><h2 id="related-title">Veja também</h2></div><a class="link" href="${category ? categoryLink(category[0]) : '/catalogo'}">Ver todos</a></div><div class="products">${related.map((r) => productCard(r, base)).join('')}</div></section>` : ''),
+      `<nav class="crumb" aria-label="Você está em"><a href="/">Início</a><span>/</span><a href="${category ? categoryLink(category[0]) : '/catalogo'}">${esc(p.category_name || 'Chuteiras')}</a><span>/</span><span aria-current="page">${esc(p.product_name)}</span></nav>` +
+      '<div class="product"><div class="gallery" data-gallery>' +
+      `<div class="primary-photo" data-zoom>${gallery.length ? gallery.map((photo, i) => `<figure class="slide${i === 0 ? ' is-on' : ''}" data-slide="${i}">${imageFor(photo, base, { eager: i === 0, sizes: '(min-width: 900px) 56vw, 100vw' })}</figure>`).join('') : imageFor(null, base)}` +
+      (off ? `<span class="badge badge--sale photo-flag">−${off}%</span>` : '') +
+      (gallery.length ? `<button type="button" class="zoom-btn" data-zoom-open aria-label="Ampliar foto">${icon('expand', 18)}</button>` : '') + '</div>' +
+      thumbs + '</div>' +
+      '<div class="product-info">' +
+      `<p class="eyebrow">${esc([p.brand_name, p.category_name].filter(Boolean).join(' · '))}</p><h1 class="pdp-title">${esc(p.product_name)}</h1>` +
+      (reviews?.count ? `<a class="pdp-rating" href="#avaliacoes">${stars(reviews.avg, { size: 16 })}<span>${esc(String(reviews.avg).replace('.', ','))} · ${reviews.count} ${reviews.count === 1 ? 'avaliação' : 'avaliações'}</span></a>` : '<a class="pdp-rating pdp-rating--none" href="#avaliacoes">Ainda sem avaliações · avaliar</a>') +
+      (color.length === 1 ? `<p class="product-color">Cor: <strong>${esc(color[0])}</strong></p>` : '') +
+      priceBlock +
+      (ui.buy ? buyForm(p, variants, ui)
+        : `<p class="product-color">${availableSizes.length ? `Numerações disponíveis: <strong>${esc(availableSizes.join(', '))}</strong>` + (availableSizes.length < variants.length ? ` · Sem estoque: ${esc(variants.filter((v) => !v.available).map((v) => v.size).join(', '))}` : '') : 'Sem estoque no momento.'}</p>` +
+          (whatsappLink() ? `<p class="notice">A compra online deste modelo ainda não está disponível. <a href="${esc(whatsappLink(`Olá! Tenho interesse no produto ${p.product_name}.`))}" target="_blank" rel="noopener">Fale com o atendimento</a> para consultar.</p>` : '<p class="notice">A compra online deste modelo ainda não está disponível.</p>')) +
+      deliveryBox() +
+      '<div class="pdp-details">' +
+      `<details open><summary>Descrição</summary><div class="description">${desc ? `<p>${esc(desc)}</p>` : `<p>${esc(p.product_name)}${p.brand_name ? ' da ' + esc(p.brand_name) : ''}, chuteira de ${esc((p.category_name ?? 'futebol').toLowerCase())}${story ? ' indicada para ' + esc(story.surface.toLowerCase()) : ''}. Fotos reais do modelo e numeração do 32 ao 46 conforme o estoque.</p>`}${story ? `<p>${esc(story.text)}</p>` : ''}</div></details>` +
+      (specs.length ? `<details><summary>Características</summary><dl class="specs">${specs.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></details>` : '') +
+      `<details><summary>Numerações</summary><div class="description"><p>Disponíveis agora: <strong>${esc(availableSizes.join(', ') || 'nenhuma')}</strong>.</p><p>O ajuste varia por modelo. Meça o pé com a meia de jogo e confira o <a href="/guia#tamanhos">guia de tamanhos</a>.</p></div></details>` +
+      `<details><summary>Entrega e trocas</summary><div class="description"><p>${shippingOptions.map((o) => `${esc(o.name)}: até ${o.days} dias${o.cents ? ' (' + esc(brl(o.cents)) + ')' : ''}`).join(' · ')}, contados após a confirmação do pagamento.</p><p>Você pode desistir da compra em até 7 dias após o recebimento. Veja <a href="/trocas-e-devolucoes">Trocas e devoluções</a> e <a href="/entrega">Entrega e envio</a>.</p></div></details>` +
+      '</div></div></div></section>' +
+      (ui.buy && availableSizes.length ? `<div class="buybar" data-buybar hidden><div class="wrap"><span><small>${esc(p.product_name)}</small><b>${lowest == null ? '' : esc(brl(lowest))}</b></span><a class="button button--primary" href="#comprar" data-buybar-go>Escolher numeração</a></div></div>` : '') +
+      reviewsBlock(p, reviews, ui) +
+      (related.length ? shelf({ id: 'related-title', kicker: 'Veja também', title: 'Você também pode gostar', href: category ? categoryLink(category[0]) : '/catalogo', linkText: 'Ver todos', products: related, base, ratings, promos }) : '') +
+      (gallery.length ? `<dialog class="zoom-dialog" data-zoom-dialog aria-label="Foto ampliada"><form method="dialog"><button class="icon-btn" aria-label="Fechar">${icon('close', 22)}</button></form><div class="zoom-stage">${imageFor({ ...gallery[0], alt_text: gallery[0].alt_text }, base, { sizes: '100vw' })}</div></dialog>` : ''),
   });
 }
 
 export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
   const router = express.Router();
   const repo = catalogRepository(db);
+  const vitrine = vitrineRepository(db);
   const base = mediaBase(productMediaBaseUrl);
   router.use(createImageProxy({ base }));
   // checkout: fábrica opcional (server/loja-checkout.mjs). Sem ela, a loja mostra só o catálogo.
   const ui = checkout ? { cart: { href: '/carrinho', count: '' }, buy: true } : {};
   const page = (options) => layout({ cart: ui.cart, ...options });
 
+  // Configuração da home (barra superior etc.) com cache curto por instância.
+  let homeCache = { at: 0, value: null };
+  const homeSettings = async () => {
+    if (homeCache.value && Date.now() - homeCache.at < 30_000) return homeCache.value;
+    homeCache = { at: Date.now(), value: await vitrine.home() };
+    return homeCache.value;
+  };
+  // Promoções agendadas entram e saem sozinhas (no máximo 1 min de atraso por instância).
+  router.use((_req, _res, next) => { vitrine.syncPromotions().finally(() => next()); });
+
   async function send(res, html, status = 200) {
     let body = versioned(withSeo(html, res.req, publicOrigin));
+    if (!body.includes('class="topbar"') && body.includes('data-site-head>')) {
+      const top = topBar((await homeSettings()).topbar);
+      if (top) body = body.replace('<header class="site-head" data-site-head>', top + '<header class="site-head" data-site-head>');
+    }
     // Contador do carrinho no cabeçalho (o cookie do carrinho é HttpOnly; contamos no servidor).
     if (ui.cart) body = body.replace('data-cart-count></b>', `data-cart-count>${cartItemCount(res.req) || ''}</b>`);
     const hashes = (await inlineScriptHashes(body)).join(' ');
@@ -238,7 +423,7 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
   const notFound = (res) => send(res, page({
     title: 'Página não encontrada',
     description: 'Confira o endereço ou volte ao catálogo.',
-    body: `<section class="wrap block">${emptyState('Página não encontrada', 'Confira o endereço ou volte ao catálogo.')}<p><a class="button" href="/catalogo">Ir para o catálogo</a></p></section>`,
+    body: `<section class="wrap block">${emptyState('Página não encontrada', 'Confira o endereço ou volte ao catálogo.')}<p class="empty-actions"><a class="button button--primary" href="/catalogo">Ir para o catálogo</a></p></section>`,
   }), 404);
 
   const asset = (res, body, type) => res.type(type).set('Cache-Control', 'public, max-age=3600').send(body);
@@ -264,39 +449,100 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
     } catch (error) { next(error); }
   });
 
-  router.get('/guia', async (_, r) => {
-    const picks = await categoryPicks();
-    send(r, page({
-      title: 'Guia de chuteiras e tamanhos',
-      description: 'Entenda a diferença entre campo, society, futsal e trava mista e saiba como medir o pé.',
-      body: guideBody(categoryCards(picks, base)),
-    }));
-  });
   // Uma consulta por categoria: a vitrine "recentes" pode trazer só uma categoria e deixar as outras sem foto.
   const categoryPicks = async () => (await Promise.all(
     categoryGuide.map(([slug]) => repo.list(parseCatalogQuery({ categoria: slug }))),
   )).flatMap((d) => d.products);
-  router.get('/', async (_, r) => {
-    const [data, picks] = await Promise.all([repo.list(parseCatalogQuery({ ordem: 'recentes' })), categoryPicks()]);
-    send(r, home(data, base, picks, ui));
+  const extras = async (products) => {
+    const slugs = [...new Set(products.map((p) => p.slug))];
+    const [ratings, promos] = await Promise.all([vitrine.ratings(slugs), vitrine.promotions(slugs)]);
+    return { ratings, promos };
+  };
+
+  router.get('/guia', async (_, r) => {
+    const [picks, settings] = await Promise.all([categoryPicks(), homeSettings()]);
+    send(r, page({
+      title: 'Guia de chuteiras e tamanhos',
+      description: 'Entenda a diferença entre campo, society, futsal e trava mista e saiba como medir o pé.',
+      active: 'guia',
+      body: guideBody(categoryTiles(picks, base, settings)),
+    }));
+  });
+
+  async function renderHome(res, settings, options) {
+    const [recent, picks, best, offers, featured, reviews] = await Promise.all([
+      repo.list(parseCatalogQuery({ ordem: 'recentes' })), categoryPicks(),
+      repo.list(parseCatalogQuery({ ordem: 'mais-vendidos', disponivel: '1' })),
+      repo.list(parseCatalogQuery({ promocao: '1', disponivel: '1', ordem: 'recentes' })),
+      repo.cards([...settings.featured, ...settings.banners.map((b) => b.product_slug).filter(Boolean)]),
+      vitrine.storeReviews(),
+    ]);
+    // "Mais vendidos" só com vendas reais; sem vendas, a seção não aparece.
+    const bestSellers = best.products.filter((p) => Number(p.sold) > 0).slice(0, 8);
+    let selection = featured.filter((p) => settings.featured.includes(p.slug));
+    // Sem seleção definida no painel: dois modelos disponíveis de cada modalidade (variedade, não repete "Novidades").
+    if (!selection.length) {
+      const per = await Promise.all(categoryGuide.map(([slug]) => repo.list(parseCatalogQuery({ categoria: slug, disponivel: '1', ordem: 'mais-vendidos' }))));
+      const shown = new Set(recent.products.slice(0, 8).map((p) => p.slug));
+      const lists = per.map((d) => d.products.filter((p) => !shown.has(p.slug)));
+      for (let i = 0; i < 2; i++) for (const l of lists) if (l[i]) selection.push(l[i]);
+    }
+    const all = [...recent.products, ...bestSellers, ...offers.products, ...featured, ...selection];
+    send(res, home({ settings, recent, bestSellers, offers: offers.products.slice(0, 8), featured: selection, heroPool: featured, picks, reviews, ...(await extras(all)) }, base, ui, options));
+  }
+  router.get('/', async (_, r) => renderHome(r, await homeSettings(), {}));
+  // Pré-visualização do rascunho do editor da home (link gerado no painel; vence em 2 h).
+  router.get('/previa-home/:token', async (q, r) => {
+    const draft = await vitrine.preview(q.params.token);
+    if (!draft) return notFound(r);
+    return renderHome(r, draft, { preview: true });
   });
   router.get('/catalogo', async (q, r) => {
     const f = parseCatalogQuery(q.query);
-    const [data, meta] = await Promise.all([repo.list(f), repo.facets()]);
-    send(r, catalog(f, data, meta, base, ui));
+    const [data, meta, settings] = await Promise.all([repo.list(f), repo.facets(), homeSettings()]);
+    send(r, catalog(f, data, meta, base, ui, { ...(await extras(data.products)), topbar: settings.topbar }));
   });
   router.get('/produto/:slug', async (q, r) => {
     const { slug } = q.params;
     if (slug.length > 100 || !slugPattern.test(slug)) return notFound(r);
     const p = await repo.product(slug);
     if (!p) return notFound(r);
+    const order = ['recentes', 'maior', 'menor'].includes(q.query.avaliacoes) ? q.query.avaliacoes : 'recentes';
     // Outros modelos reais da mesma categoria, com estoque (sem "mais vendidos" inventado).
-    const related = p.category_slug
-      ? (await repo.list(parseCatalogQuery({ categoria: p.category_slug, disponivel: '1', ordem: 'recentes' }))).products.filter((x) => x.slug !== p.slug).slice(0, 4)
-      : [];
-    return send(r, product(p, base, { ...ui, sizeError: q.query.erro === 'numeracao' }, related));
+    const [related, reviews, promoMap] = await Promise.all([
+      p.category_slug ? repo.list(parseCatalogQuery({ categoria: p.category_slug, disponivel: '1', ordem: 'recentes' })).then((d) => d.products.filter((x) => x.slug !== p.slug).slice(0, 4)) : [],
+      vitrine.reviews(p.slug, order),
+      vitrine.promotions([p.slug]),
+    ]);
+    return send(r, product(p, base, { ...ui, sizeError: q.query.erro === 'numeracao', reviewOrder: order, reviewSent: ['ok', 'verificada'].includes(q.query.avaliacao) ? q.query.avaliacao : '' },
+      related, { reviews, promo: promoMap[p.slug], ...(await extras(related)) }));
   });
-  if (checkout) router.use(checkout({ render: (res, options, status) => send(res, page(options), status), thumb: (row) => imageFor(row, base, { sizes: '96px' }) }).router);
+
+  // Avaliação enviada pelo cliente: entra como pendente e só aparece depois da moderação no painel.
+  const reviewLimiter = rateLimit({ windowMs: 60 * 60_000, limit: 5, standardHeaders: 'draft-8', legacyHeaders: false,
+    handler: (_req, res) => res.status(429).type('text').send('Muitas avaliações enviadas. Tente novamente mais tarde.') });
+  const sameOrigin = (req, res, next) => {
+    const expected = publicOrigin ?? `${req.protocol}://${req.get('host')}`;
+    return req.get('origin') === expected ? next() : res.status(403).type('text').send('Envie o formulário pela loja.');
+  };
+  router.post('/produto/:slug/avaliar', reviewLimiter, sameOrigin, express.urlencoded({ extended: false, limit: '8kb', parameterLimit: 12 }), async (q, r, next) => {
+    try {
+      const { slug } = q.params;
+      if (slug.length > 100 || !slugPattern.test(slug)) return notFound(r);
+      const { review, errors } = parseReviewForm(q.body);
+      const result = errors.length ? null : await vitrine.submitReview(slug, review);
+      if (result?.ok) return r.redirect(303, `${route(slug)}?avaliacao=${result.verified ? 'verificada' : 'ok'}#avaliacoes`);
+      if (result?.error === 'pedido') errors.push('Não encontramos um pedido pago com esse número, e-mail e produto. Confira os dados ou envie sem eles.');
+      else if (result?.error === 'duplicada') errors.push('Este pedido já tem uma avaliação para este produto.');
+      else if (result?.error) errors.push('Não foi possível receber avaliações agora. Tente mais tarde.');
+      const p = await repo.product(slug);
+      if (!p) return notFound(r);
+      const [reviews, promoMap] = await Promise.all([vitrine.reviews(slug), vitrine.promotions([slug])]);
+      return send(r, product(p, base, { ...ui, reviewErrors: errors, reviewDraft: review }, [], { reviews, promo: promoMap[slug] }), 422);
+    } catch (error) { next(error); }
+  });
+
+  if (checkout) router.use(checkout({ render: (res, options, status) => send(res, page(options), status), thumb: (row) => imageFor(row, base, { sizes: '120px' }) }).router);
   router.use((error, _req, res, next) => {
     if (res.headersSent) return next(error);
     console.error('Catálogo indisponível.', /^[A-Z0-9_]{1,40}$/.test(error.code ?? '') ? error.code : 'SEM_CODIGO');

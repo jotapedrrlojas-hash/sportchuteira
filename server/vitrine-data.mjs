@@ -1,0 +1,200 @@
+/**
+ * Dados da vitrine premium (migração 017): configuração da página inicial, avaliações e promoções.
+ *
+ * Tudo aqui degrada com segurança: enquanto a migração 017 não roda no banco, a loja usa a
+ * configuração padrão, não mostra avaliações e não aplica promoções — nunca quebra a página.
+ */
+import { categoryGuide } from './store-markup.mjs';
+
+const KEY = /^[A-Za-z0-9][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*){0,3}$/;
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const str = (v, max) => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '';
+/** Só caminhos internos da loja ("/catalogo?..."), nunca outro domínio. */
+export const safeHref = (v, fallback = '/catalogo') => {
+  const s = str(v, 300);
+  return /^\/(?!\/)[^\s<>"'\\]*$/.test(s) ? s : fallback;
+};
+const imageKey = (v) => { const s = str(v, 200); return KEY.test(s) && !s.includes('..') ? s : ''; };
+const bool = (v, d = true) => typeof v === 'boolean' ? v : d;
+
+export const HOME_SECTIONS = [
+  ['beneficios', 'Barra de benefícios'],
+  ['categorias', 'Escolha seu campo (categorias)'],
+  ['destaques', 'Seleção da loja'],
+  ['mais-vendidos', 'Mais vendidos'],
+  ['promo', 'Banners promocionais'],
+  ['novidades', 'Novidades'],
+  ['ofertas', 'Ofertas'],
+  ['editorial', 'Para cada jogo, uma escolha (editorial)'],
+  ['avaliacoes', 'Avaliações de clientes'],
+  ['confianca', 'Compra segura e políticas'],
+];
+
+/** Configuração padrão: o que a loja mostra antes de alguém editar a página inicial. */
+export const defaultHome = () => ({
+  topbar: { active: true, text: 'Frete grátis para todo o Brasil · Pagamento via Pix', href: '/entrega' },
+  banners: [{
+    active: true,
+    eyebrow: 'Coleção de campo, society e futsal',
+    title: 'SEU PRÓXIMO JOGO COMEÇA AQUI.',
+    subtitle: 'Encontre a chuteira ideal para seu estilo de jogo.',
+    cta1: { label: 'Explorar chuteiras', href: '/catalogo' },
+    cta2: { label: 'Encontre seu modelo', href: '/guia' },
+    image_desktop: '', image_mobile: '', product_slug: '',
+  }],
+  categories: categoryGuide.map(([slug]) => ({ slug, active: true, image_key: '', product_slug: '' })),
+  sections: HOME_SECTIONS.map(([id]) => ({ id, active: true })),
+  featured: [],
+  promo_banners: [],
+});
+
+/** Normaliza o JSON salvo pelo painel (nada de HTML, links externos ou chaves de imagem estranhas). */
+export function normalizeHome(raw) {
+  const d = defaultHome();
+  if (!raw || typeof raw !== 'object' || !Object.keys(raw).length) return d;
+  const link = (x, fb) => ({ label: str(x?.label, 32), href: safeHref(x?.href, fb) });
+  const banners = Array.isArray(raw.banners) ? raw.banners.slice(0, 4).map((b) => ({
+    active: bool(b?.active),
+    eyebrow: str(b?.eyebrow, 60),
+    title: str(b?.title, 72),
+    subtitle: str(b?.subtitle, 160),
+    cta1: link(b?.cta1, '/catalogo'),
+    cta2: link(b?.cta2, '/guia'),
+    image_desktop: imageKey(b?.image_desktop),
+    image_mobile: imageKey(b?.image_mobile),
+    product_slug: SLUG.test(str(b?.product_slug, 100)) ? str(b.product_slug, 100) : '',
+  })).filter((b) => b.title) : d.banners;
+  const known = new Set(categoryGuide.map(([s]) => s));
+  const cats = Array.isArray(raw.categories) ? raw.categories.filter((c) => known.has(c?.slug)).map((c) => ({
+    slug: c.slug, active: bool(c.active), image_key: imageKey(c.image_key),
+    product_slug: SLUG.test(str(c.product_slug, 100)) ? str(c.product_slug, 100) : '',
+  })) : [];
+  for (const c of d.categories) if (!cats.some((x) => x.slug === c.slug)) cats.push(c);
+  const ids = new Set(HOME_SECTIONS.map(([id]) => id));
+  const sections = Array.isArray(raw.sections) ? raw.sections.filter((s) => ids.has(s?.id)).map((s) => ({ id: s.id, active: bool(s.active) })) : [];
+  for (const s of d.sections) if (!sections.some((x) => x.id === s.id)) sections.push(s);
+  return {
+    topbar: { active: bool(raw.topbar?.active, d.topbar.active), text: str(raw.topbar?.text, 120), href: raw.topbar?.href ? safeHref(raw.topbar.href, '') : '' },
+    banners: banners.length ? banners : d.banners,
+    categories: cats,
+    sections,
+    featured: Array.isArray(raw.featured) ? [...new Set(raw.featured.map((s) => str(s, 100)).filter((s) => SLUG.test(s)))].slice(0, 12) : [],
+    promo_banners: Array.isArray(raw.promo_banners) ? raw.promo_banners.slice(0, 2).map((p) => ({
+      active: bool(p?.active), title: str(p?.title, 60), text: str(p?.text, 140),
+      label: str(p?.label, 32) || 'Ver produtos', href: safeHref(p?.href), image_key: imageKey(p?.image_key),
+    })).filter((p) => p.title) : [],
+  };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function vitrineRepository(db, { log = console.error } = {}) {
+  let ready = null;
+  let checkedAt = 0;
+  let syncedAt = 0;
+  async function isReady() {
+    if (ready || Date.now() - checkedAt < 60_000) return Boolean(ready);
+    checkedAt = Date.now();
+    const { rows: [r] } = await db.query("SELECT to_regclass('sports.product_reviews') IS NOT NULL AND to_regclass('sports.home_settings') IS NOT NULL AND to_regprocedure('sports.sync_promotions()') IS NOT NULL AS ok")
+      .catch(() => ({ rows: [] }));
+    ready = Boolean(r?.ok);
+    return ready;
+  }
+  const safe = async (fallback, fn) => {
+    try { return (await isReady()) ? await fn() : fallback; } catch (error) {
+      log('vitrine.dados', /^[A-Z0-9_]{1,40}$/.test(error?.code ?? '') ? error.code : 'SEM_CODIGO');
+      return fallback;
+    }
+  };
+
+  return {
+    isReady,
+    /** Aplica/desfaz promoções no máximo uma vez por minuto por instância (o painel também sincroniza). */
+    syncPromotions: () => safe(0, async () => {
+      if (Date.now() - syncedAt < 60_000) return 0;
+      syncedAt = Date.now();
+      const { rows: [r] } = await db.query('SELECT sports.sync_promotions() AS n');
+      return r?.n ?? 0;
+    }),
+    home: () => safe(defaultHome(), async () => {
+      const { rows: [r] } = await db.query('SELECT published FROM sports.home_settings WHERE singleton');
+      return normalizeHome(r?.published);
+    }),
+    /** Rascunho para a pré-visualização do painel (token aleatório, válido por 2 h). */
+    preview: (token) => safe(null, async () => {
+      if (!UUID.test(token ?? '')) return null;
+      const { rows: [r] } = await db.query('SELECT draft FROM sports.home_settings WHERE singleton AND preview_token = $1::uuid AND preview_expires_at > now()', [token]);
+      return r ? normalizeHome(r.draft) : null;
+    }),
+    /** { slug: { avg, count } } para os cards. */
+    ratings: (slugs) => safe({}, async () => {
+      if (!slugs.length) return {};
+      const { rows } = await db.query('SELECT slug, round(avg(rating)::numeric, 1)::float AS avg, count(*)::int AS count FROM sports.public_reviews WHERE slug = ANY($1::text[]) GROUP BY slug', [slugs]);
+      return Object.fromEntries(rows.map((r) => [r.slug, { avg: Number(r.avg), count: r.count }]));
+    }),
+    /** Promoção vigente por produto (para mostrar o fim real da campanha). */
+    promotions: (slugs) => safe({}, async () => {
+      if (!slugs.length) return {};
+      const { rows } = await db.query('SELECT slug, name, percent, ends_at, show_countdown FROM sports.public_promotions WHERE slug = ANY($1::text[])', [slugs]);
+      return Object.fromEntries(rows.map((r) => [r.slug, r]));
+    }),
+    /** Avaliações aprovadas de um produto, com resumo e distribuição por nota. */
+    reviews: (slug, order = 'recentes') => safe(null, async () => {
+      const sort = { recentes: 'reviewed_at DESC, id DESC', maior: 'rating DESC, reviewed_at DESC', menor: 'rating ASC, reviewed_at DESC' }[order] ?? 'reviewed_at DESC, id DESC';
+      const { rows } = await db.query(`SELECT id, public_name, rating, title, comment, photo_keys, verified_purchase, reviewed_at FROM sports.public_reviews WHERE slug = $1 ORDER BY ${sort} LIMIT 60`, [slug]);
+      const dist = [5, 4, 3, 2, 1].map((n) => rows.filter((r) => r.rating === n).length);
+      const avg = rows.length ? rows.reduce((s, r) => s + r.rating, 0) / rows.length : 0;
+      return { items: rows, count: rows.length, avg: Math.round(avg * 10) / 10, dist };
+    }),
+    /** Avaliações recentes da loja (home): nota média geral e últimas aprovadas. */
+    storeReviews: () => safe(null, async () => {
+      const { rows: [s] } = await db.query('SELECT count(*)::int AS count, round(avg(rating)::numeric, 1)::float AS avg FROM sports.public_reviews');
+      if (!s?.count) return { count: 0, avg: 0, items: [] };
+      const { rows } = await db.query(`SELECT r.public_name, r.rating, r.title, r.comment, r.verified_purchase, r.reviewed_at, r.slug, p.name AS product_name
+        FROM sports.public_reviews r JOIN sports.products p ON p.slug = r.slug WHERE r.rating >= 4 ORDER BY r.reviewed_at DESC, r.id DESC LIMIT 6`);
+      return { count: s.count, avg: Number(s.avg), items: rows };
+    }),
+    /**
+     * Avaliação enviada pelo cliente no site: entra como PENDENTE.
+     * "Compra verificada" só quando número do pedido + e-mail batem com um pedido pago que contém o produto.
+     */
+    submitReview: (slug, input) => safe({ error: 'indisponivel' }, async () => {
+      const { rows: [p] } = await db.query('SELECT id FROM sports.products WHERE slug = $1 AND published_at IS NOT NULL AND published_at <= now()', [slug]);
+      if (!p) return { error: 'produto' };
+      let orderId = null;
+      if (input.pedido && input.email) {
+        const { rows: [o] } = await db.query(`SELECT o.id FROM sports.orders o
+          JOIN sports.order_private_details d ON d.order_id = o.id
+          JOIN sports.order_items oi ON oi.order_id = o.id JOIN sports.variants v ON v.id = oi.variant_id
+          WHERE o.order_number = $1 AND lower(d.buyer_email) = lower($2) AND v.product_id = $3
+            AND o.status IN ('confirmed','preparing','shipped','in_transit','delivered') LIMIT 1`, [input.pedido, input.email, p.id]);
+        orderId = o?.id ?? null;
+        if (!orderId) return { error: 'pedido' };
+        const { rows: [dup] } = await db.query('SELECT 1 FROM sports.product_reviews WHERE order_id = $1 AND product_id = $2', [orderId, p.id]);
+        if (dup) return { error: 'duplicada' };
+      }
+      await db.query(`INSERT INTO sports.product_reviews (product_id, order_id, public_name, rating, title, comment, status, verified_purchase, source, authorization_note)
+        VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, 'site', 'Enviada pelo cliente no site, com aceite de publicação.')`,
+      [p.id, orderId, input.nome, input.nota, input.titulo, input.comentario, Boolean(orderId)]);
+      return { ok: true, verified: Boolean(orderId) };
+    }),
+  };
+}
+
+/** Valida o formulário público de avaliação. */
+export function parseReviewForm(body = {}) {
+  const v = {
+    nome: str(body.nome, 60), nota: Number.parseInt(body.nota, 10), titulo: str(body.titulo, 120),
+    comentario: String(body.comentario ?? '').replace(/\r\n/g, '\n').trim().slice(0, 2000),
+    pedido: /^[0-9]{1,12}$/.test(str(body.pedido, 12)) ? str(body.pedido, 12) : '',
+    email: str(body.email, 160).toLowerCase(), aceite: body.aceite === 'on',
+  };
+  const errors = [];
+  if (v.nome.length < 2) errors.push('Informe como seu nome deve aparecer (ex.: primeiro nome).');
+  if (!(v.nota >= 1 && v.nota <= 5)) errors.push('Escolha uma nota de 1 a 5 estrelas.');
+  if (v.comentario.length < 10) errors.push('Conte um pouco mais (mínimo de 10 caracteres).');
+  if ((v.pedido && !v.email) || (!v.pedido && v.email)) errors.push('Para marcar como compra verificada, informe o número do pedido e o e-mail usado na compra.');
+  if (v.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) errors.push('Informe um e-mail válido.');
+  if (!v.aceite) errors.push('Confirme que autoriza a publicação da avaliação.');
+  return { review: v, errors };
+}

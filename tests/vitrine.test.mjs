@@ -1,0 +1,125 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
+import { vitrineRepository, normalizeHome, defaultHome, parseReviewForm, safeHref } from '../server/vitrine-data.mjs';
+
+async function setup(t) {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec("create role anon; create role authenticated; create schema auth; create function auth.uid() returns uuid language sql as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;");
+  const dir = new URL('../db/migrations/', import.meta.url);
+  for (const nome of (await readdir(dir)).filter((s) => s.endsWith('.sql')).sort()) await db.exec(await readFile(new URL(nome, dir), 'utf8'));
+  await db.exec(`
+    INSERT INTO sports.categories (slug, name) VALUES ('campo', 'Campo'), ('futsal', 'Futsal');
+    INSERT INTO sports.products (category_id, name, slug, published_at) SELECT id, 'Chuteira Campo', 'chuteira-campo', now() - interval '1 day' FROM sports.categories WHERE slug = 'campo';
+    INSERT INTO sports.products (category_id, name, slug, published_at) SELECT id, 'Chuteira Futsal', 'chuteira-futsal', now() - interval '1 day' FROM sports.categories WHERE slug = 'futsal';
+    INSERT INTO sports.variants (product_id, sku, size_label, color_label, price_cents, active, unlimited_stock)
+      SELECT id, slug || '-40', '40', 'Preta', 20000, true, true FROM sports.products;`);
+  const marketing = randomUUID(), atendimento = randomUUID(), estoque = randomUUID();
+  await db.query("INSERT INTO sports.admins (subject_id, role) VALUES ($1, 'marketing'), ($2, 'atendimento'), ($3, 'estoque')", [marketing, atendimento, estoque]);
+  const as = (fn) => async (acao, dados = {}, who = marketing) => {
+    await db.query("select set_config('request.jwt.claim.sub', $1, false)", [who]);
+    await db.exec('set role authenticated');
+    try { return (await db.query(`select public.${fn}($1, $2::jsonb) as r`, [acao, JSON.stringify(dados)])).rows[0].r; }
+    finally { await db.exec('reset role'); }
+  };
+  return { db, marketing, atendimento, estoque, avaliacao: as('sc_avaliacao'), home: as('sc_home'), promocao: as('sc_promocao') };
+}
+
+test('reviews: role check, manual entry needs authorization, only approved reviews are public', async (t) => {
+  const { db, atendimento, estoque, avaliacao } = await setup(t);
+  const repo = vitrineRepository(db, { log: () => {} });
+  await assert.rejects(avaliacao('painel', {}, estoque), { code: '42501' });
+  const base = { produto: 'chuteira-campo', nome: 'Carlos M.', nota: '5', titulo: 'Ótima', comentario: 'Encaixe perfeito no pé, recomendo.' };
+  await assert.rejects(avaliacao('criar', base), /autorização/);
+  await assert.rejects(avaliacao('criar', { ...base, nota: '6', autorizacao: 'WhatsApp, autorizou' }), /1 a 5/);
+  await assert.rejects(avaliacao('criar', { ...base, fotos: ['outra-pasta/x.webp'], autorizacao: 'WhatsApp, autorizou' }), /avaliacoes\//);
+  const { id } = await avaliacao('criar', { ...base, autorizacao: 'WhatsApp em 02/12, cliente autorizou' }, atendimento);
+  assert.equal((await repo.reviews('chuteira-campo')).count, 0, 'pending review is not public');
+  await avaliacao('moderar', { id, status: 'approved' }, atendimento);
+  await avaliacao('criar', { ...base, nome: 'Ana', nota: '3', comentario: 'Boa, mas a forma é estreita.', status: 'approved', autorizacao: 'E-mail, autorizou' });
+  const r = await repo.reviews('chuteira-campo', 'menor');
+  assert.equal(r.count, 2);
+  assert.equal(r.avg, 4);
+  assert.deepEqual(r.dist, [1, 0, 1, 0, 0]);
+  assert.equal(r.items[0].rating, 3, 'sorted lowest first');
+  assert.deepEqual(await repo.ratings(['chuteira-campo', 'chuteira-futsal']), { 'chuteira-campo': { avg: 4, count: 2 } });
+  await avaliacao('moderar', { id, status: 'hidden' });
+  assert.equal((await repo.reviews('chuteira-campo')).count, 1, 'hidden review leaves the store');
+  const painel = await avaliacao('painel');
+  assert.equal(painel.total, 2);
+  assert.equal(painel.produtos_sem_avaliacao, 1);
+  const lista = await avaliacao('listar', { status: 'hidden' });
+  assert.equal(lista.length, 1);
+  assert.equal(lista[0].autorizacao, 'WhatsApp em 02/12, cliente autorizou');
+  await assert.rejects(avaliacao('remover', { id }, atendimento), { code: '42501' }, 'support cannot delete');
+  const gerente = randomUUID();
+  await db.query("INSERT INTO sports.admins (subject_id, role) VALUES ($1, 'gerente')", [gerente]);
+  await avaliacao('remover', { id }, gerente);
+  const { rows } = await db.query("SELECT count(*)::int n FROM sports.admin_audit WHERE action LIKE 'avaliacao.%'");
+  assert.ok(rows[0].n >= 4, 'moderation is audited');
+});
+
+test('reviews sent on the site arrive pending; verified only with a real paid order', async (t) => {
+  const { db } = await setup(t);
+  const repo = vitrineRepository(db, { log: () => {} });
+  const { review, errors } = parseReviewForm({ nome: 'Lu', nota: '4', comentario: 'Muito confortável no society.', aceite: 'on' });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(await repo.submitReview('chuteira-campo', review), { ok: true, verified: false });
+  assert.deepEqual(await repo.submitReview('chuteira-campo', { ...review, pedido: '123', email: 'a@b.co' }), { error: 'pedido' });
+  assert.deepEqual(await repo.submitReview('nao-existe', review), { error: 'produto' });
+  const { rows: [r] } = await db.query('SELECT status, verified_purchase, source FROM sports.product_reviews');
+  assert.deepEqual(r, { status: 'pending', verified_purchase: false, source: 'site' });
+  assert.ok(parseReviewForm({ nome: 'X', nota: '9', comentario: 'curto' }).errors.length >= 3);
+});
+
+test('promotions apply the sale price during the period and restore it afterwards', async (t) => {
+  const { db, promocao } = await setup(t);
+  const price = async () => (await db.query("SELECT sale_price_cents FROM sports.variants WHERE sku = 'chuteira-campo-40'")).rows[0].sale_price_cents;
+  await assert.rejects(promocao('criar', { nome: 'Black', percentual: '95', inicio: new Date().toISOString(), fim: new Date(Date.now() + 864e5).toISOString(), categoria: 'campo' }), /1 a 90/);
+  await assert.rejects(promocao('criar', { nome: 'Datas', percentual: '10', inicio: new Date().toISOString(), fim: new Date(Date.now() - 864e5).toISOString(), categoria: 'campo' }), /data final/);
+  const { id } = await promocao('criar', { nome: 'Semana do Campo', percentual: '20', inicio: new Date(Date.now() - 6e4).toISOString(), fim: new Date(Date.now() + 864e5).toISOString(), categoria: 'campo' });
+  await promocao('listar');
+  assert.equal(await price(), 16000);
+  const repo = vitrineRepository(db, { log: () => {} });
+  const promos = await repo.promotions(['chuteira-campo', 'chuteira-futsal']);
+  assert.equal(promos['chuteira-campo'].name, 'Semana do Campo');
+  assert.equal(promos['chuteira-futsal'], undefined);
+  const [p] = await promocao('listar');
+  assert.equal(p.situacao, 'Em andamento');
+  assert.equal(p.variantes_com_preco, 1);
+  await promocao('desativar', { id });
+  assert.equal(await price(), null, 'original price is back');
+});
+
+test('home editor: draft with expiring preview, publish, and sanitized config', async (t) => {
+  const { db, home, estoque } = await setup(t);
+  const repo = vitrineRepository(db, { log: () => {} });
+  await assert.rejects(home('obter', {}, estoque), { code: '42501' });
+  assert.deepEqual(await repo.home(), defaultHome(), 'default before anything is published');
+  const inicial = await home('obter');
+  const config = { ...defaultHome(), banners: [{ active: true, title: 'Nova coleção', subtitle: 'Teste', cta1: { label: 'Ver', href: 'https://malicioso.example/' }, image_desktop: 'banners/a.webp' }] };
+  await assert.rejects(home('salvar_rascunho', { config, revisao: inicial.revisao + 5 }), /outra pessoa/);
+  const salvo = await home('salvar_rascunho', { config, revisao: inicial.revisao });
+  const previa = await repo.preview(salvo.previa);
+  assert.equal(previa.banners[0].title, 'Nova coleção');
+  assert.equal(previa.banners[0].cta1.href, '/catalogo', 'external link is replaced');
+  assert.equal((await repo.home()).banners[0].title, 'SEU PRÓXIMO JOGO COMEÇA AQUI.', 'store unchanged before publishing');
+  assert.equal(await repo.preview(randomUUID()), null);
+  await home('publicar', { revisao: salvo.revisao });
+  assert.equal((await repo.home()).banners[0].title, 'Nova coleção');
+  assert.equal(normalizeHome({ banners: Array.from({ length: 6 }, (_, i) => ({ title: 'B' + i })) }).banners.length, 4);
+  assert.equal(normalizeHome({ banners: [{ title: 'x', image_desktop: '../segredo' }] }).banners[0].image_desktop, '');
+  assert.equal(safeHref('//evil.example'), '/catalogo');
+  assert.equal(safeHref('/catalogo?categoria=campo'), '/catalogo?categoria=campo');
+});
+
+test('storefront keeps working with default content when migration 017 is missing', async () => {
+  const fake = { query: async () => { throw Object.assign(new Error('relation does not exist'), { code: '42P01' }); } };
+  const repo = vitrineRepository(fake, { log: () => {} });
+  assert.deepEqual(await repo.home(), defaultHome());
+  assert.equal(await repo.reviews('x'), null);
+  assert.deepEqual(await repo.ratings(['x']), {});
+});
