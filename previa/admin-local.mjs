@@ -4,19 +4,20 @@ import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypt
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 
-const source = fileURLToPath(new URL('../server/',import.meta.url));
+const source = join(import.meta.dirname, '..', 'server');
 const { AdminAccessError, makeAdminGuard } = await import(pathToFileURL(join(source, 'admin-access.mjs')));
 const { rateLimit } = createRequire(join(source, 'admin-app.mjs'))('express-rate-limit');
-const profileDir = fileURLToPath(new URL('../.dados-previa/',import.meta.url));
+const profileDir = join(process.env.LOCALAPPDATA || homedir(), 'SportsChuteirasPrevia3002');
 const accountsPath = join(profileDir, 'acessos-locais.json');
 const configPath = join(profileDir, 'vitrine.json');
 const cookie = 'sports_preview_admin';
 const sessionAge = 60 * 60 * 1000;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
-const options = { httpOnly: true, sameSite: 'strict', path: '/admin' };
+const hostedOrigin = process.env.RENDER_EXTERNAL_URL;
+const options = { secure: Boolean(hostedOrigin), httpOnly: true, sameSite: 'strict', path: '/admin' };
 const defaults = { revision: 'initial', title: 'O FUTEBOL COMEÇA NOS SEUS PÉS.', subtitle: 'Encontre a chuteira ideal para o seu jogo — campo, society, futsal ou trava mista.', cta: 'Encontre sua chuteira', hero: 'campo-adidas-f50-laranja-azul', featured: ['campo-mercurial-scary-good','campo-adidas-f50','campo-mercurial-vini-jr','mista-mercurial-united-001'] };
 
 function readJson(path, fallback) {
@@ -25,17 +26,25 @@ function readJson(path, fallback) {
 }
 
 function shell(title, body, admin) {
-  const navigation = admin ? `<aside class="admin-side"><a class="admin-brand" href="/admin">SportsChuteiras</a><nav aria-label="Painel"><a href="/admin">Painel</a><a href="/admin/pedidos">Pedidos</a><a href="/admin/catalogo">Catálogo e estoque</a><a href="/admin/vitrine">Editar vitrine</a>${admin.role === 'superadmin' ? '<a href="/admin/integracoes">Integrações</a>' : ''}<a href="/">Ver vitrine</a></nav><form method="post" action="/admin/logout"><button class="button">Sair</button></form></aside>` : '';
-  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | SportsChuteiras</title><link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/store.css"><link rel="stylesheet" href="/admin/style.css"></head><body class="admin-preview"><a class="skip" href="#conteudo">Ir ao conteúdo</a><div class="${admin ? 'admin-layout' : 'admin-login'}">${navigation}<main class="admin-main" id="conteudo"><p class="kicker">ADMINISTRAÇÃO LOCAL</p><h1>${esc(title)}</h1>${body}</main></div></body></html>`;
+  const navigation = admin ? `<aside class="admin-side"><a class="admin-brand" href="/admin">SportsChuteiras</a><nav aria-label="Painel"><a href="/admin">Painel</a><a href="/admin/pedidos">Pedidos</a><a href="/admin/catalogo">Catálogo e estoque</a><a href="/admin/vitrine">Editar vitrine</a>${admin.role === 'superadmin' ? '<a href="/admin/integracoes">Integrações</a>' : ''}<a href="${hostedOrigin ? 'https://sports-chuteiras-checkout-teste.victoriouscactus8.chatgpt.site/' : '/'}">Ver vitrine</a></nav><form method="post" action="/admin/logout"><button class="button">Sair</button></form></aside>` : '';
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | SportsChuteiras</title><link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/store.css"><link rel="stylesheet" href="/admin/style.css"></head><body class="admin-preview"><a class="skip" href="#conteudo">Ir ao conteúdo</a><div class="${admin ? 'admin-layout' : 'admin-login'}">${navigation}<main class="admin-main" id="conteudo"><p class="kicker">ADMINISTRAÇÃO</p><h1>${esc(title)}</h1>${body}</main></div></body></html>`;
 }
 
 export function registerLocalAdmin(app, express, cards, integratedCatalog) {
   mkdirSync(profileDir, { recursive: true });
-  if (!readJson(accountsPath, null)) {
+  if (!hostedOrigin && !readJson(accountsPath, null)) {
     const generated = Object.fromEntries(['store_admin','superadmin'].map(role => [role, { id: randomUUID(), password: randomBytes(24).toString('base64url') }]));
     writeFileSync(accountsPath, JSON.stringify(generated, null, 2), { flag: 'wx', mode: 0o600 });
   }
-  const loaded = readJson(accountsPath, null);
+  const loaded = hostedOrigin ? {
+    store_admin:{id:randomUUID(),password:process.env.STORE_ADMIN_PASSWORD},
+    superadmin:{id:randomUUID(),password:process.env.SUPERADMIN_PASSWORD},
+  } : readJson(accountsPath, null);
+  if (hostedOrigin && (new URL(hostedOrigin).protocol !== 'https:' ||
+      Object.values(loaded).some(a=>!a.password || a.password.length < 16 || a.password.length > 128) ||
+      loaded.store_admin.password === loaded.superadmin.password)) {
+    throw new Error('Configure a origem HTTPS e duas senhas administrativas distintas de 16 a 128 caracteres.');
+  }
   const salt = randomBytes(32);
   const digest = password => scryptSync(password, salt, 32);
   const roles = new Map(['store_admin','superadmin'].map(role => [role, { id: loaded[role].id, hash: digest(loaded[role].password) }]));
@@ -65,10 +74,10 @@ export function registerLocalAdmin(app, express, cards, integratedCatalog) {
       return res.status(error.status).type('html').send(shell('Acesso restrito','<p><a href="/admin">Voltar ao painel</a></p>'));
     }
   };
-  const login = message => shell('Entrar no painel', `${message ? '<p role="alert">Acesso inválido.</p>' : ''}<form method="post" action="/admin/login"><label for="username">Usuário</label><input id="username" name="username" autocomplete="username" required maxlength="40"><label for="password">Senha local</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="128"><button class="button lime">Entrar</button></form>`);
+  const login = message => shell('Entrar no painel', `${message ? '<p role="alert">Acesso inválido.</p>' : ''}<form method="post" action="/admin/login"><label for="username">Usuário</label><input id="username" name="username" autocomplete="username" required maxlength="40"><label for="password">Senha</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="128"><button class="button lime">Entrar</button></form>`);
   app.use('/admin', (req, res, next) => {
     res.set('Content-Security-Policy', "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
-    if (req.method === 'POST' && req.get('origin') !== 'http://' + req.get('host')) return res.sendStatus(403);
+    if (req.method === 'POST' && req.get('origin') !== (hostedOrigin ?? ('http://' + req.get('host')))) return res.sendStatus(403);
     next();
   });
   const form = express.urlencoded({ extended: false, limit: '4kb', parameterLimit: 12 });

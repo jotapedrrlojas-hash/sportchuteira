@@ -123,7 +123,7 @@ export function createNotifier({ senders = {}, outbox, origin }) {
   };
 }
 
-/** Outbox PostgreSQL (migration 008): a restrição UNIQUE impede reenvios. */
+/** Outbox PostgreSQL (migration 012): a restrição UNIQUE impede reenvios. */
 export function outboxRepository(db) {
   return {
     async claim(orderId, event, channel) {

@@ -1,4 +1,4 @@
--- 008 — Envio de pedidos à Rastrocode e fila de comunicações pós-venda.
+-- 012 — Envio de pedidos à Rastrocode e fila de comunicações pós-venda.
 -- Requer 001_base.sql. Não altera status de pedidos: o envio só passa a
 -- "shipped" por confirmação operacional real, nunca pela simples requisição.
 BEGIN;

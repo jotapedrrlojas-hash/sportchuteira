@@ -8,7 +8,8 @@
   },
   "scripts": {
     "test": "node --test",
-    "start": "node --env-file-if-exists=.env server/start.mjs"
+    "start": "node --env-file-if-exists=.env server/start.mjs",
+    "previa": "node previa/previa-ceps.mjs"
   },
   "keywords": [],
   "author": "",

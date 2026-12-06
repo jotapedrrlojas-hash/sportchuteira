@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: sports-chuteiras-admin
+    runtime: node
+    plan: starter
+    buildCommand: npm ci
+    startCommand: node previa/previa-ceps.mjs
+    healthCheckPath: /healthz
+    disk:
+      name: dados-painel
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: LOCALAPPDATA
+        value: /var/data
+      - key: STORE_ADMIN_PASSWORD
+        generateValue: true
+      - key: SUPERADMIN_PASSWORD
+        generateValue: true

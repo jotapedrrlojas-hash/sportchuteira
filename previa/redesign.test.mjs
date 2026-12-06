@@ -8,7 +8,8 @@ const get=async(path,cookie)=>{
 const post=(path,params,cookie)=>fetch(root+path,{method:'POST',redirect:'manual',headers:{origin:root,...(cookie?{cookie}:{})},body:new URLSearchParams(params)});
 test('The home uses a local product, links to each surface, and includes a buying guide',async()=>{
  const home=await get('/');
- assert.match(home,/O FUTEBOL<br>COMEÇA <span>NOS SEUS PÉS\./);assert.match(home,/assets\/hero-cutout\.webp/);
+ // O título pode ter sido personalizado no painel (vitrine.json): aceita o padrão ou o título salvo.
+ assert.match(home,/O FUTEBOL<br>COMEÇA <span>NOS SEUS PÉS\.|<h1 class="hero-custom">/);assert.match(home,/assets\/hero-cutout\.webp/);
  for (const cat of ['campo','society','futsal','trava-mista']) assert.ok(home.includes('categoria='+cat));
  assert.match(await get('/guia'),/Como medir o pé/);
 });

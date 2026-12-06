@@ -10,7 +10,7 @@ const key = 'test-key-' + 'x'.repeat(24);
 let paidOrder, unpaidOrder;
 
 before(async () => {
-  for (const file of ['001_base.sql', '008_shipping_dispatch.sql']) {
+  for (const file of ['001_base.sql', '012_shipping_dispatch.sql']) {
     await db.exec(await readFile(new URL('../db/migrations/' + file, import.meta.url), 'utf8'));
   }
   const insert = async (status) => (await db.query(`INSERT INTO sports.orders (status, subtotal_cents, shipping_cents) VALUES ($1, 14900, 0) RETURNING id`, [status])).rows[0].id;

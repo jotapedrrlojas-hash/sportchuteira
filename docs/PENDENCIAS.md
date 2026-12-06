@@ -22,7 +22,7 @@ Atualizado em 05/12/2026. Nada abaixo foi preenchido com dados inventados: enqua
 
 - A chave privada compartilhada anteriormente deve ser **revogada** no painel e substituída por uma nova, guardada só no ambiente do servidor.
 - O painel de API (conferido por print em 05/12/2026) lista apenas `POST /api/v1/orders` ("cria um pedido na sua operação"), `GET /api/v1/balance` ("saldo atual de créditos") e um exemplo de `curl` **sem corpo JSON**. Não há documentação de campos no painel — pedir ao suporte da Rastrocode. Falta confirmar: JSON de criação de pedido (campos obrigatórios/opcionais, comprador, endereço, itens, valores em centavos ou reais, identificador), respostas de sucesso/erro, consulta e atualização de pedidos, webhooks e assinatura, limites e idempotência.
-- O que já existe (`server/rastrocode.mjs`, migration `008`): cliente HTTPS para `POST /api/v1/orders` com `Authorization: Bearer`, fila com um registro por pedido, só pedidos pagos e confirmados entram, reserva atômica contra envio duplo, nova tentativa apenas em 429/503, `needs_review` em timeout/5xx (o pedido pode ter sido criado — conferir no painel antes de reenviar), nenhum dado pessoal ou chave em logs, e o status do pedido **não** muda para "enviado" pela requisição.
+- O que já existe (`server/rastrocode.mjs`, migration `012`): cliente HTTPS para `POST /api/v1/orders` com `Authorization: Bearer`, fila com um registro por pedido, só pedidos pagos e confirmados entram, reserva atômica contra envio duplo, nova tentativa apenas em 429/503, `needs_review` em timeout/5xx (o pedido pode ter sido criado — conferir no painel antes de reenviar), nenhum dado pessoal ou chave em logs, e o status do pedido **não** muda para "enviado" pela requisição.
 - Verificar a nova chave sem criar pedidos: `node --env-file=.env scripts/rastrocode-verificar-chave.mjs` (consulta o saldo).
 - Para ativar: implementar `mapOrder(order)` com os campos exatos da documentação, testar em conta de homologação e chamar `enqueue` + `dispatch` após a confirmação do pagamento.
 - O widget de rastreio (`/rastrear-pedido`) já está integrado com o identificador fornecido; a consulta real depende de pedidos cadastrados na Rastrocode.
@@ -61,5 +61,5 @@ Atualizado em 05/12/2026. Nada abaixo foi preenchido com dados inventados: enqua
 ## 7. Antes da publicação
 
 - Confirmar procedência/licença das fotos, preços e estoque por SKU.
-- Executar as migrations 004–008 no banco de homologação; configurar HTTPS e `TRUST_PROXY_CIDRS`.
+- Executar as migrations 004–012 no banco de homologação; configurar HTTPS e `TRUST_PROXY_CIDRS`.
 - Revisar backups e o ensaio de restauração.

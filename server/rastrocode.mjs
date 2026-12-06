@@ -92,7 +92,7 @@ export function createRastrocodeClient({ apiKey, baseUrl = 'https://app.rastroco
   };
 }
 
-/** Repositório PostgreSQL (migration 008). Todas as transições são atômicas. */
+/** Repositório PostgreSQL (migration 012). Todas as transições são atômicas. */
 export function dispatchRepository(db) {
   return {
     /** Enfileira apenas pedidos pagos e confirmados; repetir a chamada não duplica. */

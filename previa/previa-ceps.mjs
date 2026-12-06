@@ -4,6 +4,7 @@ import {colorsOf} from './cores-local.mjs';
 import {registerLocalAdmin} from './admin-local.mjs';
 import {registerCart} from './carrinho-ceps.mjs';
 import {createStorefront} from './storefront-redesign.mjs';
+import {favicon} from '../server/store-markup.mjs';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -75,6 +76,23 @@ const db={async query(sql,args=[],color){
 }};
 const app=express();
 app.disable('x-powered-by');
+const hostedOrigin=process.env.RENDER_EXTERNAL_URL;
+if(hostedOrigin){
+  const hostname=new URL(hostedOrigin).host;
+  app.get('/healthz',(_,res)=>res.sendStatus(200));
+  app.use((req,res,next)=>{
+    if(req.headers.host!==hostname)return res.sendStatus(421);
+    res.set({'Strict-Transport-Security':'max-age=31536000','Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow','X-Content-Type-Options':'nosniff'});
+    next();
+  });
+  app.get('/',(_,res)=>res.redirect(303,'/admin'));
+  // Painel hospedado usa a mesma identidade visual da loja (server/assets/store.css).
+  app.get('/assets/store.css',(_,res)=>res.type('text/css').sendFile(join(checkout,'server','assets','store.css')));
+  app.get('/assets/favicon.svg',(_,res)=>res.type('image/svg+xml').send(favicon));
+  const integration=process.env.DATABASE_URL ? registerIntegration(express(),express) : null;
+  registerLocalAdmin(app,express,cards,integration?.admin);
+  app.listen(Number(process.env.PORT || 10000),'0.0.0.0');
+}else{
 app.use((req,res,next)=>{
   if(!['127.0.0.1:3017','localhost:3017'].includes(req.headers.host)) return res.sendStatus(421);
   res.set({'X-Robots-Tag':'noindex, nofollow','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
@@ -90,3 +108,5 @@ const homeSettings = registerLocalAdmin(app,express,cards,integration.admin);
 app.use(createStorefront({db,previewProducts:cards,homeSettings,productMediaBaseUrl:'https://127.0.0.1:3017/preview-media/'}));
 app.listen(3017,'127.0.0.1',()=>console.log('Local preview ready'));
 
+
+}
