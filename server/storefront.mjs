@@ -208,7 +208,7 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
         (base ? ' ' + base.origin : '') + (trackerOrigin ? ' ' + trackerOrigin : '') +
         (connectSrc ? '; connect-src ' + connectSrc : '') +
         (trackerOrigin ? '; frame-src ' + trackerOrigin + '; child-src ' + trackerOrigin : '') +
-        "; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        "; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; upgrade-insecure-requests",
     });
     res.type('html').send(body);
   }
