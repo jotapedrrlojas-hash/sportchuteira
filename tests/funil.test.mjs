@@ -40,8 +40,11 @@ test('funnel events: allow-list and validation', () => {
   assert.equal(parseFunnelEvent('{"e":"purchase","v":100}'), null, 'purchases come from the orders table, not the browser');
   assert.equal(parseFunnelEvent('nada'), null);
   assert.equal(parseFunnelEvent({ e: 'search', q: '   ' }), null);
-  assert.deepEqual(parseFunnelEvent({ e: 'search', q: '  Chuteira  NIKE ', n: 3 }), { event: 'search', slug: null, term: 'chuteira nike', results: 3, value: null });
-  assert.deepEqual(parseFunnelEvent({ e: 'view_item', slug: 'Bad Slug', v: 15990 }), { event: 'view_item', slug: null, term: null, results: null, value: 15990 });
+  assert.deepEqual(parseFunnelEvent({ e: 'search', q: '  Chuteira  NIKE ', n: 3 }), { event: 'search', slug: null, term: 'chuteira nike', results: 3, value: null, utmSource: null, utmCampaign: null });
+  assert.deepEqual(parseFunnelEvent({ e: 'view_item', slug: 'Bad Slug', v: 15990 }), { event: 'view_item', slug: null, term: null, results: null, value: 15990, utmSource: null, utmCampaign: null });
+  assert.deepEqual(parseFunnelEvent({ e: 'page_view', us: ' Meta ', uc: 'Black-Friday' }), { event: 'page_view', slug: null, term: null, results: null, value: null, utmSource: 'meta', utmCampaign: 'black-friday' });
+  assert.equal(parseFunnelEvent({ e: 'view_item', us: 'meta', uc: 'x' }).utmCampaign, null, 'campaign only on the landing page view');
+  assert.equal(parseFunnelEvent({ e: 'page_view', us: 'meta' }).utmSource, null, 'source without campaign is ignored');
 });
 
 test('funnel: anonymous daily visitors, rates from real paid orders, admin-only report', async (t) => {

@@ -3,6 +3,7 @@
 // aqui SEM duplicar cadastro — o produto continua na categoria dele e também aparece na coleção.
 // Categorias e coleções sem produto publicado não aparecem na loja, mesmo marcadas como visíveis.
 import { esc, icon, brl, num, badge, cabecalho, painelLateral, carregando, campo, confirmar } from './ui.js';
+import { escolherProdutos } from './seletor-produtos.js';
 
 const DEPARTAMENTOS = { chuteiras: 'Chuteiras', bolas: 'Bolas', bolsas: 'Bolsas e mochilas', garrafas: 'Garrafas e hidratação', acessorios: 'Acessórios' };
 const MODOS = { manual: 'Escolhida no painel', ofertas: 'Automática: produtos com preço promocional', 'mais-vendidos': 'Automática: produtos com vendas pagas', novidades: 'Automática: últimos publicados' };
@@ -76,40 +77,29 @@ export async function colecoes(box, ctx) {
   }
 
   async function gerenciar(c) {
-    const d = painelLateral({ titulo: 'Produtos da coleção ' + c.nome, subtitulo: 'Busque e adicione produtos já cadastrados. A ordem aqui é a ordem na loja.', largura: 'lg', aoFechar: () => ctx.recarregar() });
+    const d = painelLateral({ titulo: 'Produtos da coleção ' + c.nome, subtitulo: 'Escolha produtos já cadastrados pela foto. A ordem aqui é a ordem na loja.', largura: 'lg', aoFechar: () => ctx.recarregar() });
     let itens = [];
     const desenhar = () => {
-      d.corpo.innerHTML = (podeEditar ? `<div class="suggest"><label class="field"><span class="field-label">Adicionar produto</span><input data-busca placeholder="Nome, marca ou categoria" autocomplete="off"></label><div class="suggest-list" data-sug hidden></div></div>` : '') +
+      d.corpo.innerHTML = (podeEditar ? `<div class="row"><button type="button" class="btn btn--primary" data-abrir-base>${icon('plus', 16)} Adicionar produtos da loja</button><span class="muted">Escolha pela foto, sem digitar nome ou SKU.</span></div>` : '') +
         (itens.length ? `<ol class="pick-list mt-2">${itens.map((p, i) => `<li class="pick"><span class="thumb">${p.capa ? `<img src="${esc(ctx.imagem(p.capa, 240))}" alt="">` : icon('image', 18)}</span>` +
           `<span class="grow"><b>${esc(p.nome)}</b><small> ${esc([p.categoria, p.marca, p.preco ? brl(p.preco) : ''].filter(Boolean).join(' · '))}</small> ${p.publicado ? '' : badge('Rascunho: não aparece', 'warning')}</span>` +
           (podeEditar ? `<span><button type="button" class="btn btn--ghost btn--icon btn--sm" data-mover="${i}:-1"${i === 0 ? ' disabled' : ''} aria-label="Subir">${icon('up', 16)}</button>` +
             `<button type="button" class="btn btn--ghost btn--icon btn--sm" data-mover="${i}:1"${i === itens.length - 1 ? ' disabled' : ''} aria-label="Descer">${icon('down', 16)}</button>` +
             `<button type="button" class="btn btn--ghost btn--icon btn--sm" data-tirar="${esc(p.slug)}" aria-label="Tirar da coleção">${icon('close', 16)}</button></span>` : '') + '</li>').join('')}</ol>`
           : `<p class="muted mt-2">Nenhum produto nesta coleção. Enquanto estiver vazia, ela não aparece na loja.</p>`);
-      const busca = d.corpo.querySelector('[data-busca]'), sug = d.corpo.querySelector('[data-sug]');
-      if (busca) {
-        let timer;
-        busca.oninput = () => {
-          clearTimeout(timer);
-          const q = busca.value.trim();
-          if (q.length < 2) { sug.hidden = true; return; }
-          timer = setTimeout(async () => {
-            let res = [];
-            try { res = (await call('buscar_produtos', { busca: q })).filter((p) => !itens.some((x) => x.slug === p.slug)).slice(0, 12); } catch (err) { return ctx.falha(err); }
-            sug.innerHTML = res.length ? res.map((p) => `<button type="button" data-add="${esc(p.slug)}"><span class="thumb">${p.capa ? `<img src="${esc(ctx.imagem(p.capa, 240))}" alt="">` : icon('image', 18)}</span><span><b>${esc(p.nome)}</b><small>${esc([p.categoria, p.marca, p.publicado ? '' : 'rascunho'].filter(Boolean).join(' · '))}</small></span></button>`).join('') : '<p class="muted">Nenhum produto encontrado.</p>';
-            sug.hidden = false;
-          }, 250);
-        };
-        busca.onkeydown = (e) => { if (e.key === 'Escape') sug.hidden = true; };
-      }
     };
     const recarregar = async () => { itens = await call('colecao_produtos', { slug: c.slug }); desenhar(); };
     d.corpo.addEventListener('click', async (e) => {
-      const add = e.target.closest('[data-add]');
+      const abrir = e.target.closest('[data-abrir-base]');
       const tirar = e.target.closest('[data-tirar]');
       const mover = e.target.closest('[data-mover]');
       try {
-        if (add) { await call('colecao_adicionar', { slug: c.slug, produtos: [add.dataset.add] }); ctx.aviso('Produto adicionado à coleção.'); await recarregar(); d.corpo.querySelector('[data-busca]')?.focus(); }
+        if (abrir) {
+          const novos = await escolherProdutos(ctx, { titulo: 'Adicionar à coleção ' + c.nome, ocultar: itens.map((p) => p.slug) });
+          if (!novos?.length) return;
+          await call('colecao_adicionar', { slug: c.slug, produtos: novos.map((p) => p.slug) });
+          ctx.aviso(novos.length === 1 ? 'Produto adicionado à coleção.' : novos.length + ' produtos adicionados à coleção.'); await recarregar();
+        }
         else if (tirar) {
           if (!(await confirmar({ titulo: 'Tirar da coleção?', texto: 'O produto continua cadastrado e à venda na categoria dele.', ok: 'Tirar' }))) return;
           await call('colecao_remover', { slug: c.slug, produtos: [tirar.dataset.tirar] }); ctx.aviso('Produto retirado da coleção.'); await recarregar();

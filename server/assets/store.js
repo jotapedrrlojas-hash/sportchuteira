@@ -152,7 +152,14 @@
   if (pageEvent) {
     var payload = {};
     try { payload = JSON.parse(document.body.getAttribute('data-analytics-payload') || '{}'); } catch (error) { payload = {}; }
-    if (read()) track(pageEvent, payload);
+    // Compra: conta uma vez por pedido neste navegador (a página do pedido pode ser recarregada).
+    var once = pageEvent === 'purchase' && payload.transaction_id ? 'sc_compra_' + payload.transaction_id : '';
+    var seen = false;
+    try { seen = Boolean(once && window.localStorage.getItem(once)); } catch (error) { seen = false; }
+    if (read() && !seen) {
+      track(pageEvent, payload);
+      try { if (once) window.localStorage.setItem(once, '1'); } catch (error) { /* sem armazenamento: segue */ }
+    }
   }
   document.querySelectorAll('[data-track-add-to-cart]').forEach(function (form) {
     form.addEventListener('submit', function () {

@@ -21,6 +21,7 @@ import sharp from 'sharp';
 import { createStorefront } from '../server/storefront.mjs';
 import { createLojaCheckout } from '../server/loja-checkout.mjs';
 import { IMAGE_WIDTHS, imageKey } from '../server/imagens.mjs';
+import { integrationStatus, reportIntegrations } from '../server/integracoes.mjs';
 
 const root = new URL('../', import.meta.url);
 const PORT = Number(process.env.PORT) || 3030;
@@ -159,6 +160,9 @@ app.use(createStorefront({
   db, productMediaBaseUrl: 'https://fotos.local.invalid/produtos/',
   checkout: ({ render, thumb }) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, render, thumb })),
 }));
+
+// Status das integrações (tela Integrações do painel): ambiente local, sem gateway nem chaves.
+await reportIntegrations(db, integrationStatus({ env: { PRODUCT_MEDIA_BASE_URL: 'local' }, checkout: { error: 'ambiente local sem gateway de pagamento' }, stripe: {} }));
 
 app.listen(PORT, '127.0.0.1', () => {
   console.log(`Loja local: ${ORIGIN}  ·  Painel local: ${ORIGIN}/admin (e-mail ${ADMIN_EMAIL})`);

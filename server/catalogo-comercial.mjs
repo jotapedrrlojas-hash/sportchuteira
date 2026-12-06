@@ -77,6 +77,15 @@ export function merchRepository(db, { log = console.error, ttl = 60_000 } = {}) 
     return { ready: true, departments, collections };
   }
 
+  /** Nome do combo (migração 021, view separada). Sem a migração, as campanhas seguem sem combo. */
+  const withCombos = async (result, key) => {
+    if (!result.rows.length) return result;
+    try {
+      const { rows } = await db.query('SELECT id, combo_label FROM sports.public_campaign_combos WHERE id = ANY($1::bigint[])', [[...new Set(result.rows.map((r) => r[key]))]]);
+      const label = new Map(rows.map((r) => [String(r.id), r.combo_label]));
+      return { rows: result.rows.map((r) => ({ ...r, combo_label: label.get(String(r[key])) ?? null })) };
+    } catch { return result; }
+  };
   return {
     isReady,
     /** Menu da loja (cache curto por instância). Nunca lança: sem banco/migração, devolve o menu fixo. */
@@ -111,14 +120,14 @@ export function merchRepository(db, { log = console.error, ttl = 60_000 } = {}) 
     productCampaigns: (slugs) => safe({}, async () => {
       const list = [...new Set(slugs)].filter((s) => SLUG.test(s)).slice(0, 60);
       if (!list.length) return {};
-      const { rows } = await db.query('SELECT * FROM sports.campaigns_for_products($1::text[])', [list]);
+      const { rows } = await withCombos(await db.query('SELECT * FROM sports.campaigns_for_products($1::text[])', [list]), 'campaign_id');
       const out = {};
       for (const r of rows) (out[r.slug] ??= []).push(r);
       return out;
     }),
     /** Campanhas vigentes para a vitrine "Promoções especiais". */
     activeCampaigns: () => safe([], async () => {
-      const { rows } = await db.query('SELECT * FROM sports.public_campaigns ORDER BY ends_at, id LIMIT 6');
+      const { rows } = await withCombos(await db.query('SELECT * FROM sports.public_campaigns ORDER BY ends_at, id LIMIT 6'), 'id');
       return rows;
     }),
     /**
@@ -146,9 +155,13 @@ export function campaignLabel(c, brl) {
     c.min_quantity > 1 ? `na compra de ${c.min_quantity} itens${c.scope === 'all' ? '' : ' participantes'}` : scopeText,
     c.min_subtotal_cents > 0 ? `em compras a partir de ${brl(c.min_subtotal_cents)}` : '',
   ].filter(Boolean).join(' e ');
-  if (c.benefit === 'gift') return `Ganhe ${c.gift_name ?? 'um brinde'}${cond ? ' ' + cond : ''}`;
+  // Combo (migração 021): a regra só vale levando também um item do segundo grupo.
+  const combo = c.combo_label ? ` levando também ${c.combo_label}` : '';
+  if (c.benefit === 'gift') return `Ganhe ${c.gift_name ?? 'um brinde'}${cond ? ' ' + cond : ''}${combo}`;
+  if (combo && c.benefit === 'percent') return `${c.value}% off no combo${cond ? ' ' + cond : ''}${combo}`;
+  if (combo) return `${brl(c.value)} off no combo${cond ? ' ' + cond : ''}${combo}`;
   if (c.benefit === 'percent') return `${c.value}% off no carrinho${cond ? ' ' + cond : ''}`;
   return `${brl(c.value)} off no carrinho${cond ? ' ' + cond : ''}`;
 }
 /** Selo curto para os cards. */
-export const campaignBadge = (c) => (c.benefit === 'gift' ? 'Ganhe brinde' : c.benefit === 'percent' ? `−${c.value}% no carrinho` : 'Desconto no carrinho');
+export const campaignBadge = (c) => (c.combo_label && c.benefit !== 'gift' ? 'Combo com desconto' : c.benefit === 'gift' ? 'Ganhe brinde' : c.benefit === 'percent' ? `−${c.value}% no carrinho` : 'Desconto no carrinho');

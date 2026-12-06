@@ -1,6 +1,7 @@
 // Promoções: desconto percentual por período, numa categoria ou em produtos escolhidos (migração 017).
 // O banco aplica o preço promocional no início e devolve o preço anterior no fim (sports.sync_promotions).
 import { esc, icon, brl, num, badge, cabecalho, tabelaViva, painelLateral, carregando, campo, dataHora, confirmar } from './ui.js';
+import { ligarCampoProdutos } from './seletor-produtos.js';
 
 const CATEGORIAS = [['', 'Produtos escolhidos'], ['campo', 'Chuteiras Campo'], ['society', 'Chuteiras Society'], ['futsal', 'Chuteiras Futsal'], ['trava-mista', 'Chuteiras Trava Mista']];
 const TOM = { 'Em andamento': 'success', Agendada: 'info' };
@@ -38,18 +39,19 @@ export async function promocoes(box, ctx) {
       campo('Desconto (%)', '<input name="percentual" type="number" min="1" max="90" required>') +
       '<div class="form-grid">' + campo('Começa em', '<input name="inicio" type="datetime-local" required>') + campo('Termina em', '<input name="fim" type="datetime-local" required>') + '</div>' +
       campo('Aplicar em', `<select name="categoria">${CATEGORIAS.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select>`) +
-      campo('Produtos (identificadores, um por linha)', '<textarea name="produtos" rows="4" class="mono" placeholder="chuteira-campo-modelo-x"></textarea>', 'Use quando não escolher uma categoria.') +
+      '<div class="field" data-campo-produtos><span class="field-label">Produtos da promoção</span><div data-produtos></div><small class="field-help">Use quando não escolher uma categoria.</small></div>' +
       '<label class="check"><input type="checkbox" name="contagem" checked> Mostrar contagem regressiva até o fim</label>' +
       `<div class="drawer-foot"><button type="button" class="btn btn--secondary" data-fechar>Cancelar</button><button class="btn btn--primary">${icon('check', 16)} Criar promoção</button></div></form>`;
     const f = d.corpo.querySelector('form');
-    const alvo = () => { f.produtos.closest('.field').hidden = Boolean(f.categoria.value); };
+    const escolha = ligarCampoProdutos(ctx, d.corpo.querySelector('[data-produtos]'), { titulo: 'Produtos da promoção' });
+    const alvo = () => { d.corpo.querySelector('[data-campo-produtos]').hidden = Boolean(f.categoria.value); };
     f.categoria.onchange = alvo; alvo();
     d.proteger(() => Boolean(f.nome.value));
     f.onsubmit = (e) => { e.preventDefault(); carregando(f.querySelector('.btn--primary'), async () => {
       const v = Object.fromEntries(new FormData(f));
       if (v.fim <= v.inicio) return ctx.falha(Error('O término precisa ser depois do início.'));
-      const produtos = v.categoria ? [] : String(v.produtos || '').split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
-      if (!v.categoria && !produtos.length) return ctx.falha(Error('Escolha uma categoria ou informe os produtos.'));
+      const produtos = v.categoria ? [] : escolha.slugs();
+      if (!v.categoria && !produtos.length) return ctx.falha(Error('Escolha uma categoria ou os produtos da promoção.'));
       try {
         await call('criar', { nome: v.nome, percentual: v.percentual, inicio: new Date(v.inicio).toISOString(), fim: new Date(v.fim).toISOString(), categoria: v.categoria, produtos, contagem: f.contagem.checked });
         d.proteger(null); d.fechar(); ctx.aviso('Promoção ' + v.nome + ' criada.'); ctx.recarregar();

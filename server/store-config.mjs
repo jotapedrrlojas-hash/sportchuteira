@@ -40,21 +40,44 @@ export const consentMode = (() => {
   return ['on', 'off', 'auto'].includes(value) ? value : 'auto';
 })();
 
-export const analytics = {
-  metaPixel: pixelId(process.env.META_PIXEL_ID, /^\d{6,20}$/),
-  tiktokPixel: pixelId(process.env.TIKTOK_PIXEL_ID, /^[A-Z0-9]{8,32}$/),
-  ga4: pixelId(process.env.GA4_MEASUREMENT_ID, /^G-[A-Z0-9]{4,20}$/),
-};
-export const hasAnalytics = Boolean(analytics.metaPixel || analytics.tiktokPixel || analytics.ga4);
+const PIXEL_FORMAT = { metaPixel: /^\d{6,20}$/, tiktokPixel: /^[A-Z0-9]{8,32}$/, ga4: /^G-[A-Z0-9]{4,20}$/ };
+const envAnalytics = Object.freeze({
+  metaPixel: pixelId(process.env.META_PIXEL_ID, PIXEL_FORMAT.metaPixel),
+  tiktokPixel: pixelId(process.env.TIKTOK_PIXEL_ID, PIXEL_FORMAT.tiktokPixel),
+  ga4: pixelId(process.env.GA4_MEASUREMENT_ID, PIXEL_FORMAT.ga4),
+});
+/** IDs de medição em uso. A variável de ambiente vale primeiro; sem ela, vale o ID salvo no painel (migração 023). */
+export const analytics = { ...envAnalytics };
+export let hasAnalytics = Boolean(analytics.metaPixel || analytics.tiktokPixel || analytics.ga4);
+/** De onde vem cada ID: 'env', 'painel' ou '' (desligado). */
+export const analyticsSource = () => Object.fromEntries(Object.keys(envAnalytics).map((k) => [k, envAnalytics[k] ? 'env' : analytics[k] ? 'painel' : '']));
 /** Cartão (Stripe) ligado: as duas chaves no formato certo e do mesmo modo (mesma regra de server/stripe-checkout.mjs). */
 export const cardPayments = (() => {
   const sk = /^(?:sk|rk)_(test|live)_/.exec(env('STRIPE_SECRET_KEY')), pk = /^pk_(test|live)_/.exec(env('STRIPE_PUBLISHABLE_KEY'));
   return Boolean(sk && pk && sk[1] === pk[1]);
 })();
+/**
+ * Bandeiras de cartão exibidas na loja (ícones). Só mostre o que o gateway realmente aceita.
+ * Conta Stripe no Brasil: Visa e Mastercard (a documentação da Stripe exclui American Express no Brasil e não
+ * lista Elo/Hipercard). Para exibir outras, confirme no painel da Stripe e defina BANDEIRAS_CARTAO=visa,mastercard,elo,...
+ */
+const CARD_BRAND_KEYS = ['visa', 'mastercard', 'elo', 'amex', 'hipercard', 'diners', 'discover', 'hiper'];
+export const cardBrands = !cardPayments ? [] : (() => {
+  const list = env('BANDEIRAS_CARTAO').toLowerCase().split(',').map((x) => x.trim()).filter((x) => CARD_BRAND_KEYS.includes(x));
+  return list.length ? [...new Set(list)] : ['visa', 'mastercard'];
+})();
 /** Formas de pagamento em texto corrido. */
 export const payMethodsText = cardPayments ? 'Pix ou cartão de crédito' : 'Pix';
 /** O aviso só existe quando há algo não essencial para consentir. */
-export const needsConsent = consentMode === 'on' || (consentMode === 'auto' && hasAnalytics);
+export let needsConsent = consentMode === 'on' || (consentMode === 'auto' && hasAnalytics);
+
+/** Aplica os IDs salvos no painel ({ meta, tiktok, ga4 }); IDs fora do formato são ignorados. */
+export function applyPanelPixels(p = {}) {
+  const panel = { metaPixel: p.meta, tiktokPixel: p.tiktok, ga4: p.ga4 };
+  for (const k of Object.keys(envAnalytics)) analytics[k] = envAnalytics[k] || pixelId(panel[k] ?? '', PIXEL_FORMAT[k]);
+  hasAnalytics = Boolean(analytics.metaPixel || analytics.tiktokPixel || analytics.ga4);
+  needsConsent = consentMode === 'on' || (consentMode === 'auto' && hasAnalytics);
+}
 
 /** Origem pública (APP_ORIGIN) para URLs canônicas e sitemap. */
 export const publicOrigin = (() => {

@@ -5,7 +5,9 @@ import { esc, icon, carregando, confirmar } from './ui.js';
 
 // Mesma ordem de server/vitrine-data.mjs → HOME_SECTIONS. Seções vazias não aparecem na loja.
 export const SECOES = [['beneficios', 'Barra de benefícios'], ['categorias', 'Compre por modalidade (categorias)'], ['destaques', 'Chuteiras em destaque (seleção da loja)'], ['premium', 'Chuteiras Premium (coleção)'], ['ofertas', 'Ofertas'], ['promocoes-especiais', 'Promoções especiais (brindes e descontos)'], ['mais-vendidos', 'Mais vendidos'], ['novidades', 'Novidades'], ['bolas-acessorios', 'Bolas e acessórios'], ['promo', 'Banners promocionais'], ['editorial', 'Para cada jogo, uma escolha'], ['avaliacoes', 'Avaliações de clientes'], ['confianca', 'Compra segura e políticas'], ['chamada', 'Chamada final para compra']];
-export const CATS = [['campo', 'Campo', 'Gramado natural'], ['society', 'Society', 'Grama sintética'], ['futsal', 'Futsal', 'Quadra'], ['trava-mista', 'Trava mista', 'Gramado macio']];
+// As 4 modalidades + atalhos de coleção/departamento (só aparecem na loja quando têm produto publicado).
+export const CATS = [['campo', 'Campo', 'Gramado natural'], ['society', 'Society', 'Grama sintética'], ['futsal', 'Futsal', 'Quadra'], ['trava-mista', 'Trava mista', 'Gramado macio'],
+  ['premium', 'Linha Premium', 'Alto desempenho'], ['bolas', 'Bolas', 'Campo, society e futsal'], ['bolsas', 'Bolsas e mochilas', 'Leve tudo pro jogo'], ['garrafas', 'Garrafas', 'Hidratação'], ['acessorios', 'Acessórios', 'Caneleiras, meias e mais']];
 // Textos padrão de cada seção (os mesmos de server/storefront.mjs). Campo vazio no painel = texto padrão.
 // "texto: null" = a seção não tem parágrafo; títulos grandes destacam as duas últimas palavras.
 export const TEXTOS = {

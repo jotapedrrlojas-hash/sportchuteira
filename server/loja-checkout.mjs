@@ -24,7 +24,9 @@ class CheckoutPixError extends Error {
   constructor(code) { super('Pix: ' + code); this.code = code; }
 }
 import { esc, brl, icon } from './store-markup.mjs';
+import { paymentBadges } from './pagamento-icones.mjs';
 import { shippingOptions } from './store-config.mjs';
+import { attributionRecorder } from './atribuicao.mjs';
 import { merchRepository, noBenefits } from './catalogo-comercial.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -170,6 +172,7 @@ const carrierNote = `<div class="carrier-note">${correiosMark}<p><strong>Frete g
 export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null }) {
   // Campanhas de brinde/desconto (migração 020). Sem ela, nenhum benefício e o fluxo é o mesmo de antes.
   const promo = merch ?? merchRepository(db, { log });
+  const recordAttribution = attributionRecorder(db, { log });
   const gw = {};
   for (const [provider, g] of Object.entries(gateways ?? (client ? { paradise: { client, webhookToken } } : {}))) {
     if (g?.client) gw[provider] = { provider, client: g.client, postback: `${origin}/webhooks/${provider}/${g.webhookToken}` };
@@ -373,16 +376,20 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   const safe = '<ul class="summary-safe">' +
     `<li>${icon('lock', 16)} ${card ? 'Pix ou cartão, com confirmação do pagamento' : 'Pagamento via Pix, confirmado pelo banco'}</li>` +
     `<li>${icon('shield', 16)} Preços e frete conferidos pela loja antes da cobrança</li>` +
-    `<li>${icon('swap', 16)} <span>Troca de numeração conforme a <a href="/trocas-e-devolucoes">política de trocas</a></span></li></ul>`;
+    `<li>${icon('swap', 16)} <span>Troca de numeração conforme a <a href="/trocas-e-devolucoes">política de trocas</a></span></li></ul>` +
+    paymentBadges({ card, className: 'pay-badges--sm' });
   /** Linhas de brinde (preço zero) e avisos de "quanto falta" para ganhar um benefício. */
   const giftLines = (benefits) => (benefits?.gifts ?? []).map((g) =>
     `<li class="gift-line"><span>${icon('box', 14)} <b>Brinde:</b> ${esc(g.product_name)} <small>${g.size ? esc(g.size) + ' · ' : ''}1× · ${esc(g.campaign)}</small></span><b>Grátis</b></li>`).join('');
   const hintsBox = (benefits) => {
-    const list = (benefits?.hints ?? []).filter((h) => h.missing_cents > 0 || h.missing_quantity > 0).slice(0, 2);
+    const list = (benefits?.hints ?? []).filter((h) => h.missing_cents > 0 || h.missing_quantity > 0 || h.missing_combo).slice(0, 2);
     if (!list.length) return '';
     return '<ul class="benefit-hints">' + list.map((h) => {
       const prize = h.benefit === 'gift' ? `ganhar ${esc(h.gift ?? 'o brinde')}` : 'liberar o desconto';
       const need = [h.missing_cents > 0 ? `mais ${esc(brl(h.missing_cents))} em produtos da campanha` : '', h.missing_quantity > 0 ? `mais ${h.missing_quantity} ${h.missing_quantity === 1 ? 'item' : 'itens'} da campanha` : ''].filter(Boolean).join(' e ');
+      // Combo (migração 021): falta levar o item do segundo grupo (ex.: "uma garrafa").
+      if (h.missing_combo && !need) return `<li>${icon('tag', 16)} <span>Adicione ${esc(h.missing_combo)} para ${prize} <small>(${esc(h.campaign)})</small></span></li>`;
+      if (h.missing_combo) return `<li>${icon('tag', 16)} <span>Faltam ${need} e ${esc(h.missing_combo)} para ${prize} <small>(${esc(h.campaign)})</small></span></li>`;
       return `<li>${icon('tag', 16)} <span>Faltam ${need} para ${prize} <small>(${esc(h.campaign)})</small></span></li>`;
     }).join('') + '</ul>';
   };
@@ -611,6 +618,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         log(byCard ? 'checkout.cartao.erro' : 'checkout.pix.erro', error?.code ?? error?.type ?? 'SEM_CODIGO', error?.detail || '', order.order_id);
         // O pedido existe; a página dele mostra a situação e permite refazer o pedido.
       }
+      await recordAttribution(order.order_id, req);
       cookie(res, CART, '', 0);
       res.redirect(303, '/pedido/' + order.order_id);
     } catch (error) { next(error); }
