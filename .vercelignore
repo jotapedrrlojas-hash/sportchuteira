@@ -1,0 +1,13 @@
+# Nada disso é necessário na Vercel (a função só usa api/, server/ e node_modules).
+.env
+.env.*
+!.env.example
+previa/
+admin-web/
+rastrear-pedido/
+tests/
+docs/
+db/
+scripts/
+render.yaml
+*.zip

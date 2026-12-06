@@ -1,0 +1,33 @@
+# Publicar a loja na Vercel
+
+A loja (vitrine + painel `/admin`) roda como **uma função** da Vercel (`api/index.mjs`), que monta a mesma aplicação de `server/start.mjs`. O banco e o login continuam no Supabase.
+
+## 1. Importar
+1. Vercel → **Add New… → Project** → importe `sportchuteira`.
+2. Deixe **Framework Preset = Other** e o **Root Directory** na raiz. O `vercel.json` já define instalação, build, região e rotas — não altere esses campos na tela.
+
+## 2. Variáveis de ambiente (Settings → Environment Variables)
+
+| Variável | Valor |
+|---|---|
+| `APP_ORIGIN` | Endereço final da loja, só a origem, ex.: `https://sportchuteira.vercel.app` (sem `/` no fim). Troque quando ligar o domínio próprio. |
+| `SUPABASE_URL` | `https://<ref>.supabase.co` (Supabase → Project Settings → API) |
+| `SUPABASE_PUBLISHABLE_KEY` | Chave **publicável** (`sb_publishable_…`). Nunca a `service_role`/secret. |
+| `DATABASE_URL` | Supabase → **Connect → Transaction pooler** (porta **6543**), com a senha do banco. |
+| `PRODUCT_MEDIA_BASE_URL` | Opcional: URL pública das fotos (ex.: bucket do Supabase Storage). |
+
+As demais (`WHATSAPP_NUMBER`, `COMPANY_*`, pixels, Rastrocode, Paradise) estão em `.env.example` e `docs/PENDENCIAS.md`. Sem as quatro obrigatórias, o site responde "Loja em configuração" (503) em vez de quebrar.
+
+Depois de salvar variáveis, faça **Redeploy** — elas só valem em novos deploys.
+
+## 3. Banco
+Aplicar no Supabase (SQL Editor, na ordem) as migrations de `db/migrations/` que ainda não foram aplicadas — no mínimo 009 a 011 para o painel; 012 só se for usar o envio à Rastrocode.
+
+## 4. Região
+`vercel.json` usa `gru1` (São Paulo). Se o projeto Supabase estiver em outra região (veja o host do pooler, ex.: `aws-0-sa-east-1…`), ajuste `regions` para a mais próxima; distância entre função e banco deixa a loja lenta.
+
+## Limitações conhecidas
+- O limite de tentativas de login/cotação fica na memória de cada instância; na Vercel ele é mais fraco que num servidor único.
+- A **prévia local** (`previa/`, carrinho e checkout simulados, painel com upload em disco) não roda na Vercel: ela grava arquivos e a Vercel não tem disco permanente.
+- O painel estático `admin-web/` não é publicado por este projeto (ele também usa `/admin`). Para publicá-lo, crie um segundo projeto Vercel com Root Directory = `admin-web`.
+- Deploys de pré-visualização (`*-git-*.vercel.app`) têm outro endereço; o login do `/admin` só funciona no endereço igual a `APP_ORIGIN`.

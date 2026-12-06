@@ -6,3 +6,4 @@ coverage/
 dist/
 .dados-previa/
 *.zip
+public/
