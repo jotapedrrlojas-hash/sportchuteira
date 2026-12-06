@@ -769,3 +769,12 @@ body.buybar-on .whatsapp { bottom: 5.4rem; }
 @media (min-width: 560px) { .buy-actions { grid-template-columns: 1fr 1fr; } }
 .related .products { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 899px) { .related .products { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Cupom na finalização */
+.coupon-row { display: grid; grid-template-columns: 1fr auto; gap: .6rem; align-items: end; }
+.coupon-row .button { width: auto; min-height: 46px; padding-inline: 1.2rem; }
+.coupon-row input { text-transform: uppercase; }
+.coupon-ok { margin: 0 0 .4rem; }
+.field-error { margin: .4rem 0 0; color: #b42318; font-size: .88rem; font-weight: 600; }
+.totals .discount dd { color: #157f3b; font-weight: 700; }
+.coupon-field .link-button { display: inline-block; width: auto; min-height: 0; margin: 0; padding: 0; text-align: left; }

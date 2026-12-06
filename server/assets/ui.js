@@ -61,5 +61,14 @@
         .then(function () { cep.removeAttribute('aria-busy'); });
     };
     if (cep) { cep.addEventListener('input', lookup); cep.addEventListener('change', lookup); }
+
+    /* Cupom: Enter no campo do cupom aplica o cupom (em vez de enviar o pedido). */
+    var cupom = form.querySelector('input[name="cupom"]:not([type="hidden"])');
+    var aplicar = form.querySelector('button[name="acao"][value="cupom"]');
+    if (cupom && aplicar) {
+      cupom.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') { event.preventDefault(); aplicar.click(); }
+      });
+    }
   }
 })();

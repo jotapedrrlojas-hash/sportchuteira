@@ -54,3 +54,9 @@ Como funciona: preços e frete são recalculados no servidor; o pedido é criado
 - O widget da Rastrocode foi removido: ele gerava a linha do tempo no navegador, sem dados reais (ver `docs/AUDITORIA.md`).
 - **Uma vez**, no Supabase → SQL Editor: rodar `db/migrations/014_envio.sql` (cria `sc_envio`). Sem isso, o painel mostra erro ao registrar envio.
 - No painel (`www.sportschuteiras.org/admin` → Pedidos): "Registrar envio" (transportadora + código), "Marcar em trânsito" e "Marcar entregue". Cada passo fica no histórico do pedido e no log de auditoria.
+
+## Cupons de desconto
+- **Uma vez**, no Supabase → SQL Editor: rodar `db/migrations/015_cupons.sql` (tabelas de cupons e funções `coupon_evaluate`, `apply_order_coupon`, `sc_cupom`). Sem isso, o campo de cupom simplesmente não aparece na finalização.
+- Criar e desativar no painel: **Marketing → Cupons** (perfis superadmin, administrador da loja, gerente e marketing). Nenhum cupom vem criado.
+- Regras: desconto só sobre os produtos (frete não muda); percentual de 1% a 90%; valor fixo exige pedido mínimo maior que o desconto; limite de usos conta pedidos não cancelados (Pix expirado devolve o uso).
+- O banco recalcula e confere o cupom ao criar o pedido, antes do Pix. O valor enviado ao gateway já vem com desconto.

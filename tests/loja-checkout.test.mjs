@@ -72,6 +72,7 @@ async function setup({ withParadise = true, withOmega = false } = {}) {
   const combined = await readFile(new URL('../db/checkout-supabase.sql', import.meta.url), 'utf8');
   await db.exec(combined);
   await db.exec(combined); // pode rodar duas vezes
+  await db.exec(await readFile(new URL('../db/migrations/015_cupons.sql', import.meta.url), 'utf8'));
   await db.exec(`
     INSERT INTO sports.categories (slug, name) VALUES ('campo', 'Campo');
     INSERT INTO sports.products (category_id, slug, name, published_at) SELECT id, 'campo-teste', 'Chuteira Teste', now() - interval '1 day' FROM sports.categories;
@@ -360,6 +361,56 @@ test('product page: size buttons, buy now and related products', async (t) => {
   assert.equal(buyNow.res.headers.get('location'), '/finalizar');
   const soldOut = await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '42|Preta, branca', destino: 'finalizar' } });
   assert.equal(soldOut.res.headers.get('location'), '/produto/campo-teste?erro=numeracao', 'server still refuses a sold-out size');
+});
+
+test('coupons: server computes the discount, checks rules again and counts uses', async (t) => {
+  const s = await setup();
+  t.after(s.close);
+  await s.db.exec(`
+    INSERT INTO sports.coupons (code, kind, value, min_subtotal_cents) VALUES ('DEZ', 'percent', 10, 0), ('FIXO20', 'fixed', 2000, 20000);
+    INSERT INTO sports.coupons (code, kind, value, ends_at) VALUES ('VELHO', 'percent', 10, now() - interval '1 day');
+    INSERT INTO sports.coupons (code, kind, value, max_uses) VALUES ('UMAVEZ', 'percent', 5, 1);`);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca' } });
+  const page = await s.request('/finalizar');
+  assert.match(page.html, /Cupom de desconto/);
+  const base = buyerFor(page.html);
+
+  const old = await s.request('/finalizar', { method: 'POST', form: { ...base, cupom: 'velho', acao: 'cupom' } });
+  assert.match(old.html, /Cupom inválido ou fora da validade/);
+  const min = await s.request('/finalizar', { method: 'POST', form: { ...base, cupom: 'FIXO20', acao: 'cupom' } });
+  assert.match(min.html, /a partir de R\$\s?200,00 em produtos/);
+  const ok = await s.request('/finalizar', { method: 'POST', form: { ...base, cupom: ' dez ', acao: 'cupom' } });
+  assert.match(ok.html, /Cupom <strong>DEZ<\/strong> aplicado: − R\$\s?14,90/);
+  assert.match(ok.html, /data-subtotal="13410"/, 'live total starts from the discounted subtotal');
+  assert.equal(s.paradise.calls.length, 0, 'applying a coupon creates nothing');
+
+  // Valor enviado pelo navegador é ignorado: só o código conta.
+  const done = await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(ok.html), cupom: 'DEZ', desconto: '14900' } });
+  assert.equal(done.res.status, 303);
+  const charge = s.paradise.calls.find((c) => c.path === '/api/v1/transaction');
+  assert.equal(charge.body.amount, 13410, '149,00 − 10% + frete grátis');
+  const { rows: [o] } = await s.db.query('SELECT discount_cents, total_cents FROM sports.orders');
+  assert.deepEqual(o, { discount_cents: 1490, total_cents: 13410 });
+  const order = await s.request(done.res.headers.get('location'));
+  assert.match(order.html, /Desconto do cupom<\/dt><dd>− R\$\s?14,90/);
+
+  // Limite de usos: o segundo pedido é recusado; um pedido cancelado devolve o uso.
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '41|Preta, branca' } });
+  const first = await s.request('/finalizar', { method: 'POST', form: { ...buyerFor((await s.request('/finalizar')).html), cupom: 'UMAVEZ' } });
+  assert.equal(first.res.status, 303);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '39|Preta, branca' } });
+  const second = await s.request('/finalizar', { method: 'POST', form: { ...buyerFor((await s.request('/finalizar')).html), cupom: 'UMAVEZ' } });
+  assert.equal(second.res.status, 422);
+  assert.match(second.html, /atingiu o limite de usos/);
+  await s.db.query("UPDATE sports.orders SET status = 'cancelled' WHERE id = $1", [first.res.headers.get('location').split('/').pop()]);
+  const again = await s.request('/finalizar', { method: 'POST', form: { ...base, cupom: 'UMAVEZ', acao: 'cupom' } });
+  assert.match(again.html, /Cupom <strong>UMAVEZ<\/strong> aplicado/);
+
+  // O banco também recusa direto: cupom fora da validade e pedido que já tem cobrança.
+  const { rows: [fresh] } = await s.db.query("INSERT INTO sports.orders (status, subtotal_cents, shipping_cents) VALUES ('awaiting_payment', 14900, 0) RETURNING id");
+  await assert.rejects(s.db.query("SELECT sports.apply_order_coupon($1, 'VELHO')", [fresh.id]), /invalido/);
+  const paidOrder = done.res.headers.get('location').split('/').pop();
+  await assert.rejects(s.db.query("SELECT sports.apply_order_coupon($1, 'FIXO20')", [paidOrder]), /outro cupom/);
 });
 
 test('screens: cart counter and photo, live total on checkout, CEP lookup', async (t) => {

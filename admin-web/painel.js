@@ -3,6 +3,7 @@ import {situacoes,filtroPedidos,usuarios,produtos} from './operacoes.js';
 import {ferramentas,navegacao} from './ferramentas.js';
 import {secoes,perfis,desenharGestao} from './gestao.js';
 import {endpoint,key} from './conexao.js';
+import {cupons} from './cupons.js';
 const el=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 let token=sessionStorage.getItem('sc.admin.session')||'',role='',page=0,search='',view='catalogo',sequence=0;
@@ -26,6 +27,7 @@ async function openPanel(){
   el('login').hidden=true;el('painel').hidden=false;el('perfil').textContent=perfis[role];
   const telas=Object.entries(secoes).filter(([k])=>access.includes(k));
   if(access.includes('catalogo'))telas.push(['produtos','Produtos cadastrados'],['importacao','Importar e exportar CSV']);
+  if(['superadmin','store_admin','gerente','marketing'].includes(role))telas.push(['cupons','Cupons']);
   if(role==='superadmin')telas.push(['saude','Banco de dados']);
   telas.push(['ferramentas','Ferramentas']);
   navegacao(el('abas'),telas);
@@ -37,6 +39,7 @@ async function show(next){
   for(const b of el('abas').querySelectorAll('button[data-view]'))b.setAttribute('aria-current',String(b.dataset.view===next));
   if(next==='importacao'){importacao(box,operacao,esc);return}
   if(next==='ferramentas'){ferramentas(box);return}
+  if(next==='cupons'){await cupons(box,request,esc,message,()=>show('cupons'));return}
   const data=next==='pedidos'?await operacao('pedidos',{...pedidosFiltro,pagina:page}):
     next==='produtos'?await operacao('produtos',{busca:produtoBusca,pagina:page}):
     next==='saude'?await operacao('saude'):next==='vitrine'?await request('/rest/v1/rpc/sc_vitrine',{}):await rpc(next,{pagina:page,busca:search,...(next==="resumo"?periodo:{})});
