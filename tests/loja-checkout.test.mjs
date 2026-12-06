@@ -351,7 +351,7 @@ test('screens: cart counter and photo, live total on checkout, CEP lookup', asyn
   assert.match(checkout.html, /data-cents="3000" data-name="Frete expresso"/);
   assert.match(checkout.html, /Total a pagar <strong data-checkout-total>R\$\s?298,00/);
   assert.doesNotMatch(checkout.html, /Total sem frete/);
-  assert.ok(checkout.html.includes('src="/assets/ui.js"'));
+  assert.match(checkout.html, /src="\/assets\/ui\.js\?v=[0-9a-f]{10}"/);
   const cep = await s.request('/cep/01001-000');
   assert.deepEqual(JSON.parse(cep.html), { rua: 'Praça da Sé', bairro: 'Sé', cidade: 'São Paulo', uf: 'SP' });
   assert.equal((await s.request('/cep/99999999')).res.status, 404);

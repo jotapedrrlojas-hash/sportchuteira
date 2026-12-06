@@ -1,5 +1,6 @@
 import express from 'express';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { catalogRepository, maxPage, pageSize, parseCatalogQuery, slugPattern } from './catalog-data.mjs';
 import {
   brl, esc, icon, imageFor, mediaBase, pageLayout, productCard, emptyState, favicon, guideBody,
@@ -13,6 +14,11 @@ const css = readFileSync(new URL('./assets/store.css', import.meta.url), 'utf8')
 const storeJs = readFileSync(new URL('./assets/store.js', import.meta.url), 'utf8');
 const uiJs = readFileSync(new URL('./assets/ui.js', import.meta.url), 'utf8');
 const trackerJs = readFileSync(new URL('./assets/rastro-widget.js', import.meta.url), 'utf8');
+// Versão de cada arquivo estático: muda quando o arquivo muda, então o cache do navegador nunca serve versão velha.
+const assetVersion = Object.fromEntries([['store.css', css], ['store.js', storeJs], ['ui.js', uiJs], ['rastro-widget.js', trackerJs]]
+  .map(([name, body]) => [name, createHash('sha256').update(body).digest('hex').slice(0, 10)]));
+const versioned = (html) => html.replace(/(["'])\/assets\/(store\.css|store\.js|ui\.js|rastro-widget\.js)\1/g,
+  (_, q, name) => `${q}/assets/${name}?v=${assetVersion[name]}${q}`);
 
 const baseScripts = [...((needsConsent || hasAnalytics) ? ['/assets/store.js'] : []), '/assets/ui.js'];
 const layout = ({ scripts = [], cart = null, ...options }) => pageLayout({ scripts: [...baseScripts, ...scripts], ...options, cart, preview: false });
@@ -190,14 +196,16 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
   const page = (options) => layout({ cart: ui.cart, ...options });
 
   async function send(res, html, status = 200) {
-    let body = withSeo(html, res.req, publicOrigin);
+    let body = versioned(withSeo(html, res.req, publicOrigin));
     // Contador do carrinho no cabeçalho (o cookie do carrinho é HttpOnly; contamos no servidor).
     if (ui.cart) body = body.replace('data-cart-count></b>', `data-cart-count>${cartItemCount(res.req) || ''}</b>`);
     const hashes = (await inlineScriptHashes(body)).join(' ');
     const trackerPage = body.includes('data-widget-src');
     const trackerOrigin = trackerPage ? new URL(rastrocode.widgetSrc ?? rastrocode.baseUrl).origin : null;
     const scriptSrc = ["'self'", hashes, trackerOrigin].filter(Boolean).join(' ');
-    const connectSrc = ["'self'", analyticsOrigins, trackerOrigin].filter(Boolean).join(' ');
+    // O widget da Rastrocode chama a API por http://; o Chrome confere a CSP antes do upgrade-insecure-requests,
+    // então o mesmo host em http também é liberado (a requisição em si sai como https).
+    const connectSrc = ["'self'", analyticsOrigins, trackerOrigin, trackerOrigin?.replace(/^https:/, 'http:')].filter(Boolean).join(' ');
     res.status(status).set({
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'same-origin',
