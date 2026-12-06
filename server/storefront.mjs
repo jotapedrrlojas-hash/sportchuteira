@@ -10,6 +10,7 @@ import { shippingOptions, site, needsConsent, hasAnalytics, analytics, rastrocod
 import { registerStorePages, storePageSlugs } from './store-pages.mjs';
 import { cartItemCount } from './loja-checkout.mjs';
 import { createPublicTracking } from './rastreio-publico.mjs';
+import { createImageProxy } from './imagens.mjs';
 
 const css = readFileSync(new URL('./assets/store.css', import.meta.url), 'utf8');
 const storeJs = readFileSync(new URL('./assets/store.js', import.meta.url), 'utf8');
@@ -81,7 +82,7 @@ function home(data, base, picks = data.products, ui = {}) {
       `<div class="hero-actions"><a class="cta" href="/catalogo">Encontre sua chuteira ${icon('arrow')}</a>` +
       '<a class="link" href="/guia">Como escolher a minha?</a></div>' +
       '</div><div class="hero-media">' +
-      (hero ? `<a class="hero-shot" href="${route(hero.slug)}" aria-label="Ver ${esc(hero.product_name)}">${imageFor(hero, base, { eager: true })}</a>` : '') +
+      (hero ? `<a class="hero-shot" href="${route(hero.slug)}" aria-label="Ver ${esc(hero.product_name)}">${imageFor(hero, base, { eager: true, sizes: '(min-width: 900px) 45vw, 100vw' })}</a>` : '') +
       `<p class="hero-tag"><small>${hero ? 'Destaque · ' + esc(hero.category_name) : 'Catálogo publicado'}</small><b>${hero ? esc(hero.product_name) : 'Campo · Society · Futsal · Trava mista'}</b></p></div></div></section>` +
       benefitsStrip([
         ['01', 'Escolha pelo piso', 'Campo, society, futsal ou trava mista'],
@@ -178,8 +179,8 @@ function product(p, base, ui = {}, related = []) {
     body: '<section class="wrap pdp">' +
       `<nav class="crumb" aria-label="Você está em"><a href="/">Início</a><span>/</span><a href="${category ? categoryLink(category[0]) : '/catalogo'}">${esc(p.category_name || 'Catálogo')}</a><span>/</span><span>Produto</span></nav>` +
       '<div class="product"><div class="gallery">' +
-      `<div class="primary-photo">${imageFor(gallery[0], base, { eager: true })}</div>` +
-      (gallery.length > 1 ? `<nav class="gallery-nav" aria-label="Fotos do produto">${gallery.slice(1).map((photo) => `<span>${imageFor(photo, base)}</span>`).join('')}</nav>` : '') +
+      `<div class="primary-photo">${imageFor(gallery[0], base, { eager: true, sizes: '(min-width: 900px) 50vw, 100vw' })}</div>` +
+      (gallery.length > 1 ? `<nav class="gallery-nav" aria-label="Fotos do produto">${gallery.slice(1).map((photo) => `<span>${imageFor(photo, base, { sizes: '(min-width: 900px) 25vw, 50vw' })}</span>`).join('')}</nav>` : '') +
       '</div><div class="product-info">' +
       `<p class="kicker">${esc([p.brand_name, p.category_name].filter(Boolean).join(' · '))}</p><h1 class="page-title">${esc(p.product_name)}</h1>` +
       `<p class="big-price">${lowest == null ? '' : (prices.every((x) => x === prices[0]) ? '' : '<small>A partir de </small>') + esc(brl(lowest))}</p>` +
@@ -203,6 +204,7 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
   const router = express.Router();
   const repo = catalogRepository(db);
   const base = mediaBase(productMediaBaseUrl);
+  router.use(createImageProxy({ base }));
   // checkout: fábrica opcional (server/loja-checkout.mjs). Sem ela, a loja mostra só o catálogo.
   const ui = checkout ? { cart: { href: '/carrinho', count: '' }, buy: true } : {};
   const page = (options) => layout({ cart: ui.cart, ...options });
@@ -294,7 +296,7 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
       : [];
     return send(r, product(p, base, { ...ui, sizeError: q.query.erro === 'numeracao' }, related));
   });
-  if (checkout) router.use(checkout({ render: (res, options, status) => send(res, page(options), status), thumb: (row) => imageFor(row, base) }).router);
+  if (checkout) router.use(checkout({ render: (res, options, status) => send(res, page(options), status), thumb: (row) => imageFor(row, base, { sizes: '96px' }) }).router);
   router.use((error, _req, res, next) => {
     if (res.headersSent) return next(error);
     console.error('Catálogo indisponível.', /^[A-Z0-9_]{1,40}$/.test(error.code ?? '') ? error.code : 'SEM_CODIGO');

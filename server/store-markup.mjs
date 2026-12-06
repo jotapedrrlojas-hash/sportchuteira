@@ -4,6 +4,7 @@
  * Identidade: SportsChuteiras — carvão #111416, off-white #F5F5F2, verde-lima #C7F000.
  */
 import { site, whatsappLink, needsConsent, hasAnalytics, analytics } from './store-config.mjs';
+import { IMAGE_WIDTHS, imagePath } from './imagens.mjs';
 
 const brlFormat = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 export const brl = (cents) => brlFormat.format(Number(cents) / 100);
@@ -61,10 +62,17 @@ export function imageFor(row, base, { eager = false, local = false, sizes } = {}
   const key = row?.storage_key;
   const parts = typeof key === 'string' && key.length <= 512 ? key.split('/') : [];
   if (base && parts.length && parts.every((p) => /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(p))) {
-    const url = new URL(parts.map(encodeURIComponent).join('/'), base);
-    const src = local && url.hostname === '127.0.0.1' ? url.pathname : url.href;
-    const sizeAttr = sizes ? ` sizes="${esc(sizes)}"` : '';
-    return `<img src="${esc(src)}" alt="${esc(row.alt_text)}"${sizeAttr} ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async">`;
+    const loading = eager ? 'fetchpriority="high"' : 'loading="lazy"';
+    if (local) {
+      // Prévia local: foto direto da origem (sem a rota de redimensionamento).
+      const url = new URL(parts.map(encodeURIComponent).join('/'), base);
+      const src = url.hostname === '127.0.0.1' ? url.pathname : url.href;
+      return `<img src="${esc(src)}" alt="${esc(row.alt_text)}"${sizes ? ` sizes="${esc(sizes)}"` : ''} ${loading} decoding="async">`;
+    }
+    // Loja: tamanhos reduzidos servidos por ela mesma (server/imagens.mjs), com cache de CDN.
+    const file = parts.join('/');
+    const srcset = IMAGE_WIDTHS.map((w) => `${imagePath(file, w)} ${w}w`).join(', ');
+    return `<img src="${esc(imagePath(file, 720))}" srcset="${esc(srcset)}" sizes="${esc(sizes ?? '(min-width: 900px) 50vw, 100vw')}" alt="${esc(row.alt_text)}" ${loading} decoding="async">`;
   }
   return `<div class="placeholder">${boot}<span>Foto não disponível</span></div>`;
 }

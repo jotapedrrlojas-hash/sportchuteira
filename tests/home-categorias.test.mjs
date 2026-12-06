@@ -30,6 +30,6 @@ test('home shows a photo on every category tile even when recent products are al
     const html = await (await fetch(`http://127.0.0.1:${server.address().port}/`)).text();
     const tiles = [...html.matchAll(/class="cat-media">(<img|<span class="placeholder")/g)].map((m) => m[1]);
     assert.deepEqual(tiles, ['<img', '<img', '<img', '<img']);
-    for (const slug of ['society', 'futsal', 'trava-mista']) assert.match(html, new RegExp(`produtos/${slug}-modelo-0\.webp`));
+    for (const slug of ['society', 'futsal', 'trava-mista']) assert.match(html, new RegExp(`src="/img/720/${slug}-modelo-0\\.webp"`));
   } finally { server.close(); await db.close(); }
 });
