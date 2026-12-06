@@ -351,7 +351,7 @@ test('product page: size buttons, buy now and related products', async (t) => {
   const pdp = await s.request('/produto/campo-teste');
   assert.match(pdp.html, /name="variante" value="39\|Preta, branca" data-cents="14900" required>/, 'first available size carries required');
   assert.match(pdp.html, /<label class="size-option is-out"><input type="radio" name="variante" value="42\|Preta, branca" disabled>/, 'sold-out size is shown but disabled');
-  assert.match(pdp.html, /name="destino" value="finalizar">Comprar agora</);
+  assert.match(pdp.html, /name="destino" value="finalizar">Comprar agora /);
   assert.match(pdp.html, /href="\/guia#tamanhos"/);
   assert.match(pdp.html, /Veja também[\s\S]*\/produto\/campo-outra/, 'related product from the same category');
   assert.doesNotMatch(pdp.html.split('Veja também')[1], /\/produto\/campo-teste"/, 'current product not repeated');

@@ -88,7 +88,7 @@ test('service reads only catalog views, not underlying commercial data', async (
 test('real HTTP pages render catalog, escaped product details and useful empty search', async () => {
   const home = await fetch(base + '/');
   assert.equal(home.status,200);
-  assert.match(await home.text(),/Compre por tipo de chuteira/);
+  assert.match(await home.text(),/ESCOLHA <span>SEU CAMPO./);
   const p = await fetch(base + '/produto/campo-verde');
   assert.equal(p.status,200);
   const html=await p.text();

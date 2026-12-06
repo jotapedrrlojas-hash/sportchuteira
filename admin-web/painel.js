@@ -4,6 +4,9 @@ import {ferramentas,navegacao} from './ferramentas.js';
 import {secoes,perfis,desenharGestao} from './gestao.js';
 import {endpoint,key} from './conexao.js';
 import {cupons} from './cupons.js';
+import {avaliacoes} from './avaliacoes.js';
+import {promocoes} from './promocoes.js';
+import {homepage} from './homepage.js';
 const el=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 let token=sessionStorage.getItem('sc.admin.session')||'',role='',page=0,search='',view='catalogo',sequence=0;
@@ -20,6 +23,16 @@ async function request(path,body,method='POST'){
   return result;
 }
 const rpc=(acao,dados={})=>request('/rest/v1/rpc/sc_painel',{acao,dados});
+// Envio de imagem ao Storage (bucket produtos, pastas banners/ e avaliacoes/; política da migração 017).
+async function enviarFoto(pasta,arquivo){
+  const tipos={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
+  if(!['banners','avaliacoes'].includes(pasta)||!tipos[arquivo.type])throw Error('Use imagens JPG, PNG ou WebP.');
+  if(arquivo.size>5*1024*1024)throw Error('Imagem acima de 5 MB. Reduza o arquivo e tente de novo.');
+  const nome=pasta+'/'+new Date().toISOString().slice(0,10)+'-'+crypto.randomUUID().slice(0,8)+'.'+tipos[arquivo.type];
+  const res=await fetch(endpoint+'/storage/v1/object/produtos/'+nome,{method:'POST',headers:{apikey:key,Authorization:'Bearer '+token,'Content-Type':arquivo.type,'x-upsert':'false'},body:arquivo,signal:AbortSignal.timeout(60000)});
+  if(!res.ok)throw Error(res.status===403||res.status===401?'Sem permissão para enviar imagens (confira a migração 017 no banco).':'Não foi possível enviar a imagem.');
+  return nome;
+}
 async function openPanel(){
   role=await rpc('perfil');
   access=await rpc('acesso');
@@ -27,7 +40,8 @@ async function openPanel(){
   el('login').hidden=true;el('painel').hidden=false;el('perfil').textContent=perfis[role];
   const telas=Object.entries(secoes).filter(([k])=>access.includes(k));
   if(access.includes('catalogo'))telas.push(['produtos','Produtos cadastrados'],['importacao','Importar e exportar CSV']);
-  if(['superadmin','store_admin','gerente','marketing'].includes(role))telas.push(['cupons','Cupons']);
+  if(['superadmin','store_admin','gerente','marketing'].includes(role))telas.push(['cupons','Cupons'],['promocoes','Promoções e preços'],['home','Editor da página inicial']);
+  if(['superadmin','store_admin','gerente','marketing','atendimento'].includes(role))telas.push(['avaliacoes','Avaliações de produtos']);
   if(role==='superadmin')telas.push(['saude','Banco de dados']);
   telas.push(['ferramentas','Ferramentas']);
   navegacao(el('abas'),telas);
@@ -40,6 +54,9 @@ async function show(next){
   if(next==='importacao'){importacao(box,operacao,esc);return}
   if(next==='ferramentas'){ferramentas(box);return}
   if(next==='cupons'){await cupons(box,request,esc,message,()=>show('cupons'));return}
+  if(next==='avaliacoes'){await avaliacoes(box,request,esc,message,()=>show('avaliacoes'),enviarFoto);return}
+  if(next==='promocoes'){await promocoes(box,request,esc,message,()=>show('promocoes'));return}
+  if(next==='home'){await homepage(box,request,esc,message,()=>show('home'),enviarFoto);return}
   const data=next==='pedidos'?await operacao('pedidos',{...pedidosFiltro,pagina:page}):
     next==='produtos'?await operacao('produtos',{busca:produtoBusca,pagina:page}):
     next==='saude'?await operacao('saude'):next==='vitrine'?await request('/rest/v1/rpc/sc_vitrine',{}):await rpc(next,{pagina:page,busca:search,...(next==="resumo"?periodo:{})});

@@ -23,7 +23,7 @@ import { createOmegaPayClient } from './omegapay.mjs';
 class CheckoutPixError extends Error {
   constructor(code) { super('Pix: ' + code); this.code = code; }
 }
-import { esc, brl } from './store-markup.mjs';
+import { esc, brl, icon } from './store-markup.mjs';
 import { shippingOptions } from './store-config.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -333,31 +333,43 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     res.redirect(303, '/carrinho');
   });
 
-  const summary = (items, subtotal, option = null, coupon = null) => '<aside class="checkout-summary"><h2>Resumo</h2><ul class="summary-lines">' +
+  const steps = (current) => '<ol class="checkout-steps" aria-label="Etapas da compra">' +
+    ['Carrinho', 'Dados', 'Entrega', 'Pagamento', 'Confirmação'].map((label, i) =>
+      `<li data-label="${label}"${i < current ? ' class="is-done"' : ''}${i === current ? ' aria-current="step"' : ''}><span class="sr-only">${label}</span></li>`).join('') + '</ol>';
+  const safe = '<ul class="summary-safe">' +
+    `<li>${icon('lock', 16)} Pagamento via Pix, confirmado pelo banco</li>` +
+    `<li>${icon('shield', 16)} Preços e frete conferidos pela loja antes da cobrança</li>` +
+    `<li>${icon('swap', 16)} <span>Troca de numeração conforme a <a href="/trocas-e-devolucoes">política de trocas</a></span></li></ul>`;
+  const summary = (items, subtotal, option = null, coupon = null, extra = '') => '<aside class="checkout-summary"><h2>Resumo do pedido</h2><ul class="summary-lines">' +
     items.map((i) => `<li><span>${esc(i.product_name)} <small>nº ${esc(i.size_label)} · ${i.quantity}×</small></span><b>${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`).join('') +
     `</ul><dl class="totals"><div><dt>Subtotal</dt><dd>${esc(brl(subtotal))}</dd></div>` +
     (coupon?.discount ? `<div class="discount"><dt>Cupom ${esc(coupon.code)}</dt><dd>− ${esc(brl(coupon.discount))}</dd></div>` : '') +
     `${option ? `<div><dt data-shipping-name>${esc(option.name)}</dt><dd data-shipping-price>${esc(price(option.cents))}</dd></div>` : `<div><dt>Frete</dt><dd>${esc(shipping.map((o) => price(o.cents)).join(' ou '))}</dd></div>`}` +
     `<div class="total"><dt>Total${option ? '' : ' sem frete'}</dt><dd${option ? ' data-checkout-total' : ''}>${esc(brl(subtotal - (coupon?.discount ?? 0) + (option?.cents ?? 0)))}</dd></div></dl>` +
-    (option ? '' : `<p class="muted">${shipping.map((o) => `${esc(o.name)}: entrega em até ${o.days} dias${o.cents ? ' (' + esc(brl(o.cents)) + ')' : ''}`).join('. ')}. Escolha na finalização.</p>`) + '</aside>';
+    (option ? '' : `<p class="muted">${shipping.map((o) => `${esc(o.name)}: entrega em até ${o.days} dias${o.cents ? ' (' + esc(brl(o.cents)) + ')' : ''}`).join('. ')}. Escolha na finalização.</p>`) + extra + safe + '</aside>';
 
   router.get('/carrinho', async (req, res, next) => {
     try {
       const { items, subtotal, missing } = await priced(parseCart(readCookie(req, CART)));
       const body = !items.length
-        ? '<section class="wrap block"><h1 class="page-title">Seu carrinho está vazio</h1><p>Escolha sua chuteira no catálogo.</p><p><a class="button button--primary" href="/catalogo">Ver chuteiras</a></p></section>'
-        : '<section class="wrap block checkout-page"><h1 class="page-title">Carrinho</h1>' +
+        ? `<section class="wrap block"><div class="empty">${icon('bag', 40)}<h1 class="page-title">Seu carrinho está vazio</h1><p>Escolha sua chuteira por tipo de campo, marca ou numeração.</p><p><a class="button button--primary button--lg" href="/catalogo">Ver chuteiras ${icon('arrow')}</a></p></div></section>`
+        : '<section class="wrap block checkout-page">' + steps(0) +
+          `<div class="checkout-head"><h1 class="page-title">Seu carrinho <small class="muted">(${items.reduce((n, i) => n + i.quantity, 0)})</small></h1><a class="continue" href="/catalogo">${icon('back', 18)} Continuar comprando</a></div>` +
           (missing ? '<p class="notice">Algum item saiu do catálogo e foi removido do carrinho.</p>' : '') +
           '<div class="checkout-grid"><div class="cart-lines">' + items.map((i) =>
             `<article class="cart-line"><a class="cart-thumb" href="/produto/${esc(i.slug)}" tabindex="-1" aria-hidden="true">${thumb({ storage_key: i.storage_key, alt_text: '' })}</a><div><a href="/produto/${esc(i.slug)}"><strong>${esc(i.product_name)}</strong></a>` +
-            `<p class="muted">Numeração ${esc(i.size_label)} · ${esc(i.color_label)}</p><p class="price">${esc(brl(i.unit_price_cents))}</p></div>` +
+            `<p class="muted">Numeração ${esc(i.size_label)} · ${esc(i.color_label)}</p><p class="price"><b>${esc(brl(i.unit_price_cents * i.quantity))}</b>${i.quantity > 1 ? ` <small class="muted">${i.quantity} × ${esc(brl(i.unit_price_cents))}</small>` : ''}</p></div>` +
+            '<div class="cart-line-actions">' +
             `<form method="post" action="/carrinho/atualizar" class="qty-form"><input type="hidden" name="sku" value="${esc(i.sku)}">` +
-            `<label>Qtd. <input type="number" name="quantidade" min="0" max="${MAX_QTY}" value="${i.quantity}" inputmode="numeric"></label>` +
-            '<button class="button button--ghost">Atualizar</button></form>' +
-            `<form method="post" action="/carrinho/atualizar"><input type="hidden" name="sku" value="${esc(i.sku)}"><input type="hidden" name="quantidade" value="0"><button class="link-button">Remover</button></form></article>`).join('') +
-          '</div>' + summary(items, subtotal) + '</div>' +
-          '<p class="checkout-actions"><a class="button button--primary" href="/finalizar" data-track-begin-checkout>Finalizar compra</a> <a href="/catalogo">Continuar comprando</a></p></section>';
-      render(res, { title: 'Carrinho', description: 'Seu carrinho na SportsChuteiras.', body });
+            `<span class="stepper"><button type="button" class="icon-btn" data-step="-1" aria-label="Diminuir quantidade">${icon('minus', 16)}</button>` +
+            `<input type="number" name="quantidade" min="0" max="${MAX_QTY}" value="${i.quantity}" inputmode="numeric" aria-label="Quantidade de ${esc(i.product_name)}">` +
+            `<button type="button" class="icon-btn" data-step="1" aria-label="Aumentar quantidade">${icon('plus', 16)}</button></span>` +
+            '<noscript><button class="button button--ghost">Atualizar</button></noscript></form>' +
+            `<form method="post" action="/carrinho/atualizar" class="remove-form"><input type="hidden" name="sku" value="${esc(i.sku)}"><input type="hidden" name="quantidade" value="0"><button class="link-button">Remover</button></form></div></article>`).join('') +
+          '</div>' + summary(items, subtotal, null, null,
+            `<p class="checkout-actions"><a class="button button--primary button--lg" href="/finalizar" data-track-begin-checkout>Finalizar compra ${icon('arrow')}</a></p>` +
+            '') + '</div></section>';
+      render(res, { title: 'Carrinho', description: 'Seu carrinho na SportsChuteiras.', body, robots: 'noindex' });
     } catch (error) { next(error); }
   });
 
@@ -375,33 +387,35 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     const discount = coupon?.discount ?? 0;
     render(res, {
       title: 'Finalizar compra', description: 'Dados para entrega e pagamento via Pix.',
-      body: '<section class="wrap block checkout-page"><h1 class="page-title">Finalizar compra</h1>' +
+      minimal: true, robots: 'noindex',
+      body: '<section class="wrap block checkout-page checkout-page--min">' + steps(1) +
+        `<div class="checkout-head"><h1 class="page-title">Finalizar compra</h1><a class="continue" href="/carrinho">${icon('back', 18)} Voltar ao carrinho</a></div>` +
         (errors.length ? `<div class="notice notice--error" role="alert"><strong>Confira os dados:</strong><ul>${errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>` : '') +
         `<div class="checkout-grid checkout-grid--finalizar"><form method="post" action="/finalizar" class="checkout-form" data-subtotal="${subtotal - discount}">` +
         `<input type="hidden" name="tentativa" value="${esc(attempt)}"><input type="hidden" name="validade" value="${esc(validity)}">` +
         // Enter num campo envia o pedido (primeiro botão do formulário), não o "Aplicar" do cupom.
         (couponsOn ? '<button class="sr-only" tabindex="-1" aria-hidden="true">Gerar Pix</button>' : '') +
-        '<fieldset><legend>Seus dados</legend>' +
-        field('nome', 'Nome completo', buyer, 'required maxlength="120" autocomplete="name"') +
+        '<fieldset><legend><span class="step-n">1</span>Seus dados</legend>' +
+        field('nome', 'Nome completo', buyer, 'required maxlength="120" autocomplete="name"').replace('<label>', '<label class="wide">') +
         field('email', 'E-mail', buyer, 'type="email" required maxlength="160" autocomplete="email"') +
         field('telefone', 'Celular com DDD', buyer, 'type="tel" required maxlength="20" autocomplete="tel-national" inputmode="tel"') +
         field('cpf', 'CPF', buyer, 'required maxlength="14" inputmode="numeric"') + '</fieldset>' +
-        '<fieldset><legend>Endereço de entrega</legend>' +
+        '<fieldset><legend><span class="step-n">2</span>Endereço de entrega</legend>' +
         field('cep', 'CEP', buyer, 'placeholder="Digite o CEP e o endereço se preenche" required maxlength="9" inputmode="numeric" autocomplete="postal-code"') +
-        field('rua', 'Rua', buyer, 'required maxlength="160" autocomplete="address-line1"') +
+        field('rua', 'Rua', buyer, 'required maxlength="160" autocomplete="address-line1"').replace('<label>', '<label class="wide">') +
         field('numero', 'Número', buyer, 'required maxlength="20"') +
         field('complemento', 'Complemento (opcional)', buyer, 'maxlength="80" autocomplete="address-line2"') +
         field('bairro', 'Bairro', buyer, 'required maxlength="80"') +
         field('cidade', 'Cidade', buyer, 'required maxlength="80" autocomplete="address-level2"') +
         `<label>Estado<select name="uf" required><option value="">Escolha</option>${UFS.map((u) => `<option${buyer.uf === u ? ' selected' : ''}>${u}</option>`).join('')}</select></label></fieldset>` +
-        '<fieldset class="shipping-choice"><legend>Entrega</legend>' + shipping.map((o) =>
+        '<fieldset class="shipping-choice"><legend><span class="step-n">3</span>Entrega</legend>' + shipping.map((o) =>
           `<label class="check"><input type="radio" name="frete" value="${esc(o.id)}" data-cents="${o.cents}" data-name="${esc(o.name)}"${(buyer.frete ?? shipping[0].id) === o.id ? ' checked' : ''} required><span><strong>${esc(o.name)}</strong> — ${esc(price(o.cents))} · entrega em até ${o.days} dias<br><small>Total: ${esc(brl(subtotal - discount + o.cents))}</small></span></label>`).join('') + '</fieldset>' +
         (couponsOn ? couponField(coupon) : '') +
-        '<fieldset><legend>Pagamento</legend><p>Pix — o QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.</p></fieldset>' +
+        `<fieldset><legend><span class="step-n">4</span>Pagamento</legend><div class="pay-option">${icon('pix')}<p><strong>Pix</strong><br><small class="muted">O QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.</small></p></div></fieldset>` +
         `<label class="check"><input type="checkbox" name="aceite"${buyer.aceite ? ' checked' : ''} required><span>Li e aceito os <a href="/termos" target="_blank">Termos de Uso</a> e a <a href="/trocas-e-devolucoes" target="_blank">Política de Trocas</a>.</span></label>` +
         '<p class="muted">Seus dados são usados para entrega, emissão da cobrança e atendimento, conforme a <a href="/privacidade" target="_blank">Política de Privacidade</a>.</p>' +
         `<p class="pay-total">Total a pagar <strong data-checkout-total>${esc(brl(subtotal - discount + chosen.cents))}</strong></p>` +
-        '<button class="button button--primary">Gerar Pix</button></form>' + summary(items, subtotal, chosen, coupon?.discount ? coupon : null) + '</div></section>',
+        `<button class="button button--primary button--lg">${icon('lock', 18)} Gerar Pix e finalizar</button></form>` + summary(items, subtotal, chosen, coupon?.discount ? coupon : null) + '</div></section>',
     }, errors.length ? 422 : 200);
   }
   // "Aplicar" e "Remover" recarregam a tela sem criar pedido (formnovalidate: não exige o resto do formulário).
@@ -576,7 +590,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       render(res, {
         title: `Pedido ${o.order_number}`, description: 'Acompanhe o pagamento do seu pedido.',
         analyticsEvent: paid ? { name: 'purchase', payload: { transaction_id: o.order_number, currency: 'BRL', value: o.total_cents / 100 } } : null,
-        body: `<section class="wrap block checkout-page"><p class="kicker">Pedido nº ${esc(o.order_number)}</p><h1 class="page-title">${paid ? 'Obrigado pela compra!' : 'Falta pouco'}</h1>` +
+        minimal: true, robots: 'noindex',
+        body: `<section class="wrap block checkout-page checkout-page--min">${steps(paid ? 5 : 3)}<p class="kicker">Pedido nº ${esc(o.order_number)}</p><h1 class="page-title">${paid ? 'Obrigado pela compra!' : 'Falta pouco'}</h1>` +
           `<div class="checkout-grid"><div>${main}</div><aside class="checkout-summary"><h2>Itens</h2>${lines}</aside></div>` +
           '<p class="muted">Guarde o número do pedido. Esta página fica disponível neste navegador.</p></section>',
       });

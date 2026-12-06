@@ -77,7 +77,7 @@ export async function createServerApp(env = process.env) {
     console.error('Checkout desligado: rode db/checkout-supabase.sql no Supabase (migrações 004, 006 e 013).');
   } else {
     let loja;
-    checkout = ({ render }) => (loja = createLojaCheckout({ db, ...settings, render }));
+    checkout = ({ render, thumb }) => (loja = createLojaCheckout({ db, ...settings, render, thumb }));
     const hooks = { paradise: createParadiseWebhook, omegapay: createOmegaPayWebhook };
     for (const [name, g] of Object.entries(settings.gateways)) {
       app.use(hooks[name]({ client: g.client, token: g.webhookToken,
