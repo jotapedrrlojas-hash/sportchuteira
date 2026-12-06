@@ -746,3 +746,26 @@ body.buybar-on .whatsapp { bottom: 5.4rem; }
 .tracking-shipment .code { font-family: ui-monospace, monospace; letter-spacing: .04em; }
 .tracking-events { list-style: none; padding: 0; display: grid; gap: .5rem; }
 .tracking-events small { display: block; color: var(--gray); }
+
+/* Página do produto: numeração em botões, compra direta, relacionados */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.size-picker { border: 0; margin: 0; padding: 0; min-width: 0; }
+.size-picker legend { display: flex; width: 100%; justify-content: space-between; align-items: baseline; gap: .5rem; padding: 0; margin-bottom: .5rem; font-size: .88rem; font-weight: 600; }
+.size-picker legend .link { font-size: .82rem; font-weight: 500; }
+.size-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: .45rem; }
+.size-option { position: relative; display: block !important; }
+.size-option input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.size-option span:not(.sr-only) { display: grid; place-items: center; min-height: 46px; padding: .3rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--white); font-weight: 700; text-align: center; line-height: 1.1; transition: border-color .15s, background .15s; }
+.size-option small { display: block; font-size: .7rem; font-weight: 500; color: var(--muted, #666); }
+.size-option input:hover + span { border-color: var(--ink); }
+.size-option input:checked + span { background: var(--ink); color: var(--white); border-color: var(--ink); }
+.size-option input:checked + span small { color: inherit; }
+.size-option input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
+.size-option.is-out span:not(.sr-only) { color: #9a9a9a; background: repeating-linear-gradient(135deg, transparent 0 6px, rgba(0,0,0,.04) 6px 7px); text-decoration: line-through; cursor: not-allowed; }
+.size-option.is-out input { cursor: not-allowed; }
+.size-price { margin: .5rem 0 0; }
+.qty-field input { max-width: 110px; }
+.buy-actions { display: grid; gap: .5rem; }
+@media (min-width: 560px) { .buy-actions { grid-template-columns: 1fr 1fr; } }
+.related .products { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 899px) { .related .products { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

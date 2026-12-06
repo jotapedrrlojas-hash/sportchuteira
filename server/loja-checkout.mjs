@@ -289,11 +289,13 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       const { rows: [v] } = await db.query(
         'SELECT sku, unlimited_stock, available_quantity FROM sports.checkout_catalog WHERE slug = $1 AND size_label = $2 AND color_label = $3',
         [slug, size, color.join('|')]);
-      if (!v) return res.redirect(303, '/produto/' + encodeURIComponent(slug) + '?erro=numeracao');
+      // Numeração inexistente ou esgotada: volta ao produto (a reserva definitiva acontece ao criar o pedido).
+      if (!v || (!v.unlimited_stock && !(Number(v.available_quantity) > 0))) return res.redirect(303, '/produto/' + encodeURIComponent(slug) + '?erro=numeracao');
       const lines = parseCart(readCookie(req, CART));
       lines.set(v.sku, Math.min(MAX_QTY, (lines.get(v.sku) ?? 0) + qty));
       cookie(res, CART, serializeCart(lines), 60 * 60 * 24 * 30);
-      res.redirect(303, '/carrinho');
+      // "Comprar agora": mesmo carrinho validado, direto para a finalização.
+      res.redirect(303, req.body.destino === 'finalizar' ? '/finalizar' : '/carrinho');
     } catch (error) { next(error); }
   });
 

@@ -12,6 +12,17 @@
   var brl = function (cents) {
     return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   };
+  /* Produto: mostra o preço da numeração escolhida (o servidor recalcula no carrinho). */
+  var buy = document.querySelector('form.buy-box');
+  var sizePrice = buy && buy.querySelector('[data-size-price]');
+  if (sizePrice) {
+    buy.addEventListener('change', function (event) {
+      var input = event.target;
+      if (!input || input.name !== 'variante' || !input.checked) return;
+      sizePrice.textContent = 'Numeração ' + input.value.split('|')[0] + ': ' + brl(Number(input.getAttribute('data-cents')) || 0);
+    });
+  }
+
   var form = document.querySelector('form.checkout-form[data-subtotal]');
   if (form) {
     var subtotal = Number(form.getAttribute('data-subtotal')) || 0;

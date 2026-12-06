@@ -85,14 +85,14 @@ export function catalogRepository(db) {
     },
     async product(slug) {
       const { rows } = await db.query(`
-        SELECT product_name, slug, description, category_name, brand_name, pitch, material, manufacturing_details,
+        SELECT product_name, slug, description, category_name, category_slug, brand_name, pitch, material, manufacturing_details,
           json_agg(json_build_object('size', size_label, 'color', color_label, 'price', price_cents,
             'sale', sale_price_cents, 'available', available) ORDER BY length(size_label), size_label, color_label) AS variants,
           coalesce((SELECT json_agg(i ORDER BY i.position) FROM (
             SELECT storage_key, alt_text, position FROM sports.catalog_images WHERE product_id = v.product_id ORDER BY position LIMIT 16
           ) i), '[]'::json) AS images
         FROM sports.catalog_items v WHERE slug = $1
-        GROUP BY product_id, product_name, slug, description, category_name, brand_name, pitch, material, manufacturing_details`, [slug]);
+        GROUP BY product_id, product_name, slug, description, category_name, category_slug, brand_name, pitch, material, manufacturing_details`, [slug]);
       return rows[0] ?? null;
     },
   };

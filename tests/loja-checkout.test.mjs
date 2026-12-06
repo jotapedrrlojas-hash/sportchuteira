@@ -145,7 +145,7 @@ test('cart → checkout → Pix → verified payment confirms the order once', a
 
   const pdp = await s.request('/produto/campo-teste');
   assert.match(pdp.html, /action="\/carrinho\/adicionar"/);
-  assert.match(pdp.html, /<option value="40\|Preta, branca">40 — R\$\s?149,00<\/option>/);
+  assert.match(pdp.html, /<input type="radio" name="variante" value="40\|Preta, branca" data-cents="14900">/);
   assert.match(pdp.html, /href="\/carrinho"/, 'header shows the cart');
 
   assert.equal((await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca' }, headers: { origin: 'https://evil.example' } })).res.status, 403);
@@ -336,6 +336,30 @@ test('with only OmegaPay, orders above R$ 200 are refused before creating anythi
   assert.match(res.html, /pedidos de até R\$\s?200,00/);
   assert.equal(s.omega.calls.length, 0);
   assert.equal((await s.db.query('SELECT count(*)::int n FROM sports.orders')).rows[0].n, 0);
+});
+
+test('product page: size buttons, buy now and related products', async (t) => {
+  const s = await setup();
+  t.after(s.close);
+  await s.db.exec(`
+    INSERT INTO sports.variants (product_id, sku, size_label, color_label, price_cents, unlimited_stock)
+      SELECT id, 'SC-campo-teste-42', '42', 'Preta, branca', 14900, false FROM sports.products WHERE slug = 'campo-teste';
+    INSERT INTO sports.products (category_id, slug, name, published_at) SELECT id, 'campo-outra', 'Chuteira Outra', now() - interval '2 day' FROM sports.categories;
+    INSERT INTO sports.variants (product_id, sku, size_label, color_label, price_cents, unlimited_stock)
+      SELECT id, 'SC-campo-outra-40', '40', 'Azul', 19900, true FROM sports.products WHERE slug = 'campo-outra';`);
+  const pdp = await s.request('/produto/campo-teste');
+  assert.match(pdp.html, /name="variante" value="39\|Preta, branca" data-cents="14900" required>/, 'first available size carries required');
+  assert.match(pdp.html, /<label class="size-option is-out"><input type="radio" name="variante" value="42\|Preta, branca" disabled>/, 'sold-out size is shown but disabled');
+  assert.match(pdp.html, /name="destino" value="finalizar">Comprar agora</);
+  assert.match(pdp.html, /href="\/guia#tamanhos"/);
+  assert.match(pdp.html, /Veja também[\s\S]*\/produto\/campo-outra/, 'related product from the same category');
+  assert.doesNotMatch(pdp.html.split('Veja também')[1], /\/produto\/campo-teste"/, 'current product not repeated');
+
+  const buyNow = await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca', destino: 'finalizar' } });
+  assert.equal(buyNow.res.status, 303);
+  assert.equal(buyNow.res.headers.get('location'), '/finalizar');
+  const soldOut = await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '42|Preta, branca', destino: 'finalizar' } });
+  assert.equal(soldOut.res.headers.get('location'), '/produto/campo-teste?erro=numeracao', 'server still refuses a sold-out size');
 });
 
 test('screens: cart counter and photo, live total on checkout, CEP lookup', async (t) => {

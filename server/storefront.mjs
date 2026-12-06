@@ -130,22 +130,33 @@ function catalog(f, data, meta, base, ui = {}) {
   });
 }
 
-/** Caixa de compra: numeração (só as disponíveis) e quantidade; o preço vem do servidor. */
+/** Caixa de compra: botões de numeração (esgotadas aparecem desativadas), quantidade, carrinho ou compra direta.
+ * O preço exibido é só informativo: o servidor recalcula tudo no carrinho e na finalização. */
 function buyForm(p, variants, ui) {
   const options = variants.filter((v) => v.available);
   if (!options.length) return '<p class="notice">Sem numerações disponíveis no momento.</p>';
+  const manyColors = new Set(variants.map((v) => v.color)).size > 1;
   const payload = { content_ids: [p.slug], content_type: 'product', currency: 'BRL', value: (options[0].sale ?? options[0].price) / 100 };
+  const only = options.length === 1 ? options[0] : null;
   return '<form class="buy-box" method="post" action="/carrinho/adicionar" data-track-add-to-cart data-track-payload="' + esc(JSON.stringify(payload)) + '">' +
     `<input type="hidden" name="slug" value="${esc(p.slug)}">` +
     (ui.sizeError ? '<p class="notice notice--error" role="alert">Escolha uma numeração disponível.</p>' : '') +
-    `<label>Numeração<select name="variante" required><option value="">Escolha</option>${options.map((v) =>
-      `<option value="${esc(v.size + '|' + v.color)}">${esc(v.size)}${new Set(options.map((o) => o.color)).size > 1 ? ' · ' + esc(v.color) : ''} — ${esc(brl(v.sale ?? v.price))}</option>`).join('')}</select></label>` +
-    '<label>Quantidade<input type="number" name="quantidade" min="1" max="10" value="1" inputmode="numeric"></label>' +
-    '<button class="button button--primary">Adicionar ao carrinho</button>' +
+    '<fieldset class="size-picker"><legend>Numeração <a class="link" href="/guia#tamanhos">Guia de tamanhos</a></legend><div class="size-options">' +
+    variants.map((v) => {
+      const cents = v.sale ?? v.price;
+      const label = esc(v.size) + (manyColors ? `<small>${esc(v.color)}</small>` : '');
+      return `<label class="size-option${v.available ? '' : ' is-out'}"><input type="radio" name="variante" value="${esc(v.size + '|' + v.color)}"` +
+        (v.available ? ` data-cents="${cents}"${v === options[0] ? ' required' : ''}${only === v ? ' checked' : ''}` : ' disabled') +
+        `><span>${label}</span>${v.available ? '' : '<span class="sr-only"> (sem estoque)</span>'}</label>`;
+    }).join('') + '</div>' +
+    `<p class="muted size-price" data-size-price aria-live="polite">${only ? 'Numeração ' + esc(only.size) + ': ' + esc(brl(only.sale ?? only.price)) : 'Escolha a numeração.'}</p></fieldset>` +
+    '<label class="qty-field">Quantidade<input type="number" name="quantidade" min="1" max="10" value="1" inputmode="numeric"></label>' +
+    '<div class="buy-actions"><button class="button button--primary" name="destino" value="finalizar">Comprar agora</button>' +
+    '<button class="button button--ghost" name="destino" value="carrinho">Adicionar ao carrinho</button></div>' +
     '<p class="muted">Pagamento via Pix. ' + shippingOptions.map((o) => `${esc(o.name)}: entrega em até ${o.days} dias${o.cents ? ' (' + esc(brl(o.cents)) + ')' : ''}`).join(' · ') + ', após a confirmação do pagamento.</p></form>';
 }
 
-function product(p, base, ui = {}) {
+function product(p, base, ui = {}, related = []) {
   const variants = p.variants;
   const prices = variants.map((x) => x.sale ?? x.price);
   const lowest = prices.length ? Math.min(...prices) : null;
@@ -172,8 +183,8 @@ function product(p, base, ui = {}) {
       '</div><div class="product-info">' +
       `<p class="kicker">${esc([p.brand_name, p.category_name].filter(Boolean).join(' · '))}</p><h1 class="page-title">${esc(p.product_name)}</h1>` +
       `<p class="big-price">${lowest == null ? '' : (prices.every((x) => x === prices[0]) ? '' : '<small>A partir de </small>') + esc(brl(lowest))}</p>` +
-      `<p class="product-color">${availableSizes.length ? `Numerações disponíveis: <strong>${esc(availableSizes.join(', '))}</strong>` : 'Sem estoque no momento.'}</p>` +
-      (soldOut.length ? `<p class="muted">Sem estoque: ${esc(soldOut.join(', '))}.</p>` : '') +
+      (ui.buy && availableSizes.length ? '' : `<p class="product-color">${availableSizes.length ? `Numerações disponíveis: <strong>${esc(availableSizes.join(', '))}</strong>` : 'Sem estoque no momento.'}</p>` +
+      (soldOut.length ? `<p class="muted">Sem estoque: ${esc(soldOut.join(', '))}.</p>` : '')) +
       (ui.buy ? buyForm(p, variants, ui) : '<h2>Numerações e cores</h2>' +
       `<div class="variant-grid">${variants.map((v) =>
         `<div class="checkout-block"><strong>${esc(v.size)}</strong> <span class="muted">${esc(v.color)}</span><p class="price">${v.sale != null ? `<del>${esc(brl(v.price))}</del> ` : ''}${esc(brl(v.sale ?? v.price))}</p>` +
@@ -183,7 +194,8 @@ function product(p, base, ui = {}) {
       '<details><summary>Entrega e trocas</summary>' +
       `<p class="description">Prazo estimado de ${esc(site.deliveryEstimate)} após a confirmação do pagamento. Trocas e devoluções seguem a <a href="/trocas-e-devolucoes">política da loja</a> e o Código de Defesa do Consumidor.</p></details>` +
       (ui.buy ? '' : whatsappLink() ? `<p class="notice">A compra online deste modelo ainda não está disponível. <a href="${esc(whatsappLink(`Olá! Tenho interesse no produto ${p.product_name}.`))}" target="_blank" rel="noopener">Fale com o atendimento</a> para consultar.</p>` : '<p class="notice">A compra online deste modelo ainda não está disponível.</p>') +
-      '</div></div></section>',
+      '</div></div></section>' +
+      (related.length ? `<section class="wrap section related" aria-labelledby="related-title"><div class="sec-head"><div><p class="kicker">Mesma categoria</p><h2 id="related-title">Veja também</h2></div><a class="link" href="${category ? categoryLink(category[0]) : '/catalogo'}">Ver todos</a></div><div class="products">${related.map((r) => productCard(r, base)).join('')}</div></section>` : ''),
   });
 }
 
@@ -275,7 +287,12 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
     const { slug } = q.params;
     if (slug.length > 100 || !slugPattern.test(slug)) return notFound(r);
     const p = await repo.product(slug);
-    return p ? send(r, product(p, base, { ...ui, sizeError: q.query.erro === 'numeracao' })) : notFound(r);
+    if (!p) return notFound(r);
+    // Outros modelos reais da mesma categoria, com estoque (sem "mais vendidos" inventado).
+    const related = p.category_slug
+      ? (await repo.list(parseCatalogQuery({ categoria: p.category_slug, disponivel: '1', ordem: 'recentes' }))).products.filter((x) => x.slug !== p.slug).slice(0, 4)
+      : [];
+    return send(r, product(p, base, { ...ui, sizeError: q.query.erro === 'numeracao' }, related));
   });
   if (checkout) router.use(checkout({ render: (res, options, status) => send(res, page(options), status), thumb: (row) => imageFor(row, base) }).router);
   router.use((error, _req, res, next) => {
