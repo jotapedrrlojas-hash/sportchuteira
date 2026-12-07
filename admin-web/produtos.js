@@ -189,8 +189,164 @@ async function abaSkus(painel, p, ctx, d, marcar) {
   }
 }
 
-async function abaImagens(painel, p, ctx) {
-  // Fotos vêm do catálogo importado (Google Drive → Storage). Consulta paginada por nome; filtramos este produto.
+const MAX_FOTOS = 16;
+const PERFIS_FOTOS = ['superadmin', 'store_admin', 'gerente', 'estoque', 'marketing'];
+
+/**
+ * Fotos do produto (migração 024): enviar várias de uma vez, arrastar para mudar a ordem, escolher a capa e tirar.
+ * A primeira foto é a capa nos cards da loja; todas aparecem na galeria da página do produto.
+ */
+async function abaImagens(painel, p, ctx, _d, marcar) {
+  const fotosRpc = (acao, dados = {}) => ctx.request('/rest/v1/rpc/sc_fotos_produto', { acao, dados: { slug: p.slug, ...dados } });
+  const pode = PERFIS_FOTOS.includes(ctx.role);
+  let fotos;
+  try { fotos = await fotosRpc('listar'); }
+  catch (e) {
+    if (e.status === 404 || e.code === 'PGRST202') return fotosDoCatalogo(painel, p, ctx,
+      `Para enviar e organizar fotos pelo painel, rode a migração <span class="mono">024_fotos_produtos.sql</span> no SQL Editor do Supabase.`);
+    if (e.status === 403 || e.code === '42501') return fotosDoCatalogo(painel, p, ctx, 'Seu perfil pode ver as fotos, mas não alterá-las.');
+    throw e;
+  }
+  let ocupado = false, arrastando = null;
+
+  const atualizar = (lista, msg) => {
+    fotos = lista;
+    p.capa = fotos[0]?.chave ?? null;
+    marcar();
+    if (msg) ctx.aviso(msg);
+    desenhar();
+  };
+  const agir = async (fn, msg) => {
+    if (ocupado) return;
+    ocupado = true; painel.classList.add('is-busy');
+    try { atualizar(await fn(), msg); } catch (e) { ctx.falha(e); desenhar(); }
+    finally { ocupado = false; painel.classList.remove('is-busy'); }
+  };
+  const ordenar = (ids, msg) => agir(() => fotosRpc('ordenar', { ids }), msg);
+
+  const cartao = (f, i) => `<li class="foto-item" data-id="${esc(f.id)}"${pode ? ' draggable="true"' : ''}>` +
+    `<figure><img src="${esc(ctx.imagem(f.chave, 360))}" alt="${esc(f.descricao || p.nome)}" loading="lazy">` +
+    `<figcaption>${i === 0 ? badge('Capa', 'navy') : `<span class="foto-n">${i + 1}</span>`}</figcaption></figure>` +
+    (pode ? `<div class="foto-acoes">` +
+      (i > 0 ? `<button type="button" class="btn btn--ghost btn--sm" data-capa="${esc(f.id)}">${icon('star', 14)} Capa</button>` : '<span></span>') +
+      `<span class="row">` +
+      `<button type="button" class="btn btn--ghost btn--icon btn--sm foto-esq" data-mover="-1" data-ref="${esc(f.id)}" aria-label="Mover para a esquerda"${i === 0 ? ' disabled' : ''}>${icon('chevron', 16)}</button>` +
+      `<button type="button" class="btn btn--ghost btn--icon btn--sm" data-mover="1" data-ref="${esc(f.id)}" aria-label="Mover para a direita"${i === fotos.length - 1 ? ' disabled' : ''}>${icon('chevron', 16)}</button>` +
+      `<button type="button" class="btn btn--ghost btn--icon btn--sm" data-tirar="${esc(f.id)}" aria-label="Tirar foto ${i + 1}">${icon('trash', 16)}</button>` +
+      `</span></div>` : '') + '</li>';
+
+  function desenhar() {
+    const cheio = fotos.length >= MAX_FOTOS;
+    painel.innerHTML = '<div class="stack mt-2">' +
+      (pode && !cheio ? `<div class="dropzone foto-drop" data-enviar>${icon('upload', 24)}<b>Arraste as fotos aqui ou clique para escolher</b>` +
+        `<span>Várias de uma vez · JPG, PNG ou WebP até 5 MB · ${MAX_FOTOS - fotos.length} vaga(s)</span>` +
+        `<input type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="Enviar fotos do produto"></div>` : '') +
+      (pode && cheio ? `<div class="notice">${icon('info', 18)}<div>Limite de ${MAX_FOTOS} fotos atingido. Tire uma foto para enviar outra.</div></div>` : '') +
+      (fotos.length ? `<ol class="fotos-grade" data-grade>${fotos.map(cartao).join('')}</ol>`
+        : empty({ icone: 'image', titulo: 'Nenhuma foto ainda', texto: pode ? 'Envie as fotos acima. A primeira vira a capa do produto na loja.' : 'Este produto ainda não tem fotos.' })) +
+      `<p class="muted small">${pode && fotos.length > 1 ? 'Arraste as fotos para mudar a ordem. ' : ''}A primeira é a capa nos cards da loja; todas aparecem na galeria da página do produto. ` +
+      'Dica: fotos quadradas, a partir de 1000 px, com fundo limpo e ângulos diferentes (lateral, sola, de cima e calçada).</p>' +
+      (p.publicacao && fotos.length ? `<a class="btn btn--secondary btn--sm" href="${esc(ctx.loja + '/produto/' + p.slug)}" target="_blank" rel="noopener">${icon('external', 16)} Ver na loja</a>` : '') +
+      '</div>';
+    const zona = painel.querySelector('[data-enviar]');
+    if (zona) {
+      const inp = zona.querySelector('input');
+      inp.onchange = () => enviar([...inp.files]);
+      zona.ondragover = (e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); zona.classList.add('is-over'); } };
+      zona.ondragleave = () => zona.classList.remove('is-over');
+      zona.ondrop = (e) => { e.preventDefault(); zona.classList.remove('is-over'); enviar([...(e.dataTransfer?.files ?? [])]); };
+    }
+  }
+
+  async function enviar(arquivos) {
+    if (ocupado || !arquivos.length) return;
+    const vagas = MAX_FOTOS - fotos.length;
+    const validos = arquivos.filter((a) => ['image/jpeg', 'image/png', 'image/webp'].includes(a.type));
+    if (!validos.length) return ctx.falha(Error('Use imagens JPG, PNG ou WebP.'));
+    const lote = validos.slice(0, vagas);
+    const zona = painel.querySelector('[data-enviar]');
+    ocupado = true;
+    const chaves = [], erros = [];
+    let pequenas = 0;
+    for (const [i, arq] of lote.entries()) {
+      if (zona) zona.innerHTML = `<b>Enviando foto ${i + 1} de ${lote.length}…</b><span>Não feche esta janela.</span>`;
+      try {
+        const dims = await medir(arq);
+        if (dims && Math.min(dims.w, dims.h) < 800) pequenas++;
+        chaves.push(await ctx.enviarFoto('fotos', arq, p.slug));
+      } catch (e) { erros.push(arq.name + ': ' + e.message); if (/permissão/i.test(e.message)) break; }
+    }
+    ocupado = false;
+    const avisos = [];
+    if (validos.length < arquivos.length) avisos.push((arquivos.length - validos.length) + ' arquivo(s) ignorado(s) por não serem JPG, PNG ou WebP');
+    if (validos.length > lote.length) avisos.push((validos.length - lote.length) + ' foto(s) além do limite de ' + MAX_FOTOS);
+    if (pequenas) avisos.push(pequenas + ' foto(s) com menos de 800 px podem ficar pouco nítidas');
+    if (erros.length) ctx.falha(Error('Não enviadas: ' + erros.join(' · ')));
+    if (!chaves.length) return desenhar();
+    await agir(() => fotosRpc('adicionar', { chaves }), chaves.length + ' foto(s) adicionada(s).' + (avisos.length ? ' ' + avisos.join('; ') + '.' : ''));
+  }
+
+  painel.addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    if (!b || ocupado || !pode) return;
+    const ids = fotos.map((f) => f.id);
+    if (b.dataset.capa) return ordenar([b.dataset.capa, ...ids.filter((x) => x !== b.dataset.capa)], 'Capa alterada.');
+    if (b.dataset.mover) {
+      const i = ids.indexOf(b.dataset.ref), j = i + Number(b.dataset.mover);
+      if (i < 0 || j < 0 || j >= ids.length) return;
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      return ordenar(ids, j === 0 ? 'Capa alterada.' : 'Ordem atualizada.');
+    }
+    if (b.dataset.tirar) {
+      const n = ids.indexOf(b.dataset.tirar);
+      if (!(await confirmar({ titulo: 'Tirar esta foto?', texto: n === 0 && ids.length > 1 ? 'Ela é a capa: a próxima foto vira a capa do produto.' : 'A foto deixa de aparecer na loja. Você pode enviá-la de novo depois.', ok: 'Tirar foto', perigo: true }))) return;
+      return agir(() => fotosRpc('remover', { id: b.dataset.tirar }), 'Foto retirada do produto.');
+    }
+  });
+
+  // Arrastar e soltar para reordenar (no celular, use as setas).
+  painel.addEventListener('dragstart', (e) => {
+    const li = e.target.closest?.('.foto-item');
+    if (!li || ocupado) return;
+    arrastando = li.dataset.id; li.classList.add('is-dragging');
+    e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', arrastando);
+  });
+  painel.addEventListener('dragover', (e) => {
+    const li = e.target.closest?.('.foto-item');
+    if (!arrastando || !li) return;
+    e.preventDefault();
+    for (const x of painel.querySelectorAll('.foto-item.is-alvo')) if (x !== li) x.classList.remove('is-alvo');
+    if (li.dataset.id !== arrastando) li.classList.add('is-alvo');
+  });
+  painel.addEventListener('dragend', () => {
+    arrastando = null;
+    for (const x of painel.querySelectorAll('.is-dragging, .is-alvo')) x.classList.remove('is-dragging', 'is-alvo');
+  });
+  painel.addEventListener('drop', (e) => {
+    const li = e.target.closest?.('.foto-item');
+    if (!arrastando || !li) return;
+    e.preventDefault();
+    const de = arrastando, para = li.dataset.id;
+    arrastando = null;
+    if (de === para) return desenhar();
+    const ids = fotos.map((f) => f.id).filter((x) => x !== de);
+    ids.splice(ids.indexOf(para) + (fotos.findIndex((f) => f.id === de) < fotos.findIndex((f) => f.id === para) ? 1 : 0), 0, de);
+    ordenar(ids, ids[0] === de ? 'Capa alterada.' : 'Ordem atualizada.');
+  });
+
+  desenhar();
+}
+
+const medir = (arquivo) => new Promise((ok) => {
+  const u = URL.createObjectURL(arquivo), im = new Image();
+  im.onload = () => { ok({ w: im.naturalWidth, h: im.naturalHeight }); URL.revokeObjectURL(u); };
+  im.onerror = () => { ok(null); URL.revokeObjectURL(u); };
+  im.src = u;
+});
+
+/** Sem a migração 024 (ou sem permissão): só mostra as fotos importadas do catálogo. */
+async function fotosDoCatalogo(painel, p, ctx, aviso) {
+  // Consulta paginada por nome; filtramos este produto.
   let fotos = [];
   if (ctx.pode('arquivos')) {
     for (let pg = 0; pg < 40; pg++) {
@@ -200,7 +356,7 @@ async function abaImagens(painel, p, ctx) {
     }
   } else if (p.capa) fotos = [{ arquivo: p.capa, descricao: '', posicao: 0 }];
   painel.innerHTML = '<div class="mt-2"></div>' + (fotos.length ? `<div class="gallery">${fotos.map((f) => `<figure><img src="${esc(ctx.imagem(f.arquivo, 360))}" alt="${esc(f.descricao || '')}" loading="lazy"><figcaption>${f.posicao === 0 ? badge('Capa', 'navy') : ''}</figcaption></figure>`).join('')}</div>` : empty({ icone: 'image', titulo: 'Nenhuma foto cadastrada' })) +
-    `<div class="notice mt-2">${icon('info', 18)}<div>As fotos dos produtos vêm do catálogo no Google Drive e são importadas para o armazenamento da loja. O envio e a reordenação de fotos de produto pelo painel ainda não estão liberados (o armazenamento só aceita banners e fotos de avaliações).</div></div>`;
+    `<div class="notice notice--warning mt-2">${icon('info', 18)}<div>${aviso}</div></div>`;
 }
 
 async function abaPublicacao(painel, p, ctx, d, marcar) {

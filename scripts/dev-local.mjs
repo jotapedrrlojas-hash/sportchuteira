@@ -138,7 +138,7 @@ api.post('/rest/v1/rpc/:fn', async (req, res) => {
     res.status(error.code === '42501' ? 403 : 400).json({ code: error.code === 'P0001' ? 'P0001' : error.code, message: error.message });
   }
 });
-// Storage local em memória: mesmas regras do bucket real (pastas banners/ e avaliacoes/, JPG/PNG/WebP até 5 MB).
+// Storage local em memória: mesmas regras do bucket real (pastas banners/, avaliacoes/ e fotos/<produto>/, JPG/PNG/WebP até 5 MB).
 const autorizado = (req) => (req.get('authorization') ?? '').replace(/^Bearer local-/, '') === adminId;
 api.post('/storage/v1/object/list/produtos', (req, res) => {
   if (!autorizado(req)) return res.status(401).end();
@@ -148,7 +148,7 @@ api.post('/storage/v1/object/list/produtos', (req, res) => {
 app.post('/local-supabase/storage/v1/object/produtos/*name', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '5mb' }), (req, res) => {
   const key = imageKey(req.params.name);
   if (!autorizado(req)) return res.status(401).end();
-  if (!key || !/^(banners|avaliacoes)\/[^/]+\.(jpg|png|webp)$/.test(key) || !Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ message: 'Arquivo inválido.' });
+  if (!key || !/^(banners|avaliacoes|fotos\/[a-z0-9-]+)\/[^/]+\.(jpg|png|webp)$/.test(key) || !Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ message: 'Arquivo inválido.' });
   if (enviados.has(key)) return res.status(409).json({ message: 'Já existe.' });
   enviados.set(key, req.body);
   res.json({ Key: 'produtos/' + key });
