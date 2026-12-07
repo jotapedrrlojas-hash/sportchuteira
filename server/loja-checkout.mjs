@@ -1,7 +1,7 @@
 /**
  * Carrinho, finalização e pagamento Pix da loja publicada.
- * Gateways: OmegaPay para pedidos de até R$ 200,00 (limite dela) e Paradise acima disso.
- * Se só um estiver configurado, ele atende o que conseguir.
+ * Gateways, em ordem de preferência: VizzionPay (principal, qualquer valor), OmegaPay (até R$ 200,00,
+ * limite dela) e Paradise. O primeiro configurado que aceita o valor do pedido gera o Pix.
  *
  * Princípios:
  * - Preço, frete e total são sempre recalculados no servidor; o navegador só envia SKU e quantidade.
@@ -19,6 +19,7 @@ import { orderAssemblyRepository, OrderAssemblyError } from './order-assembly.mj
 import { decideVerifiedPixEvent } from './pix-state.mjs';
 import { createParadiseClient } from './paradise.mjs';
 import { createOmegaPayClient } from './omegapay.mjs';
+import { createVizzionPayClient } from './vizzionpay.mjs';
 
 class CheckoutPixError extends Error {
   constructor(code) { super('Pix: ' + code); this.code = code; }
@@ -50,8 +51,14 @@ export function checkoutSettings(env = process.env, { fetchImpl } = {}) {
   const origin = new URL(env.APP_ORIGIN);
   if (origin.protocol !== 'https:') return { error: 'APP_ORIGIN precisa ser HTTPS para receber o aviso do gateway' };
   const groups = {
+    vizzionpay: ['VIZZIONPAY_PUBLIC_KEY', 'VIZZIONPAY_SECRET_KEY', 'VIZZIONPAY_WEBHOOK_TOKEN'],
     paradise: ['PARADISE_API_KEY', 'PARADISE_API_BASE_URL', 'PARADISE_STORE_ID', 'PARADISE_WEBHOOK_TOKEN'],
     omegapay: ['OMEGAPAY_PUBLIC_KEY', 'OMEGAPAY_SECRET_KEY', 'OMEGAPAY_WEBHOOK_TOKEN'],
+  };
+  const clients = {
+    vizzionpay: () => createVizzionPayClient({ publicKey: env.VIZZIONPAY_PUBLIC_KEY, secretKey: env.VIZZIONPAY_SECRET_KEY, fetchImpl }),
+    paradise: () => createParadiseClient({ apiKey: env.PARADISE_API_KEY, baseUrl: env.PARADISE_API_BASE_URL, storeId: env.PARADISE_STORE_ID, productHash: env.PARADISE_PRODUCT_HASH || '', fetchImpl }),
+    omegapay: () => createOmegaPayClient({ publicKey: env.OMEGAPAY_PUBLIC_KEY, secretKey: env.OMEGAPAY_SECRET_KEY, fetchImpl }),
   };
   const gateways = {};
   for (const [name, keys] of Object.entries(groups)) {
@@ -62,14 +69,12 @@ export function checkoutSettings(env = process.env, { fetchImpl } = {}) {
     if (env[tokenKey].length < 32) return { error: tokenKey + ' precisa de 32+ caracteres' };
     let client;
     try {
-      client = name === 'paradise'
-        ? createParadiseClient({ apiKey: env.PARADISE_API_KEY, baseUrl: env.PARADISE_API_BASE_URL, storeId: env.PARADISE_STORE_ID, productHash: env.PARADISE_PRODUCT_HASH || '', fetchImpl })
-        : createOmegaPayClient({ publicKey: env.OMEGAPAY_PUBLIC_KEY, secretKey: env.OMEGAPAY_SECRET_KEY, fetchImpl });
+      client = clients[name]();
     } catch (error) { return { error: 'configuração de ' + name + ' inválida (' + (error.code ?? 'erro') + ')' }; }
     if (!client) return { error: 'chaves de ' + name + ' inválidas' };
     gateways[name] = { client, webhookToken: env[tokenKey] };
   }
-  if (!Object.keys(gateways).length) return { error: 'faltam as variáveis de um gateway (PARADISE_* ou OMEGAPAY_*)' };
+  if (!Object.keys(gateways).length) return { error: 'faltam as variáveis de um gateway (VIZZIONPAY_*, PARADISE_* ou OMEGAPAY_*)' };
   return { gateways, origin: origin.origin };
 }
 
@@ -162,7 +167,7 @@ const carrierNote = `<div class="carrier-note">${correiosMark}<p><strong>Frete g
 /**
  * @param {object} o
  * @param o.db           pg.Pool (ou PGlite nos testes)
- * @param o.gateways     { paradise?: { client, webhookToken }, omegapay?: { client, webhookToken } }
+ * @param o.gateways     { vizzionpay?, paradise?, omegapay?: { client, webhookToken } }
  * @param o.client       (compatibilidade) cliente Paradise sozinho — equivale a gateways.paradise
  * @param o.shipping     opções de frete [{ id, name, cents, days }] (padrão: store-config)
  * @param o.origin       origem pública HTTPS da loja (APP_ORIGIN)
@@ -179,8 +184,12 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   }
   // Cartão (Stripe, server/stripe-checkout.mjs): só para consultar/confirmar; gatewayFor continua só com Pix.
   if (card) gw.stripe = { provider: 'stripe', client: card };
-  /** OmegaPay até o limite dela; acima disso, Paradise. null = nenhum gateway aceita este valor. */
-  const gatewayFor = (totalCents) => (gw.omegapay && totalCents <= gw.omegapay.client.maxCents ? gw.omegapay : gw.paradise) ?? null;
+  /** Ordem de preferência do Pix: VizzionPay (principal), OmegaPay (até o limite dela) e Paradise. */
+  const PIX_ORDER = ['vizzionpay', 'omegapay', 'paradise'];
+  const limitOf = (g) => g.client.maxCents ?? Number.POSITIVE_INFINITY;
+  /** Primeiro gateway configurado que aceita o valor. null = nenhum gateway aceita este valor. */
+  const gatewayFor = (totalCents) => PIX_ORDER.map((p) => gw[p]).find((g) => g && totalCents <= limitOf(g)) ?? null;
+  const pixMaxCents = () => Math.max(0, ...PIX_ORDER.map((p) => gw[p]).filter(Boolean).map(limitOf));
   const assembly = orderAssemblyRepository(db);
   const secure = origin.startsWith('https:');
   const cookie = (res, name, value, maxAge) => res.append('Set-Cookie',
@@ -556,7 +565,9 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       if (coupon?.error) errors.push(coupon.error + ' Remova o cupom ou use outro.');
       const discount = (coupon?.discount ?? 0) + campaignCents;
       if (!option) errors.push('Escolha o tipo de entrega.');
-      else if (!byCard && !gatewayFor(subtotal - discount + option.cents)) errors.push('No momento o Pix está disponível para pedidos de até ' + brl(gw.omegapay?.client.maxCents ?? 0) + '. Divida a compra em pedidos menores ou fale com o atendimento.');
+      else if (!byCard && !gatewayFor(subtotal - discount + option.cents)) errors.push(Number.isFinite(pixMaxCents()) && pixMaxCents() > 0
+        ? 'No momento o Pix está disponível para pedidos de até ' + brl(pixMaxCents()) + '. Divida a compra em pedidos menores ou fale com o atendimento.'
+        : 'O Pix está indisponível no momento. Fale com o atendimento.');
       if (errors.length) return again({ errors, attempt, validity, coupon: coupon?.error ? { code: coupon.code } : coupon });
       const quote = () => ({
         items: items.map((i) => ({ sku: i.sku, quantity: i.quantity, unitPriceCents: i.unit_price_cents })),
@@ -626,10 +637,11 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     } catch (error) { next(error); }
   });
 
-  // OmegaPay bloqueia consultas repetidas: só como reserva, se o aviso não chegou em 2 min, e no máximo a cada 2 min.
+  // VizzionPay e OmegaPay (mesma plataforma) bloqueiam consultas repetidas: só como reserva,
+  // se o aviso não chegou em 2 min, e no máximo a cada 2 min.
   const lastCheck = new Map();
   function shouldCheck(pay) {
-    if (pay.provider !== 'omegapay') return true;
+    if (pay.provider !== 'omegapay' && pay.provider !== 'vizzionpay') return true;
     const t = Date.now(); // relógio real: created_at vem do banco
     if (t - new Date(pay.created_at).getTime() < 2 * 60_000 || t - (lastCheck.get(pay.id) ?? 0) < 2 * 60_000) return false;
     if (lastCheck.size > 5000) lastCheck.clear();
@@ -665,7 +677,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       if (!o) return res.status(404).type('text').send('Pedido não encontrado neste navegador.');
       const g = gw[o.pay?.provider];
       if (o.status === 'awaiting_payment' && o.pay?.status === 'pending' && g && shouldCheck(o.pay)) {
-        // Não depende só do webhook: consulta o gateway ao abrir a página (OmegaPay: com intervalo, ela bloqueia polling).
+        // Não depende só do webhook: consulta o gateway ao abrir a página (VizzionPay/OmegaPay: com intervalo, bloqueiam polling).
         try {
           const charge = await g.client.findByReference(o.id, o.pay);
           if (charge) await applyVerifiedCharge(charge, `${g.provider}:${charge.chargeId}:${charge.providerStatus}`.slice(0, 200));

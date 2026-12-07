@@ -20,7 +20,7 @@ Loja de chuteiras publicada em https://www.sportschuteiras.com, com painel admin
 | `catalog-data.mjs` | Consultas do catálogo (filtros, paginação, página do produto) |
 | `catalogo-comercial.mjs` | Menu por departamento, coleções (Premium, Pronta entrega) e brindes/descontos do carrinho (migração 020; sem ela, a loja segue como antes) |
 | `loja-checkout.mjs` | Carrinho (cookie), finalização, cupons, pedido idempotente, página do pedido com Pix |
-| `omegapay.mjs`, `paradise.mjs`, `pix-state.mjs` | Gateways Pix (OmegaPay até R$ 200, Paradise acima) e regras de confirmação |
+| `vizzionpay.mjs`, `omegapay.mjs`, `paradise.mjs`, `pix-state.mjs` | Gateways Pix (VizzionPay principal, qualquer valor; OmegaPay até R$ 200 e Paradise como reserva) e regras de confirmação |
 | `rastreio-publico.mjs` | Rastreio por número do pedido + e-mail, só com etapas registradas |
 | `imagens.mjs` | Redimensionamento das fotos com cache de CDN |
 | `store-config.mjs` | Dados da loja, frete, contatos e medição (vindos das variáveis de ambiente) |

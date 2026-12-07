@@ -14,10 +14,12 @@ const item = (id, nome, grupo, estado, detalhe, extra = {}) => ({ id, nome, grup
  * @param o.schemaOk  banco com as migrações do checkout
  */
 export function integrationStatus({ env = process.env, checkout = {}, stripe = {}, schemaOk = true } = {}) {
-  const gateways = Object.keys(checkout.gateways ?? {});
+  // Mesma ordem de preferência do checkout (server/loja-checkout.mjs): o primeiro é o principal.
+  const nomes = { vizzionpay: 'VizzionPay', omegapay: 'OmegaPay (até R$ 200)', paradise: 'Paradise' };
+  const gateways = Object.keys(nomes).filter((g) => checkout.gateways?.[g]);
   const pix = checkout.error ? item('pix', 'Pix', 'Pagamentos', 'desligado', 'Checkout desligado: ' + checkout.error + '.')
     : !schemaOk ? item('pix', 'Pix', 'Pagamentos', 'atencao', 'Gateway configurado, mas o banco não tem as migrações do checkout (004, 006 e 013).')
-    : item('pix', 'Pix', 'Pagamentos', 'ligado', 'Gateway: ' + gateways.map((g) => (g === 'omegapay' ? 'OmegaPay' : 'Paradise')).join(' + ') + '. Confirmação automática pelo aviso (webhook) do gateway.');
+    : item('pix', 'Pix', 'Pagamentos', 'ligado', 'Gateway principal: ' + nomes[gateways[0]] + (gateways.length > 1 ? ' (reserva: ' + gateways.slice(1).map((g) => nomes[g]).join(', ') + ')' : '') + '. Confirmação automática pelo aviso (webhook) do gateway.');
   const mode = stripe.publishableKey?.startsWith('pk_live_') ? 'produção' : 'teste';
   const cartao = checkout.error ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'desligado', 'Depende do checkout Pix estar ligado.')
     : stripe.error ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'desligado', 'Desligado: ' + stripe.error + '.')

@@ -95,7 +95,12 @@ export function buildReceiveBody({ amountCents, reference, customer, callbackUrl
   return body;
 }
 
-export function createOmegaPayClient({ publicKey, secretKey, baseUrl = API, fetchImpl = fetch, timeoutMs = 10000, maxCents = OMEGAPAY_MAX_CENTS } = {}) {
+/**
+ * Cliente Pix da plataforma (OmegaPay e VizzionPay usam a mesma API v1; ver server/vizzionpay.mjs).
+ * provider: nome gravado em sports.payments.provider e usado na rota do webhook.
+ */
+export function createOmegaPayClient({ publicKey, secretKey, baseUrl = API, fetchImpl = fetch, timeoutMs = 10000, maxCents = OMEGAPAY_MAX_CENTS, provider = 'omegapay' } = {}) {
+  if (!/^[a-z]{3,20}$/.test(provider)) throw new OmegaPayError('INVALID_PROVIDER');
   if (!publicKey || !secretKey || !keyPattern.test(publicKey) || !keyPattern.test(secretKey)) return null;
   const origin = new URL(baseUrl);
   if (origin.protocol !== 'https:' || origin.username || origin.password || origin.pathname !== '/' || origin.search) {
@@ -134,9 +139,9 @@ export function createOmegaPayClient({ publicKey, secretKey, baseUrl = API, fetc
     const raw = String(row.status ?? '').toUpperCase();
     const status = omegaStatus[raw] ?? 'unknown:' + raw.slice(0, 20);
     return {
-      provider: 'omegapay',
+      provider,
       chargeId: String(row.id ?? ''),
-      merchantId: 'omegapay',
+      merchantId: provider,
       orderId: String(row.clientIdentifier ?? ''),
       method: String(row.paymentMethod ?? 'PIX').toUpperCase() === 'PIX' ? 'pix' : 'other',
       currency: String(row.currency ?? 'BRL').toUpperCase(),
@@ -157,7 +162,7 @@ export function createOmegaPayClient({ publicKey, secretKey, baseUrl = API, fetc
   };
 
   return {
-    provider: 'omegapay',
+    provider,
     maxCents,
     /**
      * Cria a cobrança Pix. Em TIMEOUT/NETWORK_ERROR a cobrança pode ter sido criada:
@@ -210,8 +215,9 @@ const sameToken = (a, b) => {
  */
 export function createOmegaPayWebhook({ client, token, onVerifiedCharge, log = () => {} }) {
   if (!client || !token || token.length < 32) return null;
+  const provider = client.provider ?? 'omegapay';
   const router = express.Router();
-  router.post('/webhooks/omegapay/:token', express.json({ limit: '64kb' }), async (req, res) => {
+  router.post(`/webhooks/${provider}/:token`, express.json({ limit: '64kb' }), async (req, res) => {
     if (!sameToken(req.params.token, token)) return res.sendStatus(404);
     const event = String(req.body?.event ?? '');
     const id = req.body?.transaction?.id;
@@ -219,12 +225,12 @@ export function createOmegaPayWebhook({ client, token, onVerifiedCharge, log = (
     try {
       const charge = await client.getCharge(String(id));
       if (!charge) return res.sendStatus(200);
-      const eventId = `omegapay:${charge.chargeId}:${charge.providerStatus}`.slice(0, 200);
+      const eventId = `${provider}:${charge.chargeId}:${charge.providerStatus}`.slice(0, 200);
       await onVerifiedCharge(charge, eventId);
-      log('omegapay.webhook', { charge: charge.chargeId, status: charge.status });
+      log(provider + '.webhook', { charge: charge.chargeId, status: charge.status });
       return res.sendStatus(200);
     } catch (error) {
-      log('omegapay.webhook.error', { code: error?.code ?? 'UNKNOWN' });
+      log(provider + '.webhook.error', { code: error?.code ?? 'UNKNOWN' });
       return res.sendStatus(error?.retryable ? 503 : 200);
     }
   });
