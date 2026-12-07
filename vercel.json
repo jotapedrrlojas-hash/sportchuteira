@@ -4,7 +4,7 @@
   "installCommand": "npm ci",
   "buildCommand": "node -e \"require('fs').mkdirSync('public',{recursive:true})\"",
   "outputDirectory": "public",
-  "regions": ["gru1"],
+  "regions": ["pdx1"],
   "functions": {
     "api/index.mjs": {
       "includeFiles": "server/assets/**",

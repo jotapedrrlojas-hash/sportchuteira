@@ -25,7 +25,7 @@ Depois de salvar variáveis, faça **Redeploy** — elas só valem em novos depl
 Aplicar no Supabase (SQL Editor, na ordem) as migrations de `db/migrations/` que ainda não foram aplicadas — no mínimo 009 a 011 para o painel; 012 só se for usar o envio à Rastrocode.
 
 ## 4. Região
-`vercel.json` usa `gru1` (São Paulo). Se o projeto Supabase estiver em outra região (veja o host do pooler, ex.: `aws-0-sa-east-1…`), ajuste `regions` para a mais próxima; distância entre função e banco deixa a loja lenta.
+`vercel.json` usa `pdx1` (Portland, EUA) porque o banco Supabase está em `us-west-2` (Oregon). A função precisa ficar ao lado do banco: cada página faz de 6 a 30 consultas e, com a função em `gru1` (São Paulo), cada uma atravessava o continente (~180 ms), deixando as páginas com 2 a 7 s de espera. Se o banco for migrado para `sa-east-1` (São Paulo), volte `regions` para `gru1`.
 
 ## Limitações conhecidas
 - O limite de tentativas de login/cotação fica na memória de cada instância; na Vercel ele é mais fraco que num servidor único.

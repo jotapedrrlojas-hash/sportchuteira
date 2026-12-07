@@ -5,7 +5,7 @@ Data: 06/12/2026. Feita sobre o repositório `sportchuteira` (branch `main`) e s
 > **Situação após as fases (06/12/2026, fim do dia):** itens 1, 4 e 6 das melhorias prioritárias foram entregues (rastreio honesto, página do produto, cupons), além de fotos reduzidas com cache (seção 6) e o bloco de pendências na visão geral do painel. Itens 2, 3, 5 e 7 seguem em aberto. Detalhes em `docs/RELATORIO-FINAL.md`; o que depende do dono em `docs/PENDENCIAS.md`. O texto abaixo é o retrato do início do dia.
 
 ## 1. Arquitetura encontrada
-- **Loja**: Node.js (≥ 22) + Express 5, módulos ESM (`.mjs`), HTML renderizado no servidor (sem framework de front-end). Entrada em `api/index.mjs` (função serverless da Vercel, região `gru1`) e `server/start.mjs` (servidor local).
+- **Loja**: Node.js (≥ 22) + Express 5, módulos ESM (`.mjs`), HTML renderizado no servidor (sem framework de front-end). Entrada em `api/index.mjs` (função serverless da Vercel, região `pdx1`, junto do banco Supabase em us-west-2) e `server/start.mjs` (servidor local).
 - **Banco**: Supabase Postgres, esquema `sports` (migrações em `db/migrations/001…013`), acesso via `pg` pelo pooler de transação com certificado verificado (`DATABASE_CA_PEM`).
 - **Imagens**: Supabase Storage, bucket público `produtos` (`PRODUCT_MEDIA_BASE_URL`).
 - **Painel**: `admin-web/` — site estático (segundo projeto Vercel, `www.sportschuteiras.org/admin`) usando supabase-js e funções RPC com papéis (`sc_painel`, `sc_relatorio`, `sc_operacao`, `sc_vitrine`). Há também `/admin` no servidor da loja (login Supabase Auth, integrações).
