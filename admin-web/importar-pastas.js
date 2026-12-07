@@ -1,0 +1,203 @@
+// Importar produtos por pastas: o lojista arrasta ZIPs (ou escolhe uma pasta), confere a lista e cria tudo como rascunho.
+// Cada pasta vira um produto (modelo + cor) com numeração 32 a 46 e as fotos na ordem 01, 02, 03… (01 = capa).
+// As fotos vão para o Storage (fotos/<produto>/) e o produto é criado pela função sc_importar_produtos (migração 026).
+import { esc, icon, num, cabecalho, carregando, confirmar, badge, empty } from './ui.js';
+import { lerZip } from './zip.js';
+import { planejar, definirSlugs, descricaoFoto, CATEGORIAS_CHUTEIRA, IMAGEM } from './pastas-plano.js';
+
+const PERFIS = ['superadmin', 'store_admin', 'gerente', 'estoque'];
+export const podeImportarPastas = (ctx) => PERFIS.includes(ctx.role) && ctx.pode('catalogo');
+const reais = (v) => { const n = Number(String(v).replace(/\s|R\$/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return Number.isFinite(n) && n >= 1 ? Math.round(n * 100) : null; };
+const emReais = (c) => (c / 100).toFixed(2).replace('.', ',');
+const TIPOS = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+const LIMITE = 5 * 1024 * 1024;
+const semMigracao = (e) => /sc_importar_produtos|PGRST202|could not find the function/i.test(e?.message || '');
+
+let lista = [], urls = [];
+
+export async function importarPastas(box, ctx) {
+  let importando = false;
+  box.innerHTML = cabecalho('Importar produtos por pastas', 'Arraste os ZIPs das galerias: cada pasta vira um produto (modelo + cor) com as fotos na ordem. Tudo entra como rascunho, do 32 ao 46, para você revisar e publicar.') +
+    `<section class="card"><div class="card-body">
+      <div class="dropzone" data-drop><input type="file" multiple accept=".zip,application/zip" aria-label="Arquivos ZIP" data-zips>${icon('upload', 24)}<b>Escolha ou arraste um ou mais ZIPs</b><span>Dentro de cada ZIP: uma pasta por modelo + cor, fotos 01, 02, 03… e o <span class="mono">indice-galerias.csv</span> na raiz (opcional).</span></div>
+      <div class="row mt-2"><label class="btn btn--secondary btn--sm imp-pasta">${icon('file', 16)} Escolher uma pasta do computador<input type="file" webkitdirectory multiple class="visually-hidden" data-pasta></label><span class="muted small">Mesma organização, sem compactar.</span></div>
+    </div></section><div data-avisos class="mt-2" aria-live="polite"></div><section data-lista class="mt-2"></section>`;
+  const listaBox = box.querySelector('[data-lista]'), avisosBox = box.querySelector('[data-avisos]'), drop = box.querySelector('[data-drop]');
+  ctx.sujo = () => importando || lista.some((p) => p.estado === 'novo' && p.incluir);
+
+  const carregar = async (fontes) => {
+    for (const u of urls) URL.revokeObjectURL(u);
+    urls = []; lista = [];
+    const avisos = [];
+    listaBox.innerHTML = '<div class="card"><div class="card-body muted">Abrindo os arquivos…</div></div>';
+    for (const f of fontes) {
+      try {
+        const itens = await f.itens();
+        const csv = itens.find((i) => /(^|\/)indice[-_ ]?galerias?\.csv$/i.test(i.caminho)) ?? itens.filter((i) => /\.csv$/i.test(i.caminho)).sort((a, b) => a.caminho.split('/').length - b.caminho.split('/').length)[0];
+        const r = planejar(f.nome, itens, csv ? await (await csv.abrir()).text() : null, csv?.caminho ?? '');
+        avisos.push(...r.avisos);
+        if (!r.produtos.length) avisos.push(`${f.nome}: nenhuma pasta com fotos (JPG, PNG ou WebP).`);
+        lista.push(...r.produtos);
+      } catch (e) { avisos.push(`${f.nome}: ${e.message}`); }
+    }
+    const precoPadrao = 14900;  // faixa padrão do catálogo atual (R$ 149,00); ajuste na tabela antes de criar
+    for (const p of lista) Object.assign(p, { incluir: true, preco: precoPadrao, estado: 'novo', erro: '' });
+    definirSlugs(lista);
+    for (const p of lista) if (p.repetido) { p.incluir = false; p.avisos.push('Mesmo modelo e cor de outra pasta deste lote.'); }
+    avisosBox.innerHTML = avisos.length ? `<div class="notice notice--warning">${icon('alert', 18)}<div><b>Confira antes de importar</b><ul class="imp-avisos">${avisos.slice(0, 30).map((a) => `<li>${esc(a)}</li>`).join('')}</ul></div></div>` : '';
+    if (lista.length) {
+      try { marcarExistentes(await ctx.request('/rest/v1/rpc/sc_importar_produtos', { acao: 'verificar', dados: { slugs: lista.map((p) => p.slug) } })); }
+      catch (e) { if (semMigracao(e)) avisosBox.insertAdjacentHTML('afterbegin', `<div class="notice notice--warning imp-mb">${icon('alert', 18)}<div>Para criar os produtos, rode a migração <span class="mono">026_importar_produtos.sql</span> no SQL Editor do Supabase.</div></div>`); }
+    }
+    desenhar();
+    capas();
+  };
+
+  const marcarExistentes = (existentes) => { const s = new Set(existentes); for (const p of lista) if (p.estado === 'novo' && s.has(p.slug)) { p.estado = 'existe'; p.incluir = false; } };
+
+  async function capas() {
+    for (const p of lista) {
+      if (!listaBox.isConnected) return;
+      try {
+        const url = URL.createObjectURL(await p.fotos[0].abrir());
+        urls.push(url);
+        const img = listaBox.querySelector(`[data-capa="${lista.indexOf(p)}"]`);
+        if (img) { img.src = url; img.hidden = false; }
+        p.capa = url;
+      } catch { /* capa indisponível: a linha continua com o ícone */ }
+    }
+  }
+
+  function situacao(p) {
+    if (p.estado === 'feito') return badge('Criado', 'success');
+    if (p.estado === 'existe') return badge('Já existe', 'neutral');
+    if (p.estado === 'erro') return badge('Erro', 'danger') + `<small class="imp-erro">${esc(p.erro)}</small>`;
+    if (p.estado === 'enviando') return badge(p.progresso || 'Enviando…', 'info');
+    return p.avisos.length ? badge('Revisar', 'warning') + `<small class="imp-erro">${esc(p.avisos.join(' '))}</small>` : badge('Novo', 'info');
+  }
+
+  function desenhar() {
+    if (!lista.length) { listaBox.innerHTML = ''; return; }
+    const sel = lista.filter((p) => p.incluir && p.estado === 'novo');
+    const fotos = sel.reduce((s, p) => s + p.fotos.length, 0);
+    const travado = (p) => importando || p.estado === 'feito' || p.estado === 'existe' ? ' disabled' : '';
+    listaBox.innerHTML = `<div class="card"><div class="toolbar imp-barra">
+        <b>${num(lista.length)} produto(s) encontrados</b><span class="muted">${num(sel.length)} marcado(s) · ${num(fotos)} foto(s)</span>
+        <span class="imp-progresso muted" data-progresso aria-live="polite"></span><span class="imp-grow"></span>
+        <label class="imp-lote">Preço dos marcados <input inputmode="decimal" data-lote-preco placeholder="149,90" aria-label="Preço para os marcados"${importando ? ' disabled' : ''}></label>
+        <label class="imp-lote">Categoria dos marcados <select class="select" data-lote-cat aria-label="Categoria para os marcados"${importando ? ' disabled' : ''}><option value="">—</option>${CATEGORIAS_CHUTEIRA.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>
+        <button type="button" class="btn btn--primary" data-criar${!sel.length || importando ? ' disabled' : ''}>${icon('check', 16)} Criar ${num(sel.length)} rascunho(s)</button>
+      </div><div class="table-wrap"><table class="table imp-tabela"><thead><tr>
+        <th><input type="checkbox" data-todos aria-label="Marcar todos"${sel.length && sel.length === lista.filter((p) => p.estado === 'novo').length ? ' checked' : ''}${importando ? ' disabled' : ''}></th>
+        <th>Fotos</th><th>Modelo</th><th>Marca</th><th>Categoria</th><th>Cor</th><th>Preço (R$)</th><th>Situação</th></tr></thead><tbody>` +
+      lista.map((p, i) => `<tr data-i="${i}"${p.incluir || p.estado === 'feito' ? '' : ' class="muted"'}>
+        <td><input type="checkbox" data-c="incluir"${p.incluir ? ' checked' : ''}${travado(p)} aria-label="Incluir ${esc(p.nome)}"></td>
+        <td><div class="cell-main"><span class="thumb"><img data-capa="${i}" alt="" ${p.capa ? `src="${esc(p.capa)}"` : 'hidden'}></span><small>${num(p.fotos.length)} foto(s)</small></div></td>
+        <td class="imp-nome"><input data-c="nome" maxlength="150" value="${esc(p.nome)}" aria-label="Nome do modelo"${travado(p)}><small class="mono" title="${esc(p.fonte + ' › ' + p.pasta)}">${esc(p.slug)}</small></td>
+        <td><input data-c="marca" maxlength="80" value="${esc(p.marca)}" aria-label="Marca"${travado(p)}></td>
+        <td><select class="select" data-c="categoria" aria-label="Categoria"${travado(p)}>${CATEGORIAS_CHUTEIRA.map(([v, t]) => `<option value="${v}"${p.categoria === v ? ' selected' : ''}>${t}</option>`).join('')}</select></td>
+        <td><input data-c="cor" maxlength="55" value="${esc(p.cor)}" aria-label="Cor"${travado(p)}></td>
+        <td><input data-c="preco" inputmode="decimal" class="imp-preco" value="${esc(emReais(p.preco))}" aria-label="Preço"${travado(p)}></td>
+        <td>${situacao(p)}${p.estado === 'feito' ? ` <a class="small" href="${esc(ctx.loja + '/produto/' + p.slug)}" target="_blank" rel="noopener" title="Rascunho: só aparece depois de publicado">${icon('external', 14)}</a>` : ''}</td></tr>`).join('') +
+      '</tbody></table></div><p class="muted small imp-rodape">Os produtos entram como <b>rascunho</b>, com estoque ilimitado do 32 ao 46. As cores com o mesmo nome de modelo ficam agrupadas na loja. Publique em Produtos depois de revisar.</p></div>';
+
+    const tabela = listaBox.querySelector('tbody');
+    tabela.addEventListener('change', (e) => {
+      const tr = e.target.closest('tr[data-i]'), c = e.target.dataset.c;
+      if (!tr || !c) return;
+      const p = lista[Number(tr.dataset.i)];
+      if (c === 'incluir') p.incluir = e.target.checked;
+      else if (c === 'preco') { const v = reais(e.target.value); if (v) p.preco = v; else ctx.falha(Error('Preço inválido. Ex.: 149,90')); }
+      else { p[c] = e.target.value.trim(); if (c === 'cor' && p.cor) p.avisos = p.avisos.filter((a) => a !== 'Informe a cor.'); }
+      if (['nome', 'cor', 'categoria'].includes(c)) definirSlugs(lista.filter((x) => x.estado !== 'feito' && x.estado !== 'existe'));
+      desenhar();
+    });
+    listaBox.querySelector('[data-todos]').onchange = (e) => { for (const p of lista) if (p.estado === 'novo') p.incluir = e.target.checked; desenhar(); };
+    const lotePreco = listaBox.querySelector('[data-lote-preco]');
+    lotePreco.onchange = () => { const v = reais(lotePreco.value); if (!v) return ctx.falha(Error('Preço inválido. Ex.: 149,90')); for (const p of lista) if (p.incluir && p.estado === 'novo') p.preco = v; desenhar(); };
+    const loteCat = listaBox.querySelector('[data-lote-cat]');
+    loteCat.onchange = () => { if (!loteCat.value) return; for (const p of lista) if (p.incluir && p.estado === 'novo') p.categoria = loteCat.value; definirSlugs(lista.filter((x) => x.estado === 'novo' || x.estado === 'erro')); desenhar(); };
+    const criar = listaBox.querySelector('[data-criar]');
+    criar.onclick = () => carregando(criar, importar);
+  }
+
+  async function importar() {
+    const fila = lista.filter((p) => p.incluir && p.estado === 'novo');
+    const falta = fila.find((p) => !p.nome || !p.cor || !p.preco);
+    if (falta) return ctx.falha(Error(`Preencha modelo, cor e preço de "${falta.nome || falta.pasta}".`));
+    try { marcarExistentes(await ctx.request('/rest/v1/rpc/sc_importar_produtos', { acao: 'verificar', dados: { slugs: fila.map((p) => p.slug) } })); }
+    catch (e) { return ctx.falha(semMigracao(e) ? Error('Rode a migração 026_importar_produtos.sql no SQL Editor do Supabase e tente de novo.') : e); }
+    const prontos = fila.filter((p) => p.estado === 'novo');
+    if (prontos.length < fila.length) { desenhar(); ctx.aviso(`${fila.length - prontos.length} produto(s) já existiam e foram desmarcados.`, 'info'); }
+    if (!prontos.length) return;
+    const fotos = prontos.reduce((s, p) => s + p.fotos.length, 0);
+    if (!(await confirmar({ titulo: `Criar ${prontos.length} rascunho(s)?`, texto: `${fotos} foto(s) serão enviadas. Os produtos não aparecem na loja até você publicar. Não feche esta tela durante o envio.`, ok: 'Criar rascunhos' }))) return;
+    importando = true;
+    desenhar();
+    let feitos = 0, erros = 0;
+    for (const [n, p] of prontos.entries()) {
+      p.estado = 'enviando';
+      try {
+        const chaves = [];
+        for (const [i, item] of p.fotos.entries()) {
+          p.progresso = `Foto ${i + 1} de ${p.fotos.length}`;
+          atualizarLinha(p, `Produto ${n + 1} de ${prontos.length}`);
+          chaves.push(await ctx.enviarFoto('fotos', await arquivoDe(item, i), p.slug));
+        }
+        await ctx.request('/rest/v1/rpc/sc_importar_produtos', { acao: 'criar', dados: {
+          slug: p.slug, nome: p.nome, marca: p.marca, categoria: p.categoria, cor: p.cor, preco_centavos: String(p.preco),
+          fotos: chaves.map((chave, i) => ({ chave, descricao: descricaoFoto(p, i) })),
+        } });
+        p.estado = 'feito'; feitos++;
+      } catch (e) {
+        p.estado = 'erro'; erros++;
+        p.erro = semMigracao(e) ? 'Rode a migração 026 no Supabase.' : /duplicate|já existe/i.test(e.message) ? 'Já existe um produto com este identificador.' : e.message;
+        if (semMigracao(e) || /permiss/i.test(e.message)) { atualizarLinha(p); break; }
+      }
+      atualizarLinha(p);
+    }
+    importando = false;
+    desenhar();
+    if (feitos) ctx.aviso(`${feitos} rascunho(s) criado(s)${erros ? `, ${erros} com erro` : ''}. Revise e publique em Produtos.`);
+    else if (erros) ctx.falha(Error('Nenhum produto criado. Veja o motivo na coluna Situação.'));
+  }
+
+  function atualizarLinha(p, geral = '') {
+    const tr = listaBox.querySelector(`tr[data-i="${lista.indexOf(p)}"]`);
+    if (tr) tr.lastElementChild.innerHTML = situacao(p);
+    const prog = listaBox.querySelector('[data-progresso]');
+    if (prog && geral) prog.textContent = geral + ' · ' + (p.progresso || '');
+  }
+
+  const input = box.querySelector('[data-zips]');
+  input.onchange = () => { const fs = [...input.files].filter((f) => /\.zip$/i.test(f.name)); input.value = ''; if (fs.length) carregar(fs.map((f) => ({ nome: f.name, itens: () => lerZip(f) }))); else ctx.falha(Error('Escolha arquivos .zip.')); };
+  drop.addEventListener('dragover', () => drop.classList.add('is-over'));
+  for (const ev of ['dragleave', 'drop']) drop.addEventListener(ev, () => drop.classList.remove('is-over'));
+  const pastaInput = box.querySelector('[data-pasta]');
+  pastaInput.onchange = () => {
+    const arquivos = [...pastaInput.files]; pastaInput.value = '';
+    if (!arquivos.length) return;
+    const raiz = arquivos[0].webkitRelativePath.split('/')[0];
+    // A pasta escolhida faz o papel do ZIP: o caminho de cada arquivo começa dentro dela.
+    const itens = arquivos.filter((f) => IMAGEM.test(f.name) || /\.csv$/i.test(f.name))
+      .map((f) => ({ caminho: f.webkitRelativePath.split('/').slice(1).join('/'), tamanho: f.size, abrir: async () => f }));
+    carregar([{ nome: raiz, itens: async () => itens }]);
+  };
+  if (lista.length) { desenhar(); } else listaBox.innerHTML = empty({ icone: 'upload', titulo: 'Nenhum arquivo escolhido', texto: 'Os produtos aparecem aqui para você conferir nome, marca, categoria, cor e preço antes de criar.' });
+}
+
+// Foto pronta para o Storage: tipo pelo nome do arquivo; acima de 5 MB é reduzida (lado maior 2400 px, JPEG).
+async function arquivoDe(item, i) {
+  const ext = item.caminho.split('.').pop().toLowerCase(), tipo = TIPOS[ext];
+  let blob = await item.abrir();
+  const nome = String(i + 1).padStart(2, '0') + '.' + (ext === 'jpeg' ? 'jpg' : ext);
+  if (blob.size <= LIMITE) return new File([blob], nome, { type: tipo });
+  const bmp = await createImageBitmap(blob);
+  const escala = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * escala); c.height = Math.round(bmp.height * escala);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.88));
+  if (!blob || blob.size > LIMITE) throw Error(`Foto ${i + 1} grande demais mesmo depois de reduzida.`);
+  return new File([blob], String(i + 1).padStart(2, '0') + '.jpg', { type: 'image/jpeg' });
+}
