@@ -150,7 +150,81 @@
     if (zoomBtn) zoomBtn.addEventListener('click', function (e) { e.stopPropagation(); openZoom(); });
     if (stage) stage.addEventListener('click', function (e) { if (!e.target.closest('button')) openZoom(); });
     if (dialog) dialog.addEventListener('click', function (e) { if (e.target === dialog) dialog.close(); });
+
+    /* Foto ampliada: pinça com dois dedos ou toque duplo (clique duplo no computador) para dar zoom; arrastar para ver detalhes. */
+    var zStage = dialog && $('.zoom-stage', dialog);
+    var zImg = zStage && $('img', zStage);
+    if (zImg && window.PointerEvent) {
+      var z = { s: 1, x: 0, y: 0 };
+      var pts = {}, count = 0, g = null, lastTap = { t: 0, x: 0, y: 0 }, moved = 0;
+      var applyZoom = function () {
+        var r = zStage.getBoundingClientRect();
+        var mx = r.width * (z.s - 1) / 2, my = r.height * (z.s - 1) / 2;
+        z.x = Math.max(-mx, Math.min(mx, z.x));
+        z.y = Math.max(-my, Math.min(my, z.y));
+        zImg.style.transform = z.s > 1 ? 'translate(' + z.x.toFixed(1) + 'px,' + z.y.toFixed(1) + 'px) scale(' + z.s.toFixed(3) + ')' : '';
+        zStage.classList.toggle('is-zoomed', z.s > 1);
+      };
+      /* Mantém sob o dedo o mesmo ponto da foto enquanto a escala muda. */
+      var zoomAt = function (s, cx, cy) {
+        var r = zStage.getBoundingClientRect();
+        var px = cx - (r.left + r.width / 2), py = cy - (r.top + r.height / 2);
+        s = Math.max(1, Math.min(4, s));
+        var k = s / z.s;
+        z.x = px - (px - z.x) * k; z.y = py - (py - z.y) * k; z.s = s;
+        applyZoom();
+      };
+      var resetZoom = function () { z = { s: 1, x: 0, y: 0 }; applyZoom(); };
+      var list = function () { return Object.keys(pts).map(function (k) { return pts[k]; }); };
+      var begin = function () {
+        var p = list();
+        if (p.length >= 2) g = { d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, s: z.s };
+        else if (p.length === 1) g = { x: p[0].x, y: p[0].y, tx: z.x, ty: z.y };
+        else g = null;
+      };
+      zStage.addEventListener('pointerdown', function (e) {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        try { zStage.setPointerCapture(e.pointerId); } catch (err) { /* sem captura */ }
+        pts[e.pointerId] = { x: e.clientX, y: e.clientY }; count++;
+        if (count === 1) moved = 0;
+        zStage.classList.add('is-gesture');
+        begin();
+      });
+      zStage.addEventListener('pointermove', function (e) {
+        if (!pts[e.pointerId] || !g) return;
+        pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+        var p = list();
+        if (p.length >= 2) {
+          moved = 99;
+          zoomAt(g.s * Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) / g.d, (p[0].x + p[1].x) / 2, (p[0].y + p[1].y) / 2);
+        } else {
+          moved = Math.max(moved, Math.abs(e.clientX - g.x) + Math.abs(e.clientY - g.y));
+          if (z.s > 1) { z.x = g.tx + e.clientX - g.x; z.y = g.ty + e.clientY - g.y; applyZoom(); }
+        }
+      });
+      var end = function (e) {
+        if (!pts[e.pointerId]) return;
+        delete pts[e.pointerId]; count--;
+        if (count > 0) { begin(); return; }
+        zStage.classList.remove('is-gesture');
+        g = null;
+        if (moved > 10) return;
+        var now = Date.now();
+        if (now - lastTap.t < 320 && Math.abs(e.clientX - lastTap.x) < 30 && Math.abs(e.clientY - lastTap.y) < 30) {
+          lastTap.t = 0;
+          if (z.s > 1) resetZoom(); else zoomAt(2.5, e.clientX, e.clientY);
+        } else lastTap = { t: now, x: e.clientX, y: e.clientY };
+      };
+      zStage.addEventListener('pointerup', end);
+      zStage.addEventListener('pointercancel', end);
+      dialog.addEventListener('close', function () { pts = {}; count = 0; g = null; zStage.classList.remove('is-gesture'); resetZoom(); });
+      var hint = document.createElement('p');
+      hint.className = 'zoom-hint';
+      hint.textContent = finePointerZoom() ? 'Clique duas vezes para ampliar e arraste para ver os detalhes' : 'Use dois dedos ou toque duas vezes para ampliar';
+      dialog.appendChild(hint);
+    }
   }
+  function finePointerZoom() { return window.matchMedia('(hover: hover) and (pointer: fine)').matches; }
 
   /* Produto: numeração, quantidade e validação antes de enviar. */
   var buy = $('form.buy-box');
@@ -479,6 +553,34 @@
     });
     input.addEventListener('blur', function () { setTimeout(close, 180); });
   });
+
+  /* ---------- Celular: a lupa do topo abre a busca com sugestões ali mesmo (sem JavaScript, o link leva ao catálogo) ---------- */
+  var siteHead = $('[data-site-head]');
+  var headSearch = $('.head-search');
+  var topSearch = $('#busca');
+  if (siteHead && headSearch && topSearch) {
+    headSearch.setAttribute('role', 'button');
+    headSearch.setAttribute('aria-controls', 'busca');
+    headSearch.setAttribute('aria-expanded', 'false');
+    var setSearch = function (open) {
+      siteHead.classList.toggle('is-search', open);
+      headSearch.setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
+    headSearch.addEventListener('click', function (e) {
+      if (!mobile.matches) return;
+      e.preventDefault();
+      var open = !siteHead.classList.contains('is-search');
+      setSearch(open);
+      if (open) topSearch.focus(); /* no mesmo toque: o teclado do celular abre junto */
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && siteHead.classList.contains('is-search')) { setSearch(false); headSearch.focus(); }
+    });
+    document.addEventListener('click', function (e) {
+      if (siteHead.classList.contains('is-search') && !e.target.closest('.search, .head-search')) setSearch(false);
+    });
+    if (mobile.addEventListener) mobile.addEventListener('change', function () { setSearch(false); });
+  }
   /* ---------- Favoritos (lista guardada só neste navegador; até 24 produtos) ---------- */
   var FAV = 'sc_fav_v1';
   var readFav = function () {
@@ -523,27 +625,48 @@
   });
   paintFav();
 
-  /* ---------- Cards: até 5 fotos, trocadas conforme a posição do mouse (desktop) ---------- */
-  if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
-    $$('[data-card-media]').forEach(function (media) {
-      var alts = $$('.card-alt', media);
-      if (!alts.length) return;
-      var dots = $$('.card-dots i', media);
-      var shown = 0;
-      var show = function (i) {
-        if (i === shown) return;
-        shown = i;
-        alts.forEach(function (img, k) { img.classList.toggle('is-on', k === i - 1); });
-        media.classList.toggle('is-alt', i > 0);
-        dots.forEach(function (d, k) { d.classList.toggle('is-on', k === i); });
-      };
+  /* ---------- Cards: até 5 fotos. Desktop: trocadas conforme a posição do mouse.
+     Celular: deslizar o dedo na foto troca a foto (só na grade; nos carrosséis o deslize continua rolando a fileira). ---------- */
+  var finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  $$('[data-card-media]').forEach(function (media) {
+    var alts = $$('.card-alt', media);
+    if (!alts.length) return;
+    var dots = $$('.card-dots i', media);
+    var total = alts.length + 1;
+    var shown = 0;
+    var show = function (i) {
+      if (i === shown) return;
+      shown = i;
+      alts.forEach(function (img, k) { img.classList.toggle('is-on', k === i - 1); });
+      media.classList.toggle('is-alt', i > 0);
+      dots.forEach(function (d, k) { d.classList.toggle('is-on', k === i); });
+    };
+    if (finePointer) {
       media.addEventListener('pointermove', function (e) {
         var r = media.getBoundingClientRect();
-        show(Math.min(alts.length, Math.max(0, Math.floor((e.clientX - r.left) / r.width * (alts.length + 1)))));
+        show(Math.min(alts.length, Math.max(0, Math.floor((e.clientX - r.left) / r.width * total))));
       });
       media.addEventListener('pointerleave', function () { show(0); });
-    });
-  }
+      return;
+    }
+    if (media.closest('.products--rail')) return;
+    media.classList.add('is-swipe');
+    var x0 = null, y0 = 0, swiped = false;
+    media.addEventListener('touchstart', function (e) {
+      if (e.touches.length !== 1) { x0 = null; return; }
+      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; swiped = false;
+    }, { passive: true });
+    media.addEventListener('touchend', function (e) {
+      if (x0 == null) return;
+      var dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+      x0 = null;
+      if (Math.abs(dx) < 30 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+      swiped = true;
+      show((shown + (dx < 0 ? 1 : -1) + total) % total);
+    }, { passive: true });
+    /* Um deslize não abre o produto; um toque simples continua abrindo. */
+    media.addEventListener('click', function (e) { if (swiped) { e.preventDefault(); e.stopPropagation(); swiped = false; } }, true);
+  });
 
   /* ---------- Mega menu: Esc fecha (o painel abre por hover/foco, sem JavaScript) ---------- */
   document.addEventListener('keydown', function (e) {
