@@ -3,8 +3,9 @@
 import { esc, icon, brl, num, badge, cabecalho, tabelaViva, paginacao, painelLateral, carregando, confirmar, empty, campo } from './ui.js';
 import { escolherProdutos } from './seletor-produtos.js';
 import { podeImportarPastas } from './importar-pastas.js';
+import { podeEditarLote } from './editar-lote.js';
 
-const CATEGORIAS = [['campo', 'Campo'], ['society', 'Society'], ['futsal', 'Futsal'], ['trava-mista', 'Trava mista'], ['infantil', 'Chuteiras infantis'], ['bola-campo', 'Bolas de campo'], ['bola-society', 'Bolas de society'], ['bola-futsal', 'Bolas de futsal'], ['bola-treino', 'Bolas de treino'], ['bolsas-mochilas', 'Bolsas e mochilas'], ['garrafas-hidratacao', 'Garrafas e hidratação'], ['acessorios', 'Acessórios']];
+export const CATEGORIAS = [['campo', 'Campo'], ['society', 'Society'], ['futsal', 'Futsal'], ['trava-mista', 'Trava mista'], ['infantil', 'Chuteiras infantis'], ['bola-campo', 'Bolas de campo'], ['bola-society', 'Bolas de society'], ['bola-futsal', 'Bolas de futsal'], ['bola-treino', 'Bolas de treino'], ['bolsas-mochilas', 'Bolsas e mochilas'], ['garrafas-hidratacao', 'Garrafas e hidratação'], ['acessorios', 'Acessórios']];
 const TAMANHOS = Array.from({ length: 15 }, (_, i) => String(32 + i));
 let filtro = { busca: '', categoria: '', situacao: '', estoque: '', ordem: '' }, pagina = 0;
 const slugify = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 150);
@@ -28,7 +29,7 @@ export async function produtos(box, ctx) {
   const podeCriar = ctx.pode('criar_produto');
   const sel = (nome, rotulo, opcoes) => `<select class="select" name="${nome}" aria-label="${rotulo}">${opcoes.map(([v, t]) => `<option value="${v}"${filtro[nome] === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`;
   box.innerHTML = cabecalho('Produtos', 'Catálogo do banco da loja: o que está publicado aparece na vitrine. Clique em um produto para editar dados, numerações, preços e estoque.',
-    (podeImportarPastas(ctx) ? `<a class="btn btn--secondary" href="#/importar-pastas">${icon('upload', 16)} Importar por pastas</a>` : '') + (ctx.pode('catalogo') ? `<a class="btn btn--secondary" href="#/importacao">${icon('upload', 16)} Importar CSV</a>` : '') + (podeCriar ? `<button type="button" class="btn btn--primary" data-novo>${icon('plus', 16)} Cadastrar produto</button>` : '')) +
+    (podeEditarLote(ctx) ? `<a class="btn btn--secondary" href="#/editar-lote">${icon('edit', 16)} Editar vários</a>` : '') + (podeImportarPastas(ctx) ? `<a class="btn btn--secondary" href="#/importar-pastas">${icon('upload', 16)} Importar por pastas</a>` : '') + (ctx.pode('catalogo') ? `<a class="btn btn--secondary" href="#/importacao">${icon('upload', 16)} Importar CSV</a>` : '') + (podeCriar ? `<button type="button" class="btn btn--primary" data-novo>${icon('plus', 16)} Cadastrar produto</button>` : '')) +
     (v2 ? '' : `<div class="notice notice--warning">${icon('alert', 18)}<div><b>Listagem simplificada.</b> Aplique a migração <span class="mono">018_painel_v2.sql</span> no Supabase para ver fotos, preços, estoque e filtros.</div></div>`) +
     '<section class="card mt-2">' +
     `<form class="toolbar" data-filtro><label class="search">${icon('search', 18)}<input name="busca" type="search" maxlength="100" placeholder="Nome, identificador, marca ou SKU" value="${esc(filtro.busca)}" aria-label="Buscar produtos"></label>` +
