@@ -76,3 +76,23 @@ test('recusa o lote inteiro se um produto tiver problema', async () => {
   const { rows } = await db.query("SELECT count(*)::int n FROM sports.admin_audit WHERE action = 'editar_lote'");
   assert.equal(rows[0].n, 3);
 });
+
+test('publica e volta para rascunho em lote (029); perfil estoque não publica', async () => {
+  await db.exec(await readFile(new URL('../db/migrations/029_publicar_lote.sql', import.meta.url), 'utf8'));
+  const gerente = randomUUID();
+  await db.query("INSERT INTO sports.admins (subject_id, role) VALUES ($1, 'gerente')", [gerente]);
+  const r = rpc(gerente);
+  const publicado = async (slug) => (await db.query('SELECT published_at IS NOT NULL p FROM sports.products WHERE slug = $1', [slug])).rows[0].p;
+  assert.equal(await r('salvar', { itens: [{ slug: 'alfa', publicar: true, publicado_anterior: false }, { slug: 'beta', publicar: true, descricao: 'Pronta' }] }), 2);
+  assert.equal(await publicado('alfa'), true);
+  assert.equal(await publicado('beta'), true);
+  assert.equal(await descricao('beta'), 'Pronta');
+  await assert.rejects(r('salvar', { itens: [{ slug: 'promo', publicar: true }, { slug: 'vazio', publicar: true }] }), /numerações ativas/);
+  assert.equal(await publicado('promo'), false, 'lote desfeito');
+  await assert.rejects(r('salvar', { itens: [{ slug: 'alfa', publicar: false, publicado_anterior: false }] }), /mudou/);
+  await assert.rejects(rpc()('salvar', { itens: [{ slug: 'alfa', publicar: false }] }), /perfil não pode publicar/);
+  await assert.rejects(r('salvar', { itens: [{ slug: 'alfa', publicar: 'sim' }] }), /Situação inválida/);
+  assert.equal(await r('salvar', { itens: [{ slug: 'alfa', publicar: false, publicado_anterior: true }] }), 1);
+  assert.equal(await publicado('alfa'), false);
+  assert.deepEqual((await r('listar', { situacao: 'publicado' })).map((p) => p.slug), ['beta']);
+});
