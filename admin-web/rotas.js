@@ -13,6 +13,7 @@ import { listaGestao, usuarios, saude, vitrineTexto } from './gestao.js';
 import { integracoes, campanhasUtm } from './marketing.js';
 import { importacao } from './importacao.js';
 import { importarPastas, podeImportarPastas } from './importar-pastas.js';
+import { editarLote, podeEditarLote } from './editar-lote.js';
 import { ferramentas } from './ferramentas.js';
 import { funil } from './funil.js';
 import { whatsapp } from './whatsapp.js';
@@ -38,6 +39,7 @@ export const VIEWS = [
   { id: 'estoque', titulo: 'Saldos de estoque', grupo: 'Produtos e estoque', icone: 'layers', pode: tem('estoque'), render: listaGestao('estoque') },
   { id: 'movimentos', titulo: 'Movimentações', grupo: 'Produtos e estoque', icone: 'swap', termos: 'estoque entrada saida', pode: tem('movimentos'), render: listaGestao('movimentos') },
   { id: 'atributos', titulo: 'Características por tipo', grupo: 'Produtos e estoque', icone: 'list', termos: 'atributos trava cano capacidade material tamanho bola bolsa garrafa', pode: perfil(...vitrinistas, 'estoque'), render: atributos },
+  { id: 'editar-lote', titulo: 'Editar vários produtos', grupo: 'Produtos e estoque', icone: 'edit', termos: 'lote massa varios precos descricoes valores em massa', pode: podeEditarLote, render: editarLote },
   { id: 'importar-pastas', titulo: 'Importar produtos por pastas', grupo: 'Produtos e estoque', icone: 'upload', termos: 'zip fotos galerias lote varios produtos cadastro em massa', pode: podeImportarPastas, render: importarPastas },
   { id: 'importacao', titulo: 'Importar e exportar CSV', grupo: 'Produtos e estoque', icone: 'upload', termos: 'planilha preco saldo', pode: tem('catalogo'), render: importacao },
   { id: 'arquivos', titulo: 'Imagens do catálogo', grupo: 'Produtos e estoque', icone: 'image', termos: 'fotos', pode: tem('arquivos'), render: listaGestao('arquivos') },
