@@ -162,7 +162,11 @@
       buy.classList.remove('needs-size');
       if (sizePrice) sizePrice.textContent = 'Numeração ' + input.value.split('|')[0] + ' selecionada · ' + brl(Number(input.getAttribute('data-cents')) || 0);
       var go = $('[data-buybar-go]');
-      if (go) go.textContent = 'Comprar · nº ' + input.value.split('|')[0];
+      if (go) {
+        go.textContent = 'Comprar · nº ' + input.value.split('|')[0];
+        go.classList.remove('button--primary');
+        go.classList.add('button--buy');
+      }
       /* "Últimas unidades": texto montado no servidor com o saldo real desta numeração. */
       var low = $('[data-low-stock]', buy);
       if (low) { var t = input.getAttribute('data-low'); low.hidden = !t; $('span', low).textContent = t || ''; }
@@ -191,20 +195,45 @@
       if (btn) { btn.setAttribute('aria-busy', 'true'); setTimeout(function () { btn.disabled = true; }, 0); }
     });
 
-    /* Barra de compra fixa no celular, quando o botão principal sai da tela. */
+    /* Barra de compra fixa no celular: visível sempre que a numeração e os botões de compra
+       estão fora da tela (antes de chegar a eles ou depois de passar), para o próximo passo
+       ficar sempre ao alcance do polegar. */
     var bar = $('[data-buybar]');
     var actions = $('.buy-actions', buy);
+    var picker = $('.size-picker', buy);
     if (bar && actions && 'IntersectionObserver' in window) {
       bar.hidden = false;
-      new IntersectionObserver(function (entries) {
-        var e = entries[0];
-        bar.classList.toggle('is-on', mobile.matches && !e.isIntersecting && e.boundingClientRect.top < window.innerHeight);
-      }).observe(actions);
+      var seen = new Map();
+      var watch = [actions].concat(picker ? [picker] : []);
+      var sync = function () {
+        var anyVisible = watch.some(function (el) { return seen.get(el); });
+        bar.classList.toggle('is-on', mobile.matches && !anyVisible);
+      };
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) { seen.set(e.target, e.isIntersecting); });
+        sync();
+      });
+      watch.forEach(function (el) { io.observe(el); });
+      if (mobile.addEventListener) mobile.addEventListener('change', sync);
       var goBtn = $('[data-buybar-go]', bar);
       if (goBtn) goBtn.addEventListener('click', function (e) {
-        if (buy.querySelector('input[name="variante"]:checked')) { e.preventDefault(); buy.requestSubmit ? buy.requestSubmit($('button[value="carrinho"]', buy)) : buy.submit(); }
+        if (buy.querySelector('input[name="variante"]:checked')) { e.preventDefault(); buy.requestSubmit ? buy.requestSubmit($('button[value="finalizar"]', buy)) : buy.submit(); }
       });
     }
+  }
+
+  /* Carrinho no celular: "Finalizar compra" fixo no rodapé enquanto o botão do resumo está fora da tela. */
+  var cartbar = $('[data-cartbar]');
+  var cartGo = $('.checkout-summary .checkout-actions');
+  if (cartbar && cartGo && 'IntersectionObserver' in window) {
+    var total = $('.checkout-summary .total dd');
+    var label = $('.checkout-summary .total dt');
+    if (total) $('[data-cartbar-total]', cartbar).textContent = total.textContent;
+    if (label) $('[data-cartbar-label]', cartbar).textContent = label.textContent;
+    cartbar.hidden = false;
+    new IntersectionObserver(function (entries) {
+      cartbar.classList.toggle('is-on', mobile.matches && !entries[0].isIntersecting);
+    }).observe(cartGo);
   }
 
   /* Contagem regressiva somente quando a campanha tem data real de término. */
