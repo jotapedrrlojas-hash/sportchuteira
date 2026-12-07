@@ -45,9 +45,31 @@ async function enviarFoto(pasta, arquivo, produto = '') {
   return nome;
 }
 
+// Galeria de clientes (migração 033): arquivos na pasta clientes/ (foto WebP já tratada no navegador, vídeo e capa).
+const TIPOS_CLIENTES = { 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/quicktime': 'mov' };
+async function enviarArquivoCliente(arquivo) {
+  const ext = TIPOS_CLIENTES[arquivo.type];
+  if (!ext) throw Error('Formato não aceito.');
+  if (arquivo.size > 50 * 1024 * 1024) throw Error('Arquivo acima de 50 MB.');
+  const nome = 'clientes/' + new Date().toISOString().slice(0, 10) + '-' + crypto.randomUUID().slice(0, 12) + '.' + ext;
+  const res = await fetch(endpoint + '/storage/v1/object/produtos/' + nome, { method: 'POST', headers: { apikey: key, Authorization: 'Bearer ' + token, 'Content-Type': arquivo.type, 'x-upsert': 'false' }, body: arquivo, signal: AbortSignal.timeout(240000) })
+    .catch(() => { throw Error('Sem conexão (ou envio lento demais). Tente de novo com uma conexão melhor.'); });
+  const texto = res.ok ? '' : await res.text().catch(() => '');
+  if (!res.ok) throw Error(res.status === 413 || /too large|exceeded|maximum allowed size/i.test(texto) ? 'O Storage recusou pelo tamanho. Envie um arquivo menor.'
+    : /mime|content type|not supported/i.test(texto) ? 'O bucket "produtos" não aceita este tipo de arquivo. Libere vídeo (mp4/mov) nas configurações do bucket no Supabase.'
+    : res.status === 403 || res.status === 401 || /"statusCode"\s*:\s*"40[13]"|row-level security/i.test(texto) ? 'Sem permissão para enviar (rode a migração 033 no SQL Editor do Supabase).'
+    : 'Não foi possível enviar o arquivo.');
+  return nome;
+}
+async function apagarArquivoCliente(nome) {
+  if (!/^clientes\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(nome)) return false;
+  const res = await fetch(endpoint + '/storage/v1/object/produtos/' + nome, { method: 'DELETE', headers: { apikey: key, Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(20000) }).catch(() => null);
+  return Boolean(res?.ok);
+}
+
 /** Contexto entregue a cada tela. */
 const ctx = {
-  request, enviarFoto, loja,
+  request, enviarFoto, enviarArquivoCliente, apagarArquivoCliente, loja,
   rpc: (acao, dados = {}) => request('/rest/v1/rpc/sc_painel', { acao, dados }),
   operacao: (acao, dados = {}) => request('/rest/v1/rpc/sc_operacao', { acao, dados }),
   v2: (acao, dados = {}) => request('/rest/v1/rpc/sc_painel_v2', { acao, dados }),

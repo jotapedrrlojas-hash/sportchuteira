@@ -174,7 +174,7 @@ const carrierNote = `<div class="carrier-note">${correiosMark}<p><strong>Frete g
  * @param o.webhookToken (compatibilidade) token do webhook da Paradise
  * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
  */
-export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null }) {
+export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null }) {
   // Campanhas de brinde/desconto (migração 020). Sem ela, nenhum benefício e o fluxo é o mesmo de antes.
   const promo = merch ?? merchRepository(db, { log });
   const recordAttribution = attributionRecorder(db, { log });
@@ -425,6 +425,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `<article class="cart-line cart-line--gift"><span class="cart-thumb" aria-hidden="true">${thumb({ storage_key: g.storage_key, alt_text: '' })}</span><div><p class="gift-flag">${icon('box', 14)} Brinde da promoção ${esc(g.campaign)}</p><strong>${esc(g.product_name)}</strong>` +
         `<p class="muted">${g.size ? 'Tamanho ' + esc(g.size) + ' · ' : ''}${esc(g.color ?? '')} · 1 unidade</p><p class="price"><b>Grátis</b></p></div>` +
         '<div class="cart-line-actions"><small class="muted">Incluído automaticamente enquanto a compra cumprir a condição.</small></div></article>').join('');
+      const social = items.length ? await proof().catch(() => '') : '';
       const body = !items.length
         ? `<section class="wrap block"><div class="empty">${icon('bag', 40)}<h1 class="page-title">Seu carrinho está vazio</h1><p>Escolha sua chuteira por tipo de campo, marca ou numeração.</p><p><a class="button button--primary button--lg" href="/catalogo">Ver chuteiras ${icon('arrow')}</a></p></div></section>`
         : '<section class="wrap block checkout-page">' + steps(0) +
@@ -442,7 +443,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
             `<form method="post" action="/carrinho/atualizar" class="remove-form"><input type="hidden" name="sku" value="${esc(i.sku)}"><input type="hidden" name="quantidade" value="0"><button class="link-button">Remover</button></form></div></article>`).join('') +
           giftCards + '</div>' + summary(items, subtotal, null, null,
             `<p class="checkout-actions"><a class="button button--buy button--lg" href="/finalizar">Finalizar compra ${icon('arrow')}</a></p>` +
-            '', benefits) + '</div></section>' +
+            social, benefits) + '</div></section>' +
           // Barra fixa do celular (ui.js mostra quando o botão do resumo sai da tela; sem JS fica oculta).
           `<div class="buybar cartbar" data-cartbar hidden><div class="wrap"><span><small data-cartbar-label>Total</small><b data-cartbar-total></b></span><a class="button button--buy" href="/finalizar">Finalizar compra ${icon('arrow')}</a></div></div>`;
       render(res, { title: 'Carrinho', description: 'Seu carrinho na SportsChuteiras.', body, robots: 'noindex' });
@@ -458,7 +459,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     return ms > Date.now() + 15_000 && ms <= Date.now() + 30 * 60_000 ? value : null;
   };
   const field = (name, label, b, extra = '') => `<label>${label}<input name="${name}" value="${esc(b?.[name] ?? '')}" ${extra}></label>`;
-  function checkoutForm(res, { items, subtotal, buyer = {}, errors = [], attempt, validity = freshValidity(), coupon = null, couponsOn = false, benefits = noBenefits() }) {
+  function checkoutForm(res, { items, subtotal, buyer = {}, errors = [], attempt, validity = freshValidity(), coupon = null, couponsOn = false, benefits = noBenefits(), social = '' }) {
     const chosen = shipping.find((o) => o.id === buyer.frete) ?? shipping[0];
     const discount = (coupon?.discount ?? 0) + (benefits?.discount_cents ?? 0);
     render(res, {
@@ -497,7 +498,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `<label class="check"><input type="checkbox" name="aceite"${buyer.aceite ? ' checked' : ''} required><span>Li e aceito os <a href="/termos" target="_blank">Termos de Uso</a> e a <a href="/trocas-e-devolucoes" target="_blank">Política de Trocas</a>.</span></label>` +
         '<p class="muted">Seus dados são usados para entrega, emissão da cobrança e atendimento, conforme a <a href="/privacidade" target="_blank">Política de Privacidade</a>.</p>' +
         `<p class="pay-total">Total a pagar <strong data-checkout-total>${esc(brl(subtotal - discount + chosen.cents))}</strong></p>` +
-        `<button class="button button--primary button--lg">${icon('lock', 18)} ${card ? 'Finalizar pedido' : 'Gerar Pix e finalizar'}</button></form>` + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, '', benefits) + '</div></section>',
+        `<button class="button button--primary button--lg">${icon('lock', 18)} ${card ? 'Finalizar pedido' : 'Gerar Pix e finalizar'}</button></form>` + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, social, benefits) + '</div></section>',
     }, errors.length ? 422 : 200);
   }
   // "Aplicar" e "Remover" recarregam a tela sem criar pedido (formnovalidate: não exige o resto do formulário).
@@ -531,7 +532,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       scopeOf(req, res);
       const { items, subtotal, benefits } = await priced(parseCart(readCookie(req, CART)));
       if (!items.length) return res.redirect(303, '/carrinho');
-      checkoutForm(res, { items, subtotal, benefits, attempt: randomUUID(), couponsOn: await couponsReady() });
+      checkoutForm(res, { items, subtotal, benefits, attempt: randomUUID(), couponsOn: await couponsReady(), social: await proof().catch(() => '') });
     } catch (error) { next(error); }
   });
 

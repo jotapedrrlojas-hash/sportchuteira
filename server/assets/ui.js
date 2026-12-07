@@ -615,4 +615,50 @@
       else fallback();
     });
   });
+
+  /* Galeria "Quem comprou, recebeu": vídeos sem som tocam só enquanto aparecem; lightbox com arrastar. */
+  (function () {
+    var autos = $$('video[data-cv-auto]');
+    var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (autos.length && 'IntersectionObserver' in window && !still) {
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) {
+          var v = e.target;
+          if (e.isIntersecting && e.intersectionRatio >= 0.6) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
+          else if (!v.paused) v.pause();
+        });
+      }, { threshold: [0, 0.6] });
+      autos.forEach(function (v) { io.observe(v); });
+    }
+    $$('[data-cv-gallery]').forEach(function (root) {
+      var box = $('[data-cv-lightbox]', root);
+      if (!box || typeof box.showModal !== 'function') return;
+      var track = $('[data-cv-track]', box);
+      var slides = $$('[data-cv-slide]', box);
+      var current = function () { return Math.round(track.scrollLeft / Math.max(1, track.clientWidth)); };
+      var pauseAll = function () { $$('video', box).forEach(function (v) { if (!v.paused) v.pause(); }); };
+      var go = function (i, smooth) {
+        i = Math.max(0, Math.min(slides.length - 1, i));
+        track.scrollTo({ left: i * track.clientWidth, behavior: smooth ? 'smooth' : 'auto' });
+      };
+      $$('[data-cv-open]', root).forEach(function (b) {
+        b.addEventListener('click', function () {
+          var i = Number(b.getAttribute('data-cv-open')) || 0;
+          box.showModal();
+          go(i, false);
+        });
+      });
+      var t = null;
+      track.addEventListener('scroll', function () { clearTimeout(t); t = setTimeout(pauseAll, 120); }, { passive: true });
+      $$('[data-cv-step]', box).forEach(function (b) { b.addEventListener('click', function () { go(current() + Number(b.getAttribute('data-cv-step')), true); }); });
+      box.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowRight') { e.preventDefault(); go(current() + 1, true); }
+        if (e.key === 'ArrowLeft') { e.preventDefault(); go(current() - 1, true); }
+      });
+      $('[data-cv-close]', box).addEventListener('click', function () { box.close(); });
+      // Toque no fundo (fora da foto/legenda) fecha.
+      box.addEventListener('click', function (e) { if (e.target === box || e.target.classList.contains('cv-slide-media') || e.target.classList.contains('cv-slide')) box.close(); });
+      box.addEventListener('close', pauseAll);
+    });
+  })();
 })();

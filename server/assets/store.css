@@ -1308,3 +1308,63 @@ body:has(.card-box) .whatsapp { display: none; }
 @media (max-width: 340px) {
   .footer-grid { grid-template-columns: 1fr; }
 }
+
+/* Galeria "Quem comprou, recebeu" (migração 033). Faixa escura, cards de proporção fixa (sem pulo de layout). */
+.cv-strip { color: var(--white); background: linear-gradient(160deg, var(--navy), var(--ink)); border-radius: var(--r-lg, 16px); padding: 28px 20px; }
+.cv-strip .sec-head { margin-bottom: 18px; }
+.cv-strip .kicker { color: var(--cyan); }
+.cv-strip .link-arrow { color: var(--white); border-color: var(--cyan); }
+.cv-title { margin: 0; color: var(--white); font: 800 clamp(1.4rem, 3vw, 2.1rem)/1.1 var(--display); letter-spacing: -.02em; }
+.cv-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, 42vw); gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px; scrollbar-width: thin; overscroll-behavior-x: contain; }
+.cv-row .cv-tile { scroll-snap-align: start; }
+@media (min-width: 900px) { .cv-row { grid-auto-columns: 220px; } }
+.cv-strip--pdp { margin: 18px 0; padding: 18px 16px; }
+.cv-strip--pdp .cv-title { font-size: 1.15rem; }
+.cv-strip--pdp .cv-row { grid-auto-columns: minmax(120px, 36vw); }
+@media (min-width: 900px) { .cv-strip--pdp .cv-row { grid-auto-columns: 150px; } }
+.cv-tile { margin: 0; display: grid; gap: 8px; min-width: 0; }
+.cv-media { position: relative; aspect-ratio: 4 / 5; overflow: hidden; border-radius: 12px; background: var(--navy-2); }
+.cv-media img, .cv-media video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cv-media .placeholder { position: absolute; inset: 0; }
+.cv-open { position: absolute; inset: 0; width: 100%; border: 0; background: transparent; cursor: zoom-in; }
+.cv-open:focus-visible { outline: 3px solid var(--cyan); outline-offset: -3px; border-radius: 12px; }
+.cv-play { position: absolute; left: 10px; bottom: 10px; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; background: rgb(5 7 13 / 65%); color: var(--white); pointer-events: none; }
+.cv-tile figcaption { font-size: .8rem; line-height: 1.35; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.cv-tile figcaption b { color: var(--ink); }
+.cv-strip .cv-tile figcaption { color: rgb(255 255 255 / 70%); }
+.cv-strip .cv-tile figcaption b { color: var(--white); }
+/* Página /clientes */
+.cv-hero { margin-bottom: 18px; }
+.cv-hero .lede { max-width: 60ch; color: var(--ink-soft); }
+.cv-filters { display: grid; gap: 4px; margin-bottom: 18px; }
+.cv-filters .chips { margin-bottom: 6px; overflow-x: auto; flex-wrap: nowrap; padding-bottom: 4px; }
+.cv-filters .chip { flex: none; display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line-strong); text-decoration: none; font-weight: 600; font-size: .9rem; color: var(--ink); background: var(--white); }
+.cv-filters .chip[aria-current="true"] { background: var(--ink); color: var(--white); border-color: var(--ink); }
+.cv-product-filter select { min-height: 44px; max-width: 100%; padding: 0 12px; border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: var(--white); font-size: 16px; }
+.cv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 12px; }
+@media (min-width: 700px) { .cv-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1100px) { .cv-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 22px 18px; } }
+.cv-cta { margin: 28px 0 0; text-align: center; }
+/* Lightbox (arrastar com o dedo: rolagem com encaixe) */
+.cv-lightbox { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; background: rgb(5 7 13 / 96%); color: var(--white); }
+.cv-lightbox::backdrop { background: rgb(5 7 13 / 90%); }
+.cv-track { display: flex; height: 100%; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior: contain; }
+.cv-track::-webkit-scrollbar { display: none; }
+.cv-slide { flex: 0 0 100%; height: 100%; margin: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; scroll-snap-align: center; scroll-snap-stop: always; }
+.cv-slide-media { position: relative; min-height: 0; display: grid; place-items: center; padding: 56px 12px 8px; }
+.cv-slide-media img, .cv-slide-media video { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; border-radius: 10px; }
+.cv-slide figcaption { display: grid; gap: 4px; padding: 10px 20px calc(18px + env(safe-area-inset-bottom)); text-align: center; font-size: .92rem; color: rgb(255 255 255 / 80%); }
+.cv-slide figcaption b { color: var(--white); }
+.cv-slide figcaption a { justify-self: center; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--cyan); font-weight: 700; text-decoration: none; }
+.cv-x { position: fixed; top: 8px; right: 8px; z-index: 2; width: 48px; height: 48px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgb(255 255 255 / 12%); color: var(--white); cursor: pointer; }
+.cv-nav { position: fixed; top: 50%; z-index: 2; width: 48px; height: 48px; margin-top: -24px; display: none; place-items: center; border: 0; border-radius: 50%; background: rgb(255 255 255 / 12%); color: var(--white); cursor: pointer; }
+.cv-prev { left: 12px; } .cv-next { right: 12px; }
+@media (hover: hover) and (min-width: 700px) { .cv-nav { display: grid; } }
+.cv-x:focus-visible, .cv-nav:focus-visible { outline: 3px solid var(--cyan); }
+/* Carrinho e finalização: prova social compacta */
+.cv-proof { display: flex; align-items: center; gap: 10px; margin: 14px 0 0; padding: 10px 12px; border-radius: var(--r-sm); background: var(--paper); color: var(--ink); text-decoration: none; font-size: .86rem; font-weight: 600; line-height: 1.3; }
+.cv-proof:hover { background: var(--stage); }
+.cv-proof-thumbs { display: flex; flex: none; }
+.cv-proof-thumbs img, .cv-proof-thumbs .placeholder { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 2px solid var(--white); overflow: hidden; }
+.cv-proof-thumbs > * + * { margin-left: -10px; }
+.cv-proof svg { vertical-align: -2px; }
