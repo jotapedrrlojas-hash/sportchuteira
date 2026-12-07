@@ -29,17 +29,19 @@ async function request(path, body, method = 'POST') {
   return result;
 }
 
-// Envio de imagem ao Storage (bucket produtos, pastas banners/ e avaliacoes/; política da migração 017).
-async function enviarFoto(pasta, arquivo) {
+// Envio de imagem ao Storage (bucket produtos): pastas banners/ e avaliacoes/ (migração 022) e
+// fotos/<produto>/ (fotos dos produtos, migração 024).
+async function enviarFoto(pasta, arquivo, produto = '') {
   const tipos = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
-  if (!['banners', 'avaliacoes'].includes(pasta) || !tipos[arquivo.type]) throw Error('Use imagens JPG, PNG ou WebP.');
+  const fotoProduto = pasta === 'fotos' && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(produto);
+  if (!(['banners', 'avaliacoes'].includes(pasta) || fotoProduto) || !tipos[arquivo.type]) throw Error('Use imagens JPG, PNG ou WebP.');
   if (arquivo.size > 5 * 1024 * 1024) throw Error('Imagem acima de 5 MB. Reduza o arquivo e tente de novo.');
-  const nome = pasta + '/' + new Date().toISOString().slice(0, 10) + '-' + crypto.randomUUID().slice(0, 8) + '.' + tipos[arquivo.type];
+  const nome = (fotoProduto ? 'fotos/' + produto : pasta) + '/' + new Date().toISOString().slice(0, 10) + '-' + crypto.randomUUID().slice(0, 8) + '.' + tipos[arquivo.type];
   const res = await fetch(endpoint + '/storage/v1/object/produtos/' + nome, { method: 'POST', headers: { apikey: key, Authorization: 'Bearer ' + token, 'Content-Type': arquivo.type, 'x-upsert': 'false' }, body: arquivo, signal: AbortSignal.timeout(60000) })
     .catch(() => { throw Error('Sem conexão para enviar a imagem.'); });
   // O Storage do Supabase responde 400 com { statusCode: "403" } quando a regra de upload recusa o envio.
   const negado = res.status === 403 || res.status === 401 || (res.status === 400 && /"statusCode"\s*:\s*"40[13]"|row-level security/i.test(await res.clone().text().catch(() => '')));
-  if (!res.ok) throw Error(negado ? 'Sem permissão para enviar imagens (rode a migração 022 no SQL Editor do Supabase).' : res.status === 501 ? 'Envio de imagens indisponível neste ambiente.' : 'Não foi possível enviar a imagem.');
+  if (!res.ok) throw Error(negado ? 'Sem permissão para enviar imagens (rode a migração ' + (fotoProduto ? '024' : '022') + ' no SQL Editor do Supabase).' : res.status === 501 ? 'Envio de imagens indisponível neste ambiente.' : 'Não foi possível enviar a imagem.');
   return nome;
 }
 
