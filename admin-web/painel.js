@@ -183,6 +183,42 @@ function fecharMenuMovel() { app.classList.remove('is-open'); el('scrim').hidden
 el('sbAbrir').onclick = abrirMenuMovel;
 el('sbFechar').onclick = fecharMenuMovel;
 el('scrim').onclick = fecharMenuMovel;
+
+/* ------------------------------------------------------------ Tema (claro, escuro ou automático; aplicado por tema.js) */
+const TEMAS = { claro: ['sun', 'Claro'], escuro: ['moon', 'Escuro'], auto: ['monitor', 'Automático (sistema)'] };
+const temaMenu = el('temaMenu'), temaBotao = el('temaBotao');
+for (const b of temaMenu.querySelectorAll('[data-tema]')) b.innerHTML = icon(TEMAS[b.dataset.tema][0], 18) + '<span>' + TEMAS[b.dataset.tema][1] + '</span>' + icon('check', 16).replace('class="i"', 'class="i tema-ok"');
+function mostrarTema() {
+  const pref = window.scTema?.ler() || 'auto';
+  const tema = document.documentElement.dataset.tema === 'escuro' ? 'escuro' : 'claro';
+  temaBotao.innerHTML = icon(pref === 'auto' ? 'monitor' : TEMAS[tema][0]);
+  const rotulo = 'Tema: ' + TEMAS[pref][1].toLowerCase() + (pref === 'auto' ? ', agora ' + tema : '');
+  temaBotao.setAttribute('aria-label', rotulo + '. Alterar tema');
+  temaBotao.title = rotulo;
+  for (const b of temaMenu.querySelectorAll('[data-tema]')) b.setAttribute('aria-pressed', String(b.dataset.tema === pref));
+}
+function fecharTema(foco = false) { temaMenu.hidden = true; temaBotao.setAttribute('aria-expanded', 'false'); if (foco) temaBotao.focus(); }
+temaBotao.onclick = () => {
+  const abrir = temaMenu.hidden;
+  temaMenu.hidden = !abrir; temaBotao.setAttribute('aria-expanded', String(abrir));
+  if (abrir) (temaMenu.querySelector('[aria-pressed=true]') || temaMenu.querySelector('[data-tema]')).focus();
+};
+temaMenu.onclick = (e) => {
+  const b = e.target.closest('[data-tema]');
+  if (!b) return;
+  window.scTema?.definir(b.dataset.tema);
+  fecharTema(true);
+};
+temaMenu.addEventListener('keydown', (e) => {
+  const itens = [...temaMenu.querySelectorAll('[data-tema]')], i = itens.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); itens[(i + (e.key === 'ArrowDown' ? 1 : itens.length - 1)) % itens.length].focus(); }
+  if (e.key === 'Escape') { e.stopPropagation(); fecharTema(true); }
+});
+document.addEventListener('click', (e) => { if (!temaMenu.hidden && !e.target.closest('.tema')) fecharTema(); });
+document.addEventListener('focusin', (e) => { if (!temaMenu.hidden && !e.target.closest('.tema')) fecharTema(); });
+document.addEventListener('sc:tema', mostrarTema);
+mostrarTema();
+
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !app.hidden) {
     e.preventDefault();

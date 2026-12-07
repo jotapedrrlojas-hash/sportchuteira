@@ -108,8 +108,9 @@ app.get(['/admin', '/admin/'], async (_req, res) => {
 app.get('/admin/conexao.js', (_req, res) => res.type('application/javascript').send(
   `export const endpoint=${JSON.stringify(ORIGIN + '/local-supabase')};\nexport const loja=${JSON.stringify(ORIGIN)};\nexport const key="local";\n`));
 app.get('/admin/:file', async (req, res) => {
-  if (!/^[a-z-]+\.(js|css)$/.test(req.params.file)) return res.status(404).end();
-  try { res.type(req.params.file.endsWith('.css') ? 'text/css' : 'application/javascript').send(await readFile(new URL(req.params.file, adminDir), 'utf8')); }
+  if (!/^[a-z-]+\.(js|css|ico)$/.test(req.params.file)) return res.status(404).end();
+  const ext = req.params.file.split('.').pop();
+  try { res.type({ css: 'text/css', ico: 'image/x-icon' }[ext] || 'application/javascript').send(await readFile(new URL(req.params.file, adminDir), ext === 'ico' ? undefined : 'utf8')); }
   catch { res.status(404).end(); }
 });
 const api = express.Router();
