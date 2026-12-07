@@ -1251,3 +1251,20 @@ body:has(.card-box) .whatsapp { display: none; }
 .pay-badges--sm { margin-top: 8px; gap: 5px; }
 .pay-badges--sm .pay-badge img { width: 40px; height: 26px; }
 .pay-badges--sm .pay-badge--pix img { padding: 2px; }
+
+/* Cores do mesmo modelo (migração 025): miniaturas na página do produto. */
+.pdp-colors { display: grid; gap: 8px; }
+.pdp-colors-title { margin: 0; font-size: 14px; color: var(--ink-soft); }
+.pdp-colors-title b { color: var(--ink); font-weight: 600; }
+.color-swatches { list-style: none; margin: 0; padding: 2px; display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 8px; max-width: 520px; }
+.color-swatch { position: relative; display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--line); border-radius: 10px; background: #fff; overflow: hidden; transition: border-color .15s, box-shadow .15s; }
+.color-swatch img { width: 100%; height: 100%; object-fit: contain; }
+.color-swatch:hover { border-color: var(--line-strong); }
+.color-swatch.is-on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.color-swatch.is-out img { opacity: .4; }
+.color-swatch.is-out::after { content: ""; position: absolute; inset: 50% -10%; height: 1px; background: var(--line-strong); transform: rotate(-45deg); }
+.color-swatch--more { font-weight: 700; font-size: 15px; color: var(--ink); background: var(--blue-soft); text-decoration: none; }
+@media (max-width: 899px) {
+  .color-swatches { display: flex; overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: 6px; max-width: none; }
+  .color-swatches li { flex: 0 0 64px; scroll-snap-align: start; }
+}

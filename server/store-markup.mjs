@@ -408,6 +408,8 @@ export function productCard(p, base, { local = false, eager = false, href = null
 }
 
 export function cardColor(p) {
+  // Migração 025: o card representa o modelo; as outras cores ficam na página do produto.
+  if (Number.isInteger(p.model_colors) && p.model_colors > 1) return `Disponível em ${p.model_colors} cores`;
   if (Number.isInteger(p.color_count) && p.color_count > 1) return p.color_count + ' cores';
   // A prévia local fornece a única cor aprovada como `color`.
   const label = p.color_count === 1 ? p.color_label : p.color_count == null ? p.color : null;

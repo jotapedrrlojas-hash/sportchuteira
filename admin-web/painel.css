@@ -595,3 +595,12 @@ ol.pick-list { list-style: none; padding: 0; margin-inline: 0; }
 .foto-esq .i { transform: scaleX(-1); }
 [data-painel].is-busy { opacity: .6; pointer-events: none; }
 .small { font-size: 13px; }
+
+/* Cores do mesmo modelo (migração 025) */
+.cores-grade { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.cor-item { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.cor-item.is-atual { border-color: var(--blue); }
+.cor-item .thumb { flex: 0 0 52px; width: 52px; height: 52px; border-radius: 10px; background: var(--surface-2); display: grid; place-items: center; overflow: hidden; }
+.cor-item .thumb img { width: 100%; height: 100%; object-fit: contain; }
+.cor-item .grow { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.cor-item .grow small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
