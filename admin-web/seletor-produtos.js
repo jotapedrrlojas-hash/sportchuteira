@@ -17,7 +17,8 @@ export async function baseProdutos(ctx, { recarregar = false } = {}) {
   return cache;
 }
 
-const semAcento = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+// Sem acento, minúsculo e com hífen = espaço ("azul claro" encontra o identificador "...-azul-claro-...").
+const semAcento = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[-_]+/g, ' ');
 
 /**
  * Abre o seletor. Resolve com a lista escolhida (objetos da base, na ordem de escolha) ou null se cancelar.

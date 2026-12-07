@@ -265,7 +265,7 @@ function pageHref(f, p, extra = {}) {
   const own = !g.basePath;
   return (g.basePath ?? '/catalogo') + '?' + new URLSearchParams(Object.entries({
     q: g.q, departamento: own ? g.department : '', categoria: g.category, marca: g.brand, numero: g.size, campo: g.pitch, cor: g.color, min: val(g.min), max: val(g.max),
-    disponivel: g.available ? '1' : '', promocao: own && g.sale ? '1' : '', ordem: g.order === (g.defaultOrder ?? 'relevancia') ? '' : g.order, pagina: p > 1 ? String(p) : '',
+    modelo: g.model, disponivel: g.available ? '1' : '', promocao: own && g.sale ? '1' : '', ordem: g.order === (g.defaultOrder ?? 'relevancia') ? '' : g.order, pagina: p > 1 ? String(p) : '',
   }).filter(([, v]) => v)).toString();
 }
 
@@ -279,6 +279,7 @@ function filtersForm(f, meta, view) {
   <div class="filters-head"><h2>Filtrar</h2><button class="icon-btn" type="button" data-close-filters aria-label="Fechar filtros">${icon('close', 22)}</button></div>
   <div class="filters-body">
   ${f.department && !f.basePath ? `<input type="hidden" name="departamento" value="${esc(f.department)}">` : ''}
+  ${f.model ? `<input type="hidden" name="modelo" value="${esc(f.model)}">` : ''}
   <label class="filter-search"><span class="visually-hidden">Buscar no catálogo</span>${icon('search', 18)}<input id="busca-catalogo" type="search" name="q" maxlength="100" placeholder="Modelo, marca ou cor" value="${esc(f.q)}"></label>
   <fieldset><legend>Categoria</legend><div class="opts">${radio('categoria', '', 'Todos', !f.category)}${[...cats].map(([k, n]) => radio('categoria', k, n, f.category === k)).join('')}</div></fieldset>
   ${meta.brands.length ? `<fieldset><legend>Marca</legend><div class="opts">${radio('marca', '', 'Todas', !f.brand)}${meta.brands.map((x) => radio('marca', x.slug, x.name, f.brand === x.slug)).join('')}</div></fieldset>` : ''}
@@ -336,6 +337,7 @@ function catalog(f, data, meta, base, ui = {}, { ratings = {}, promos = {}, tags
     f.q && ['q', `“${f.q}”`], f.category && ['category', title], f.brand && ['brand', brandName ?? f.brand], f.size && ['size', (view.footwear ? 'Nº ' : 'Tam. ') + f.size],
     f.pitch && ['pitch', f.pitch], f.color && ['color', 'Cor: ' + (COLOR_FILTERS.find(([k]) => k === f.color)?.[1] ?? f.color)], f.min != null && ['min', 'A partir de ' + brl(f.min)], f.max != null && ['max', 'Até ' + brl(f.max)],
     f.available && ['available', 'Com estoque'], f.sale && !f.basePath && ['sale', 'Ofertas'],
+    f.model && ['model', 'Todas as cores' + (data.products[0] ? ': ' + data.products[0].product_name : '')],
   ].filter(Boolean);
   const activeCount = chips.filter(([k]) => k !== 'category').length;
   const pages = () => {
@@ -496,7 +498,26 @@ function campaignBlock(campaigns) {
     '</ul></section>';
 }
 
-function product(p, base, ui = {}, related = [], { reviews = null, promo = null, ratings = {}, promos = {}, tags = {}, topbar = null, campaigns = [], premium = false, attributes = [], conversion = { countdown: null, lowStock: null, message: null } } = {}) {
+/**
+ * Outras cores do mesmo modelo (migração 025): miniaturas que levam à página de cada cor.
+ * Mostra até 12; com mais cores, o último quadro leva ao catálogo com todas as cores do modelo.
+ */
+const SWATCH_MAX = 12;
+function colorSwatches(colors, current, base) {
+  if (!colors?.items?.length || colors.total < 2) return '';
+  const rest = colors.total - SWATCH_MAX;
+  const shown = colors.items.slice(0, rest > 0 ? SWATCH_MAX - 1 : SWATCH_MAX);
+  const label = (c) => c.color || c.product_name;
+  return `<div class="pdp-colors"><p class="pdp-colors-title"><b>${colors.total} cores disponíveis</b></p><ul class="color-swatches">` +
+    shown.map((c) => `<li><a class="color-swatch${c.slug === current ? ' is-on' : ''}${c.available ? '' : ' is-out'}" href="${esc(route(c.slug))}"` +
+      `${c.slug === current ? ' aria-current="page"' : ''} title="${esc(label(c) + (c.available ? '' : ' (esgotada)'))}">` +
+      imageFor({ storage_key: c.storage_key, alt_text: '' }, base, { sizes: '72px' }) +
+      `<span class="visually-hidden">${esc(label(c))}${c.slug === current ? ' (cor atual)' : ''}${c.available ? '' : ' (esgotada)'}</span></a></li>`).join('') +
+    (rest > 0 ? `<li><a class="color-swatch color-swatch--more" href="${esc('/catalogo?modelo=' + encodeURIComponent(colors.model))}">+${colors.total - shown.length}<span class="visually-hidden"> cores: ver todas</span></a></li>` : '') +
+    '</ul></div>';
+}
+
+function product(p, base, ui = {}, related = [], { reviews = null, promo = null, ratings = {}, promos = {}, tags = {}, topbar = null, campaigns = [], premium = false, attributes = [], conversion = { countdown: null, lowStock: null, message: null }, colors = null } = {}) {
   const footwear = ui.footwear !== false;
   const variants = p.variants;
   const prices = variants.map((x) => x.sale ?? x.price);
@@ -543,6 +564,7 @@ function product(p, base, ui = {}, related = [], { reviews = null, promo = null,
       `<button type="button" class="pdp-fav" data-fav="${esc(p.slug)}" data-fav-name="${esc(p.product_name)}" aria-pressed="false" hidden>${icon('heart', 18)}<span>Salvar nos favoritos</span></button></div><h1 class="pdp-title">${esc(p.product_name)}</h1>` +
       (reviews?.count ? `<a class="pdp-rating" href="#avaliacoes">${stars(reviews.avg, { size: 16 })}<span>${esc(String(reviews.avg).replace('.', ','))} · ${reviews.count} ${reviews.count === 1 ? 'avaliação' : 'avaliações'}</span></a>` : '<a class="pdp-rating pdp-rating--none" href="#avaliacoes">Ainda sem avaliações · avaliar</a>') +
       (color.length === 1 ? `<p class="product-color">Cor: <strong>${esc(color[0])}</strong></p>` : '') +
+      colorSwatches(colors, p.slug, base) +
       priceBlock +
       campaignBlock(campaigns) +
       (ui.buy ? buyForm(p, variants, ui)
@@ -746,7 +768,7 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
     try {
       const paths = staticSitemapPaths(storePageSlugs);
       for (let page = 1; page <= maxPage; page += 1) {
-        const data = await repo.list(parseCatalogQuery({ pagina: String(page) }));
+        const data = await repo.list({ ...parseCatalogQuery({ pagina: String(page) }), ungrouped: true });  // todas as cores
         paths.push(...data.products.map((p) => route(p.slug)));
         if (page * pageSize >= data.total) break;
       }
@@ -904,16 +926,17 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
     const reviewStars = /^[1-5]$/.test(q.query.nota ?? '') ? q.query.nota : '';
     const reviewVerified = q.query.verificadas === '1';
     // Outros modelos reais da mesma categoria, com estoque (sem "mais vendidos" inventado).
-    const [related, reviews, promoMap, members, camps, attributes, stock, conversion] = await Promise.all([
+    const [related, reviews, promoMap, members, camps, attributes, stock, conversion, colors] = await Promise.all([
       p.category_slug ? repo.list(parseCatalogQuery({ categoria: p.category_slug, disponivel: '1', ordem: 'recentes' })).then((d) => d.products.filter((x) => x.slug !== p.slug).slice(0, 4)) : [],
       vitrine.reviews(p.slug, order, { stars: Number(reviewStars) || 0, verified: reviewVerified }),
       vitrine.promotions([p.slug]),
       merch.memberships([p.slug]),
       merch.productCampaigns([p.slug]),
       exp.attributes(p.slug), exp.stock(p.slug), exp.conversion(),
+      repo.colors(p.slug),
     ]);
     return send(r, product(p, base, { ...uiNow(), footwear: footwearCategory(p.category_slug), sizeError: q.query.erro === 'numeracao', reviewOrder: order, reviewStars, reviewVerified, reviewSent: ['ok', 'verificada'].includes(q.query.avaliacao) ? q.query.avaliacao : '', stock, lowStock: conversion.lowStock },
-      related, { reviews, promo: promoMap[p.slug], ...(await extras(related)), premium: Boolean(members[p.slug]?.includes('premium')), campaigns: camps[p.slug] ?? [], attributes, conversion }));
+      related, { reviews, promo: promoMap[p.slug], ...(await extras(related)), premium: Boolean(members[p.slug]?.includes('premium')), campaigns: camps[p.slug] ?? [], attributes, conversion, colors }));
   });
 
   // Avaliação enviada pelo cliente: entra como pendente e só aparece depois da moderação no painel.

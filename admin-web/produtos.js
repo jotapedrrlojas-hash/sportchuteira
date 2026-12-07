@@ -1,6 +1,7 @@
 // Produtos: listagem com foto, preço e estoque (migração 018), filtros, cadastro em rascunho, edição por seções
 // (dados, numerações/SKUs com preço e saldo, imagens, publicação). Sem a 018, cai na listagem antiga.
 import { esc, icon, brl, num, badge, cabecalho, tabelaViva, paginacao, painelLateral, carregando, confirmar, empty, campo } from './ui.js';
+import { escolherProdutos } from './seletor-produtos.js';
 
 const CATEGORIAS = [['campo', 'Campo'], ['society', 'Society'], ['futsal', 'Futsal'], ['trava-mista', 'Trava mista'], ['infantil', 'Chuteiras infantis'], ['bola-campo', 'Bolas de campo'], ['bola-society', 'Bolas de society'], ['bola-futsal', 'Bolas de futsal'], ['bola-treino', 'Bolas de treino'], ['bolsas-mochilas', 'Bolsas e mochilas'], ['garrafas-hidratacao', 'Garrafas e hidratação'], ['acessorios', 'Acessórios']];
 const TAMANHOS = Array.from({ length: 15 }, (_, i) => String(32 + i));
@@ -87,7 +88,7 @@ async function cadastrar(ctx) {
 async function editor(p, ctx, abaInicial = 'dados') {
   const d = painelLateral({ titulo: p.nome, subtitulo: `<span class="mono">${esc(p.slug)}</span> · ${p.publicacao ? 'Publicado' : 'Rascunho'}`, largura: 'lg', aoFechar: () => { if (mudou) ctx.recarregar(); } });
   let mudou = false, aba = abaInicial;
-  const abas = [['dados', 'Dados'], ['skus', 'Numerações e preços'], ['imagens', 'Imagens'], ['publicacao', 'Publicação']];
+  const abas = [['dados', 'Dados'], ['skus', 'Numerações e preços'], ['imagens', 'Imagens'], ['cores', 'Cores'], ['publicacao', 'Publicação']];
   const desenhar = async () => {
     d.corpo.innerHTML = `<div class="tabs" role="tablist">${abas.map(([k, t]) => `<button type="button" role="tab" data-aba="${k}" aria-selected="${aba === k}">${t}</button>`).join('')}</div><div data-painel><div class="sk"></div></div>`;
     for (const b of d.corpo.querySelectorAll('[data-aba]')) b.onclick = async () => {
@@ -96,7 +97,7 @@ async function editor(p, ctx, abaInicial = 'dados') {
     };
     const painel = d.corpo.querySelector('[data-painel]');
     d.sujo = null; d.proteger(null);
-    try { await ({ dados: abaDados, skus: abaSkus, imagens: abaImagens, publicacao: abaPublicacao })[aba](painel, p, ctx, d, () => { mudou = true; }); }
+    try { await ({ dados: abaDados, skus: abaSkus, imagens: abaImagens, cores: abaCores, publicacao: abaPublicacao })[aba](painel, p, ctx, d, () => { mudou = true; }); }
     catch (e) { painel.innerHTML = empty({ icone: 'alert', titulo: 'Não foi possível carregar', texto: esc(e.message) }); }
   };
   desenhar();
@@ -357,6 +358,64 @@ async function fotosDoCatalogo(painel, p, ctx, aviso) {
   } else if (p.capa) fotos = [{ arquivo: p.capa, descricao: '', posicao: 0 }];
   painel.innerHTML = '<div class="mt-2"></div>' + (fotos.length ? `<div class="gallery">${fotos.map((f) => `<figure><img src="${esc(ctx.imagem(f.arquivo, 360))}" alt="${esc(f.descricao || '')}" loading="lazy"><figcaption>${f.posicao === 0 ? badge('Capa', 'navy') : ''}</figcaption></figure>`).join('')}</div>` : empty({ icone: 'image', titulo: 'Nenhuma foto cadastrada' })) +
     `<div class="notice notice--warning mt-2">${icon('info', 18)}<div>${aviso}</div></div>`;
+}
+
+/**
+ * Cores do mesmo modelo (migração 025): cada cor é um produto, e o modelo liga as cores entre si.
+ * Na loja: "Cores disponíveis" na página do produto e um card por modelo no catálogo.
+ */
+async function abaCores(painel, p, ctx) {
+  const pode = ['superadmin', 'store_admin', 'gerente', 'estoque', 'marketing'].includes(ctx.role);
+  const rpc = (acao, dados = {}) => ctx.request('/rest/v1/rpc/sc_modelos', { acao, dados: { slug: p.slug, ...dados } });
+  let r;
+  try { r = await rpc('ver'); }
+  catch (e) {
+    if (e.status === 404 || e.code === 'PGRST202') {
+      painel.innerHTML = `<div class="notice notice--warning mt-2">${icon('alert', 18)}<div>Para ligar as cores do mesmo modelo, rode a migração <span class="mono">025_cores_por_modelo.sql</span> no SQL Editor do Supabase.</div></div>`;
+      return;
+    }
+    throw e;
+  }
+  let ocupado = false;
+  const agir = async (fn, msg) => {
+    if (ocupado) return;
+    ocupado = true; painel.classList.add('is-busy');
+    try { r = await fn(); ctx.aviso(msg); } catch (e) { ctx.falha(e); }
+    finally { ocupado = false; painel.classList.remove('is-busy'); desenhar(); }
+  };
+
+  function desenhar() {
+    const outras = r.cores.filter((c) => !c.atual);
+    painel.innerHTML = '<div class="stack mt-2">' +
+      `<p class="muted">${outras.length
+        ? `Este produto é uma das <b>${r.cores.length} cores</b> deste modelo. Na loja, a página de cada cor mostra as outras, e o catálogo mostra um card só para o modelo.`
+        : 'Este produto ainda não está ligado a outras cores. Se ele é o mesmo modelo de outros produtos em outra cor, junte-os aqui.'}</p>` +
+      (pode ? `<div class="row"><button type="button" class="btn btn--primary btn--sm" data-juntar>${icon('plus', 16)} Juntar outras cores</button>` +
+        (outras.length ? `<button type="button" class="btn btn--secondary btn--sm" data-separar="${esc(p.slug)}">Tirar este produto do modelo</button>` : '') + '</div>' : '') +
+      `<ul class="cores-grade">${r.cores.map((c) => `<li class="cor-item${c.atual ? ' is-atual' : ''}">` +
+        `<span class="thumb">${c.capa ? `<img src="${esc(ctx.imagem(c.capa, 240))}" alt="" loading="lazy">` : icon('image', 20)}</span>` +
+        `<span class="grow"><b>${esc(c.cor || c.nome)}</b><small>${esc(c.slug)}</small>` +
+        `<span class="row">${c.atual ? badge('Este produto', 'navy') : ''}${c.publicado ? '' : badge('Rascunho', 'warning')}</span></span>` +
+        (pode && !c.atual ? `<button type="button" class="btn btn--ghost btn--sm" data-separar="${esc(c.slug)}" aria-label="Tirar ${esc(c.cor || c.nome)} do modelo">Tirar</button>` : '') +
+        '</li>').join('')}</ul>` +
+      '<p class="muted small">Rascunhos não aparecem na loja. Nada é apagado ao juntar ou tirar: só muda a ligação entre as cores.</p></div>';
+  }
+
+  painel.addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    if (!b || ocupado || !pode) return;
+    if (b.matches('[data-juntar]')) {
+      const escolhidos = await escolherProdutos(ctx, { titulo: 'Juntar cores ao modelo', subtitulo: 'Marque os produtos que são este mesmo modelo em outras cores.', ocultar: r.cores.map((c) => c.slug) });
+      if (escolhidos?.length) await agir(() => rpc('juntar', { slugs: escolhidos.map((x) => x.slug) }), escolhidos.length + ' cor(es) juntada(s) ao modelo.');
+      return;
+    }
+    if (b.dataset.separar) {
+      const s = b.dataset.separar, eu = s === p.slug;
+      if (!(await confirmar({ titulo: eu ? 'Tirar este produto do modelo?' : 'Tirar esta cor do modelo?', texto: 'Ela deixa de aparecer em "Cores disponíveis" e volta a ter um card próprio no catálogo. Você pode juntar de novo depois.', ok: 'Tirar do modelo' }))) return;
+      await agir(async () => { await ctx.request('/rest/v1/rpc/sc_modelos', { acao: 'separar', dados: { slug: s } }); return rpc('ver'); }, 'Cor retirada do modelo.');
+    }
+  });
+  desenhar();
 }
 
 async function abaPublicacao(painel, p, ctx, d, marcar) {
