@@ -869,6 +869,10 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
   router.get('/catalogo', async (q, r) => {
     const f = scoped(parseCatalogQuery(q.query));
     f.collection = ''; f.soldOnly = false; f.newest = false;  // coleções têm endereço próprio (/colecao/…)
+    // "/catalogo" sem categoria, busca, marca ou ofertas é a vitrine de chuteiras (os links "Ver chuteiras" levam
+    // para cá): bolas e acessórios ficam nos departamentos deles e continuam aparecendo na busca e no menu.
+    if (!f.department && !f.category && !f.q && !f.brand && !f.sale && !f.model
+      && menuNow?.ready && menuNow.departments.length > 1 && menuNow.departments.some((d) => d.key === 'chuteiras')) f.department = 'chuteiras';
     const [data, meta, settings] = await Promise.all([repo.list(f), repo.facets(f.department), homeSettings()]);
     send(r, catalog(f, data, meta, base, uiNow(), { ...(await extras(data.products)), topbar: settings.topbar }));
   });

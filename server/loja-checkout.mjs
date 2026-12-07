@@ -432,8 +432,10 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
             '<noscript><button class="button button--ghost">Atualizar</button></noscript></form>' +
             `<form method="post" action="/carrinho/atualizar" class="remove-form"><input type="hidden" name="sku" value="${esc(i.sku)}"><input type="hidden" name="quantidade" value="0"><button class="link-button">Remover</button></form></div></article>`).join('') +
           giftCards + '</div>' + summary(items, subtotal, null, null,
-            `<p class="checkout-actions"><a class="button button--primary button--lg" href="/finalizar">Finalizar compra ${icon('arrow')}</a></p>` +
-            '', benefits) + '</div></section>';
+            `<p class="checkout-actions"><a class="button button--buy button--lg" href="/finalizar">Finalizar compra ${icon('arrow')}</a></p>` +
+            '', benefits) + '</div></section>' +
+          // Barra fixa do celular (ui.js mostra quando o botão do resumo sai da tela; sem JS fica oculta).
+          `<div class="buybar cartbar" data-cartbar hidden><div class="wrap"><span><small data-cartbar-label>Total</small><b data-cartbar-total></b></span><a class="button button--buy" href="/finalizar">Finalizar compra ${icon('arrow')}</a></div></div>`;
       render(res, { title: 'Carrinho', description: 'Seu carrinho na SportsChuteiras.', body, robots: 'noindex' });
     } catch (error) { next(error); }
   });

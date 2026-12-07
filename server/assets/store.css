@@ -1268,3 +1268,43 @@ body:has(.card-box) .whatsapp { display: none; }
   .color-swatches { display: flex; overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: 6px; max-width: none; }
   .color-swatches li { flex: 0 0 64px; scroll-snap-align: start; }
 }
+
+/* ==========================================================================
+   Celular: ajustes de conversão (dez/2026)
+   ========================================================================== */
+@media (hover: none), (max-width: 899px) {
+  /* Ao tocar em "Comparar", o :hover "grudado" do toque escondia o botão e o toque caía no link do card. */
+  .card:hover .card-compare { opacity: 1; pointer-events: auto; }
+}
+@media (max-width: 899px) {
+  /* iPhone dá zoom em campos com fonte < 16px (checkout, cupom, CEP, busca do menu). */
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px; }
+
+  /* Alvos de toque: área mínima ~44px sem mudar o desenho. */
+  .card-fav::after, .card-compare::after { content: ""; position: absolute; inset: -6px; }
+  .card-compare { min-height: 34px; }
+  .opt-link { display: flex; align-items: center; min-height: 44px; padding-block: 0; }
+  .foot nav, .footer-info { gap: 0; }
+  .foot nav a, .footer-info a { display: flex; align-items: center; min-height: 44px; }
+  .footer-grid { grid-template-columns: 1fr 1fr; gap: 24px 18px; }
+  .footer-brand, .footer-info { grid-column: 1 / -1; }
+  .pdp-fav { min-height: 40px; }
+  .crumb { align-items: center; }
+  .crumb a { display: inline-flex; align-items: center; min-height: 32px; }
+
+  /* Catálogo: "Filtrar" e "Ordenar" acompanham a rolagem da lista. */
+  .filter-panel { position: sticky; top: var(--head-h); z-index: 30; padding-block: 8px; border-image: linear-gradient(var(--paper) calc(100% - 1px), var(--line) 0) fill 0 / 0 / 0 100vmax; }
+  .filter-panel[open] { z-index: 61; }
+  .filter-panel > summary { margin-bottom: 0; background: var(--white); }
+  .toolbar { position: sticky; top: calc(var(--head-h) + 8px); z-index: 31; right: auto; width: max-content; max-width: 60%; margin: -53px 0 21px auto; }
+  .sort select { max-width: 100%; }
+
+  /* Barras fixas de compra (produto e carrinho): reservam espaço no fim da página. */
+  body:has(.cartbar) main { padding-bottom: 76px; }
+  body:has(.cartbar.is-on) .whatsapp, body:has(.buybar.is-on) .whatsapp { bottom: 90px; }
+  .buybar .button { flex: none; min-height: 48px; padding-inline: 20px; }
+  .buybar b { font-variant-numeric: tabular-nums; }
+}
+@media (max-width: 340px) {
+  .footer-grid { grid-template-columns: 1fr; }
+}
