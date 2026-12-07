@@ -62,6 +62,7 @@ const paths = {
   shield: '<path d="M12 3l7 2.5v6c0 4.2-3 7.4-7 9.5-4-2.1-7-5.3-7-9.5v-6L12 3Z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
   tag: '<path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7a1 1 0 0 1 .7.3l8 8a1 1 0 0 1 0 1.4l-7.3 7.3a1 1 0 0 1-1.4 0l-8-8a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.3"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
   menu: '<path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h11"/>',
   filter: '<path d="M4 6h16M7 12h10m-7 6h4"/>',
   expand: '<path d="M9 3.5H3.5V9M15 20.5h5.5V15M3.5 3.5 10 10m10.5 10.5L14 14"/>',
@@ -174,6 +175,7 @@ const navItems = (menu) => {
   }
   if (cols.length) groups.push({ key: 'colecoes', label: 'Coleções', href: cols[0].href, columns: [{ title: 'Coleções da loja', links: cols.map((c) => [c.href, c.name, 'colecao-' + c.slug]) }] });
   if (offers) groups.push({ key: 'ofertas', label: 'Ofertas', href: offers.href, columns: [], hot: true });
+  groups.push({ key: 'clientes', label: 'Quem recebeu', href: '/clientes', columns: [] });
   groups.push({ key: 'guia', label: 'Guia', href: '/guia', columns: [] });
   for (const g of groups) g.links = g.columns.flatMap((c) => c.links);
   return groups;
@@ -303,7 +305,7 @@ export function siteFooter({ preview = false, cart = true, menu = null } = {}) {
     </div>
     ${col('Chuteiras', shopCol)}
     ${others.length ? col('Bolas e acessórios', others.map((d) => [d.href, d.name])) : ''}
-    ${col('Atendimento', [['/contato', 'Fale conosco'], ['/faq', 'Perguntas frequentes'], ['/rastrear-pedido', 'Rastrear pedido'], ['/guia#tamanhos', 'Guia de tamanhos'], ...(cart ? [['/carrinho', 'Meu carrinho']] : [])])}
+    ${col('Atendimento', [['/contato', 'Fale conosco'], ['/faq', 'Perguntas frequentes'], ['/rastrear-pedido', 'Rastrear pedido'], ['/clientes', 'Quem comprou, recebeu'], ['/guia#tamanhos', 'Guia de tamanhos'], ...(cart ? [['/carrinho', 'Meu carrinho']] : [])])}
     ${col('Políticas', [['/trocas-e-devolucoes', 'Trocas e devoluções'], ['/reembolso', 'Reembolso'], ['/entrega', 'Entrega e envio'], ['/privacidade', 'Privacidade'], ['/termos', 'Termos de uso'], ['/cookies', 'Cookies']])}
     <div class="footer-info">
       <strong>Pagamento</strong>

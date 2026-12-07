@@ -79,6 +79,24 @@ app.disable('x-powered-by');
 const fotos = new URL('catalogo-supabase/fotos/', root);
 const cache = new Map();
 const enviados = new Map(); // uploads do painel local (somem ao reiniciar)
+if (withSamples) {
+  // Galeria de clientes (migração 033), SOMENTE exemplo local: fotos do catálogo no lugar de fotos de clientes.
+  const { rows } = await db.query("SELECT p.slug, p.storage_key FROM (SELECT DISTINCT ON (pr.id) pr.slug, i.storage_key FROM sports.products pr JOIN sports.product_images i ON i.product_id = pr.id WHERE pr.published_at IS NOT NULL ORDER BY pr.id, i.position) p ORDER BY p.slug LIMIT 6");
+  const lugares = [['Exemplo', 'Recife', 'PE'], ['Exemplo', 'Curitiba', 'PR'], ['Exemplo', 'Belém', 'PA'], ['Exemplo', 'Goiânia', 'GO'], ['Exemplo', 'Natal', 'RN'], ['Exemplo', 'Campinas', 'SP']];
+  for (const [n, r] of rows.entries()) {
+    try {
+      const buf = await readFile(new URL(r.storage_key, fotos));
+      const meta = await sharp(buf).metadata();
+      const key = `clientes/exemplo-local-${n}.webp`;
+      enviados.set(key, buf);
+      const [nome, cidade, uf] = lugares[n];
+      const { rows: [g] } = await db.query(`INSERT INTO sports.clientes_galeria (nome, cidade, uf, mes, tipo, arquivo, largura, altura, legenda, status, destaque, posicao)
+        VALUES ($1, $2, $3, date_trunc('month', now())::date, 'foto', $4, $5, $6, 'Exemplo do ambiente local (não é cliente real).', 'publicado', $7, $8) RETURNING id`,
+      [nome, cidade, uf, key, meta.width, meta.height, n < 2, n]);
+      await db.query('INSERT INTO sports.clientes_galeria_produtos (item_id, product_id) SELECT $1, id FROM sports.products WHERE slug = $2', [g.id, r.slug]);
+    } catch { /* foto local ausente: segue sem o exemplo */ }
+  }
+}
 app.get('/img/:w/*key', async (req, res) => {
   const width = Number(req.params.w);
   const key = imageKey(req.params.key);
@@ -146,20 +164,37 @@ api.post('/storage/v1/object/list/produtos', (req, res) => {
   const prefix = String(req.body?.prefix ?? '').replace(/\/+$/, '') + '/';
   res.json([...enviados.keys()].filter((k) => k.startsWith(prefix)).reverse().map((k) => ({ name: k.slice(prefix.length) })));
 });
-app.post('/local-supabase/storage/v1/object/produtos/*name', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '5mb' }), (req, res) => {
+const tiposEnviados = new Map();
+app.post('/local-supabase/storage/v1/object/produtos/*name', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/quicktime'], limit: '50mb' }), (req, res) => {
   const key = imageKey(req.params.name);
   if (!autorizado(req)) return res.status(401).end();
-  if (!key || !/^(banners|avaliacoes|fotos\/[a-z0-9-]+)\/[^/]+\.(jpg|png|webp)$/.test(key) || !Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ message: 'Arquivo inválido.' });
+  const video = /^clientes\/[^/]+\.(mp4|mov)$/.test(key ?? '');
+  if (!key || !(video || /^(banners|avaliacoes|clientes|fotos\/[a-z0-9-]+)\/[^/]+\.(jpg|png|webp)$/.test(key)) || !Buffer.isBuffer(req.body) || !req.body.length
+    || (!video && req.body.length > 5 * 1024 * 1024)) return res.status(400).json({ message: 'Arquivo inválido.' });
+  tiposEnviados.set(key, req.get('content-type'));
   if (enviados.has(key)) return res.status(409).json({ message: 'Já existe.' });
   enviados.set(key, req.body);
   res.json({ Key: 'produtos/' + key });
+});
+// Galeria de clientes (migração 033): remover arquivo e servir vídeo enviado (no Supabase, o bucket público serve direto).
+app.delete('/local-supabase/storage/v1/object/produtos/*name', (req, res) => {
+  const key = imageKey(req.params.name);
+  if (!autorizado(req)) return res.status(401).end();
+  if (!key?.startsWith('clientes/')) return res.status(403).end();
+  enviados.delete(key);
+  res.json({ message: 'ok' });
+});
+app.get('/local-media/*key', (req, res) => {
+  const key = imageKey(req.params.key);
+  if (!key || !enviados.has(key)) return res.status(404).end();
+  res.type(tiposEnviados.get(key) || 'application/octet-stream').set('Cache-Control', 'no-store').send(enviados.get(key));
 });
 app.use('/local-supabase', api);
 
 let loja;
 app.use(createStorefront({
-  db, productMediaBaseUrl: 'https://fotos.local.invalid/produtos/',
-  checkout: ({ render, thumb }) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, render, thumb })),
+  db, productMediaBaseUrl: 'https://fotos.local.invalid/produtos/', videoBaseUrl: ORIGIN + '/local-media/',
+  checkout: ({ render, thumb, proof }) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, render, thumb, proof })),
 }));
 
 // Status das integrações (tela Integrações do painel): ambiente local, sem gateway nem chaves.
