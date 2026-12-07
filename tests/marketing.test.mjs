@@ -128,6 +128,8 @@ test('pixels: saved in the panel with format checks; env always wins; status nev
   const texto = JSON.stringify(status);
   assert.doesNotMatch(texto, /whsec_segredo|pk_live_abc|sk_/, 'no keys in the status');
   assert.equal(status.itens.find((x) => x.id === 'pix').estado, 'ligado');
+  assert.match(integrationStatus({ checkout: { gateways: { omegapay: {}, vizzionpay: {} } } }).itens.find((x) => x.id === 'pix').detalhe,
+    /^Gateway principal: VizzionPay \(reserva: OmegaPay \(até R\$ 200\)\)/, 'VizzionPay is shown as the primary gateway');
   assert.match(status.itens.find((x) => x.id === 'cartao').detalhe, /produção/);
   assert.equal(integrationStatus({ checkout: { error: 'faltam OMEGAPAY_SECRET_KEY' } }).itens.find((x) => x.id === 'cartao').estado, 'desligado');
   assert.equal(await reportIntegrations(db, status), true);

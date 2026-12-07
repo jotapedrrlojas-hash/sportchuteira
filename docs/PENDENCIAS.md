@@ -9,8 +9,9 @@ Atualizado em 06/12/2026. Nada aqui foi preenchido com dados inventados: enquant
 Todas são aditivas (só criam funções/tabelas). Mesmo assim, confira que o backup diário do Supabase está ativo antes de rodar.
 
 ## 2. Pagamentos
-- [ ] Fazer **um Pix real de valor baixo** (OmegaPay) e confirmar que o pedido muda sozinho para "Pagamento confirmado" e aparece na visão geral do painel.
-- [ ] Paradise (pedidos acima de R$ 200): aguarda o suporte (a API responde HTTP 400). **Hoje esses pedidos são criados, mas o Pix falha** ("Não foi possível gerar o Pix deste pedido"). Para avisar o limite antes de criar o pedido enquanto a Paradise não for liberada, remova as variáveis `PARADISE_*` da Vercel e faça redeploy — a finalização passa a dizer que o Pix vale até R$ 200.
+- [ ] **VizzionPay (gateway principal, qualquer valor):** cadastrar na Vercel `VIZZIONPAY_PUBLIC_KEY`, `VIZZIONPAY_SECRET_KEY` e `VIZZIONPAY_WEBHOOK_TOKEN` (32+ caracteres aleatórios) e fazer redeploy. A tela Integrações do painel passa a mostrar "Gateway principal: VizzionPay".
+- [ ] Fazer **um Pix real de valor baixo e um acima de R$ 200** (VizzionPay) e confirmar que o pedido muda sozinho para "Pagamento confirmado" e aparece na visão geral do painel.
+- [ ] Depois de confirmar a VizzionPay, remover da Vercel as variáveis `PARADISE_*` (a API dela responde HTTP 400) e, se quiser, as `OMEGAPAY_*`. Enquanto existirem, só são usadas se a VizzionPay não estiver configurada.
 - [ ] Revogar a Secret Key da Paradise que foi exposta em conversa e gerar uma nova (só na Vercel).
 
 ## 3. Dados da empresa (variáveis na Vercel → Settings → Environment Variables)

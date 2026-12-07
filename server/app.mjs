@@ -7,6 +7,7 @@ import { configureCheckoutQuote } from './checkout.mjs';
 import { checkoutSettings, checkoutSchemaReady, createLojaCheckout } from './loja-checkout.mjs';
 import { createParadiseWebhook } from './paradise.mjs';
 import { createOmegaPayWebhook } from './omegapay.mjs';
+import { createVizzionPayWebhook } from './vizzionpay.mjs';
 import { stripeSettings, createStripeCardClient, createStripeWebhook } from './stripe-checkout.mjs';
 import { integrationStatus, reportIntegrations } from './integracoes.mjs';
 
@@ -70,7 +71,7 @@ export async function createServerApp(env = process.env) {
     checkoutApp.use(checkoutQuote);
     app.use(checkoutApp);
   }
-  // Checkout Pix: só liga com ao menos um gateway (Paradise e/ou OmegaPay) configurado e o banco com as migrações 004, 006 e 013.
+  // Checkout Pix: só liga com ao menos um gateway (VizzionPay, OmegaPay e/ou Paradise) configurado e o banco com as migrações 004, 006 e 013.
   let checkout = null;
   const settings = checkoutSettings(env);
   let schemaOk = true;
@@ -88,7 +89,7 @@ export async function createServerApp(env = process.env) {
     else app.use(createStripeWebhook({ stripe: stripe.stripe, secret: stripe.webhookSecret, client: card,
       onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId) }));
     checkout = ({ render, thumb }) => (loja = createLojaCheckout({ db, ...settings, render, thumb, card }));
-    const hooks = { paradise: createParadiseWebhook, omegapay: createOmegaPayWebhook };
+    const hooks = { vizzionpay: createVizzionPayWebhook, paradise: createParadiseWebhook, omegapay: createOmegaPayWebhook };
     for (const [name, g] of Object.entries(settings.gateways)) {
       app.use(hooks[name]({ client: g.client, token: g.webhookToken,
         onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId),
