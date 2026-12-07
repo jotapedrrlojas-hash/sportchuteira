@@ -1,12 +1,19 @@
 // Editar vários produtos de uma vez: preço (vale para todas as numerações do produto) e descrição, em uma tabela só.
 // Ferramentas para os marcados: mesmo preço, ajuste em %, mesma descrição (substituir ou acrescentar) e trocar um trecho.
-// Lê e salva pela função sc_editar_lote (migração 028). Ou salva tudo, ou nada.
+// Também publica ou volta para rascunho os marcados (migração 029). Lê e salva pela função sc_editar_lote. Ou salva tudo, ou nada.
 import { esc, icon, num, brl, badge, cabecalho, carregando, confirmar, empty } from './ui.js';
 import { CATEGORIAS } from './produtos.js';
 
 const PERFIS = ['superadmin', 'store_admin', 'gerente', 'estoque'];
+const PUBLICAM = ['superadmin', 'store_admin', 'gerente'];
+const noAr = (p) => Boolean(p.publicacao) && new Date(p.publicacao) <= new Date();
+function situacao(p) {
+  const atual = !p.publicacao ? badge('Rascunho', 'neutral') : noAr(p) ? badge('Publicado', 'success') : badge('Agendado', 'info');
+  return p.pubMudou ? atual + ' → ' + (p.publicar ? badge('Será publicado', 'success') : badge('Vai para rascunho', 'warning')) : atual;
+}
 export const podeEditarLote = (ctx) => PERFIS.includes(ctx.role) && ctx.pode('catalogo');
 const semMigracao = (e) => /sc_editar_lote|PGRST202|could not find the function/i.test(e?.message || '');
+const sem029 = (e) => /Nada para salvar/i.test(e?.message || '');
 const reais = (v) => { const s = String(v ?? '').replace(/\s|R\$/g, ''); if (!s) return null; const n = Number(s.replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return Number.isFinite(n) && n >= 1 && n <= 1e6 ? Math.round(n * 100) : NaN; };
 const emReais = (c) => (c / 100).toFixed(2).replace('.', ',');
 const LOTE = 200;
@@ -22,7 +29,8 @@ export async function editarLote(box, ctx) {
     sel('categoria', 'Categoria', [['', 'Todas as categorias'], ...CATEGORIAS]) + sel('situacao', 'Situação', [['', 'Todas as situações'], ['publicado', 'Publicados'], ['rascunho', 'Rascunhos']]) +
     `<button class="btn btn--primary">${icon('filter', 16)} Filtrar</button></form></section><div data-lista class="mt-2"><div class="card"><div class="card-body muted">Carregando produtos…</div></div></div>`;
   const listaBox = box.querySelector('[data-lista]');
-  const alterados = () => lista.filter((p) => p.precoMudou || p.descMudou);
+  const alterados = () => lista.filter((p) => p.precoMudou || p.descMudou || p.pubMudou);
+  const podePublicar = PUBLICAM.includes(ctx.role);
   ctx.sujo = () => alterados().length > 0;
 
   const f = box.querySelector('[data-filtro]');
@@ -43,7 +51,7 @@ export async function editarLote(box, ctx) {
       return ctx.falha(e);
     }
     if (!ctx.ativo()) return;
-    lista = itens.map((p) => ({ ...p, descricao: p.descricao || '', marcado: false, precoTexto: p.preco_min != null && p.preco_min === p.preco_max ? emReais(p.preco_min) : '', descTexto: p.descricao || '' }));
+    lista = itens.map((p) => ({ ...p, descricao: p.descricao || '', marcado: false, publicar: null, precoTexto: p.preco_min != null && p.preco_min === p.preco_max ? emReais(p.preco_min) : '', descTexto: p.descricao || '' }));
     for (const p of lista) avaliar(p);
     desenhar();
   }
@@ -55,13 +63,14 @@ export async function editarLote(box, ctx) {
     p.preco = Number.isNaN(v) ? null : v;
     p.precoMudou = Boolean(p.precoErro) || (v != null && !(p.preco_min === v && p.preco_max === v));
     p.descMudou = p.descTexto !== p.descricao;
+    p.pubMudou = p.publicar === true ? !noAr(p) : p.publicar === false ? Boolean(p.publicacao) : false;
   }
 
   function linha(p, i) {
     const varios = p.preco_min != null && p.preco_min !== p.preco_max;
-    return `<tr data-i="${i}"${p.precoMudou || p.descMudou ? ' class="lote-mudou"' : ''}>
+    return `<tr data-i="${i}"${p.precoMudou || p.descMudou || p.pubMudou ? ' class="lote-mudou"' : ''}>
       <td><input type="checkbox" data-c="marcado"${p.marcado ? ' checked' : ''} aria-label="Marcar ${esc([p.nome, p.cor].filter(Boolean).join(' — '))}"></td>
-      <td class="lote-prod"><div class="cell-main"><span class="thumb">${p.capa ? `<img src="${esc(ctx.imagem(p.capa, 240))}" alt="" loading="lazy">` : icon('image', 20)}</span><span><b>${esc(p.nome)}</b>${p.cor ? `<small class="lote-cor">${esc(p.cor)}</small>` : ''}<small>${esc([p.categoria, p.marca].filter(Boolean).join(' · '))}</small><small>${p.publicacao ? badge('Publicado', 'success') : badge('Rascunho', 'neutral')}</small></span></div></td>
+      <td class="lote-prod"><div class="cell-main"><span class="thumb">${p.capa ? `<img src="${esc(ctx.imagem(p.capa, 240))}" alt="" loading="lazy">` : icon('image', 20)}</span><span><b>${esc(p.nome)}</b>${p.cor ? `<small class="lote-cor">${esc(p.cor)}</small>` : ''}<small>${esc([p.categoria, p.marca].filter(Boolean).join(' · '))}</small><small data-pub>${situacao(p)}</small></span></div></td>
       <td class="lote-preco"><input data-c="precoTexto" inputmode="decimal" value="${esc(p.precoTexto)}" placeholder="${varios ? 'Vários' : '149,90'}" aria-label="Preço de ${esc(p.nome)}"${p.precoErro ? ' aria-invalid="true"' : ''}>
         <small data-info>${p.precoErro ? esc(p.precoErro) : varios ? `Hoje: ${esc(brl(p.preco_min))} a ${esc(brl(p.preco_max))}` : p.promocional ? `Promoção: ${esc(brl(p.promocional))}` : ''}</small></td>
       <td class="lote-desc"><textarea data-c="descTexto" maxlength="4000" rows="3" aria-label="Descrição de ${esc(p.nome)}">${esc(p.descTexto)}</textarea></td>
@@ -78,6 +87,7 @@ export async function editarLote(box, ctx) {
         <span class="lote-grupo"><input inputmode="decimal" data-l="pct" placeholder="% ex.: 10 ou -5" aria-label="Ajuste percentual de preço"><button type="button" class="btn btn--secondary btn--sm" data-acao="pct">Ajustar %</button></span>
         <span class="lote-grupo lote-grupo--largo"><textarea data-l="desc" rows="2" maxlength="4000" placeholder="Texto da descrição" aria-label="Descrição para os marcados"></textarea><button type="button" class="btn btn--secondary btn--sm" data-acao="desc">Substituir</button><button type="button" class="btn btn--secondary btn--sm" data-acao="add">Acrescentar no fim</button></span>
         <span class="lote-grupo"><input data-l="de" maxlength="200" placeholder="Trocar o texto…" aria-label="Texto a trocar nas descrições"><input data-l="por" maxlength="200" placeholder="…por" aria-label="Novo texto"><button type="button" class="btn btn--secondary btn--sm" data-acao="trocar">Trocar</button></span>
+        ${podePublicar ? `<span class="lote-grupo"><button type="button" class="btn btn--secondary btn--sm" data-acao="publicar">${icon('check', 14)} Publicar</button><button type="button" class="btn btn--secondary btn--sm" data-acao="rascunho">Voltar para rascunho</button></span>` : ''}
       </div>
       <div class="table-wrap"><table class="table lote-tabela"><thead><tr><th><input type="checkbox" data-todos aria-label="Marcar todos"></th><th>Produto</th><th>Preço (R$)</th><th>Descrição</th></tr></thead>
       <tbody>${lista.map(linha).join('')}</tbody></table></div>
@@ -101,7 +111,7 @@ export async function editarLote(box, ctx) {
     listaBox.querySelector('[data-ferramentas]').addEventListener('click', (e) => { const b = e.target.closest('[data-acao]'); if (b) ferramenta(b.dataset.acao); });
     listaBox.querySelector('[data-descartar]').onclick = async () => {
       if (!(await confirmar({ titulo: 'Descartar alterações?', texto: 'Os preços e descrições voltam ao que está salvo.', ok: 'Descartar', perigo: true }))) return;
-      for (const p of lista) { p.precoTexto = p.preco_min != null && p.preco_min === p.preco_max ? emReais(p.preco_min) : ''; p.descTexto = p.descricao; avaliar(p); }
+      for (const p of lista) { p.precoTexto = p.preco_min != null && p.preco_min === p.preco_max ? emReais(p.preco_min) : ''; p.descTexto = p.descricao; p.publicar = null; avaliar(p); }
       desenhar();
     };
     const salvarBtn = listaBox.querySelector('[data-salvar]');
@@ -110,7 +120,8 @@ export async function editarLote(box, ctx) {
   }
 
   function atualizarLinha(tr, p) {
-    tr.classList.toggle('lote-mudou', p.precoMudou || p.descMudou);
+    tr.classList.toggle('lote-mudou', p.precoMudou || p.descMudou || p.pubMudou);
+    tr.querySelector('[data-pub]').innerHTML = situacao(p);
     const input = tr.querySelector('[data-c=precoTexto]'), info = tr.querySelector('[data-info]');
     if (p.precoErro) { input.setAttribute('aria-invalid', 'true'); info.textContent = p.precoErro; }
     else { input.removeAttribute('aria-invalid'); info.textContent = p.preco_min != null && p.preco_min !== p.preco_max ? `Hoje: ${brl(p.preco_min)} a ${brl(p.preco_max)}` : p.promocional ? `Promoção: ${brl(p.promocional)}` : ''; }
@@ -149,6 +160,13 @@ export async function editarLote(box, ctx) {
       const t = l('desc');
       if (!t.trim()) return ctx.falha(Error('Escreva o texto da descrição.'));
       for (const p of marcados) p.descTexto = (acao === 'desc' ? t : (p.descTexto.trimEnd() ? p.descTexto.trimEnd() + '\n\n' : '') + t).slice(0, 4000);
+    } else if (acao === 'publicar' || acao === 'rascunho') {
+      let pulados = 0;
+      for (const p of marcados) {
+        if (acao === 'publicar' && !p.variantes) { pulados++; continue; }
+        p.publicar = acao === 'publicar';
+      }
+      if (pulados) ctx.falha(Error(`${num(pulados)} produto(s) sem numerações ficaram de fora: cadastre as numerações antes de publicar.`));
     } else if (acao === 'trocar') {
       const de = l('de');
       if (!de) return ctx.falha(Error('Informe o texto a trocar.'));
@@ -170,21 +188,28 @@ export async function editarLote(box, ctx) {
   async function salvar() {
     const a = alterados();
     if (!a.length || a.some((p) => p.precoErro)) return;
-    if (!(await confirmar({ titulo: `Salvar ${num(a.length)} produto(s)?`, texto: 'Preço e descrição mudam na loja na hora para os produtos publicados.', ok: 'Salvar' }))) return;
+    const pub = a.filter((p) => p.pubMudou && p.publicar), desp = a.filter((p) => p.pubMudou && !p.publicar), semFoto = pub.filter((p) => !p.capa).length;
+    const texto = [pub.length ? `${num(pub.length)} vão aparecer na loja${semFoto ? ` (${num(semFoto)} sem foto)` : ''}.` : '', desp.length ? `${num(desp.length)} saem da loja (voltam para rascunho).` : '', 'Preço e descrição mudam na hora nos produtos publicados.'].filter(Boolean).join(' ');
+    if (!(await confirmar({ titulo: `Salvar ${num(a.length)} produto(s)?`, texto, ok: 'Salvar' }))) return;
     const itens = a.map((p) => ({
       slug: p.slug,
       ...(p.precoMudou ? { preco_centavos: String(p.preco), preco_min_anterior: p.preco_min, preco_max_anterior: p.preco_max } : {}),
       ...(p.descMudou ? { descricao: p.descTexto, descricao_anterior: p.descricao } : {}),
+      ...(p.pubMudou ? { publicar: p.publicar, publicado_anterior: Boolean(p.publicacao) } : {}),
     }));
     let salvos = 0;
     try {
       for (let i = 0; i < itens.length; i += LOTE) salvos += Number(await ctx.request('/rest/v1/rpc/sc_editar_lote', { acao: 'salvar', dados: { itens: itens.slice(i, i + LOTE) } }));
     } catch (e) {
-      ctx.falha(semMigracao(e) ? Error('Rode a migração 028_editar_lote.sql no SQL Editor do Supabase e tente de novo.') : e);
+      ctx.falha(semMigracao(e) ? Error('Rode a migração 028_editar_lote.sql no SQL Editor do Supabase e tente de novo.')
+        : sem029(e) && itens.some((x) => 'publicar' in x) ? Error('Para publicar em lote, rode a migração 029_publicar_lote.sql no SQL Editor do Supabase.') : e);
       if (!salvos) return;
     }
     ctx.aviso(`${num(salvos)} produto(s) salvo(s).`);
     await carregar();
+    // Com só a migração 028, o banco ignora a publicação: confere se ela aconteceu de fato.
+    const alvo = new Map(itens.filter((x) => 'publicar' in x).map((x) => [x.slug, x.publicar]));
+    if (salvos && lista.some((p) => alvo.has(p.slug) && Boolean(p.publicacao) !== alvo.get(p.slug))) ctx.falha(Error('Preço e descrição foram salvos, mas a publicação não mudou: rode a migração 029_publicar_lote.sql no SQL Editor do Supabase.'));
   }
 
   await carregar();
