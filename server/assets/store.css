@@ -1308,3 +1308,69 @@ body:has(.card-box) .whatsapp { display: none; }
 @media (max-width: 340px) {
   .footer-grid { grid-template-columns: 1fr; }
 }
+
+/* Cadastro de leads (Clube SportsChuteiras) — migração 031 */
+.lead-band { background: linear-gradient(120deg, var(--navy), #0B1226); color: rgb(255 255 255 / 82%); border-bottom: 1px solid rgb(255 255 255 / 10%); }
+.lead-inner { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 36px; align-items: center; padding-block: 44px; }
+.lead-kicker { margin: 0 0 8px; font: 700 12px/1.2 var(--font); text-transform: uppercase; letter-spacing: .16em; color: var(--blue-light); }
+.lead-copy h2 { margin: 0 0 10px; color: var(--white); font: 800 clamp(1.5rem, 2.6vw, 2.2rem)/1.05 var(--display); letter-spacing: -.02em; }
+.lead-copy p { margin: 0; max-width: 46ch; line-height: 1.55; }
+.lead-form { display: grid; gap: 14px; }
+.lead-fields { display: grid; grid-template-columns: 1fr 1.3fr 1.1fr; gap: 10px; }
+.lead-fields label { display: grid; gap: 6px; font-size: .8rem; font-weight: 600; color: rgb(255 255 255 / 75%); }
+.lead-fields small { font-weight: 400; color: rgb(255 255 255 / 55%); }
+.lead-fields input { width: 100%; min-height: 48px; padding: 10px 14px; border-radius: var(--r-sm); border: 1px solid rgb(255 255 255 / 22%); background: rgb(255 255 255 / 6%); color: var(--white); font: inherit; font-size: 16px; }
+.lead-fields input::placeholder { color: rgb(255 255 255 / 45%); }
+.lead-fields input:focus-visible { outline: 3px solid var(--blue-light); outline-offset: 1px; border-color: transparent; }
+.lead-fields input[aria-invalid="true"] { border-color: #FF8A73; }
+.lead-consent { display: flex; gap: 10px; align-items: flex-start; font-size: .82rem; line-height: 1.45; }
+.lead-consent input { flex: none; width: 18px; height: 18px; margin-top: 1px; accent-color: var(--blue-light); }
+.lead-consent a { color: var(--white); }
+.lead-form .button { justify-self: start; min-height: 48px; }
+.lead-msg { margin: 0; min-height: 1.2em; font-size: .9rem; font-weight: 600; }
+.lead-msg:empty { display: none; }
+.lead-msg.is-ok { color: #7DEBA6; }
+.lead-msg.is-erro { color: #FFB4A6; }
+.lead-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.lead-form.is-done .lead-fields, .lead-form.is-done .lead-consent, .lead-form.is-done .button { display: none; }
+@media (max-width: 899px) {
+  .lead-inner { grid-template-columns: 1fr; gap: 22px; padding-block: 34px; }
+  .lead-fields { grid-template-columns: 1fr; }
+  .lead-form .button { justify-self: stretch; justify-content: center; }
+}
+
+/* Pop-up "Ganhe 15% OFF" (WhatsApp) — migração 032. Celular primeiro: cartão encostado embaixo, X grande. */
+.wpop { border: 0; padding: 0; background: transparent; max-width: 440px; width: calc(100% - 24px); color: var(--white); }
+.wpop::backdrop { background: rgb(5 7 13 / 72%); }
+.wpop[open] { animation: wpop-in .28s ease-out; }
+@keyframes wpop-in { from { opacity: 0; transform: translateY(18px); } }
+@media (prefers-reduced-motion: reduce) { .wpop[open] { animation: none; } }
+.wpop-card { position: relative; padding: 34px 24px 22px; border-radius: 18px; background: radial-gradient(120% 90% at 100% 0, rgb(8 107 255 / 38%), transparent 60%), linear-gradient(160deg, var(--navy), var(--ink)); box-shadow: var(--shadow-lg); border: 1px solid rgb(255 255 255 / 10%); }
+.wpop-close { position: absolute; top: 6px; right: 6px; width: 48px; height: 48px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgb(255 255 255 / 8%); color: var(--white); cursor: pointer; }
+.wpop-close:hover { background: rgb(255 255 255 / 16%); }
+.wpop-close:focus-visible { outline: 3px solid var(--cyan); outline-offset: 2px; }
+.wpop-kicker { margin: 0 0 8px; font: 700 12px/1.2 var(--font); text-transform: uppercase; letter-spacing: .16em; color: var(--cyan); }
+.wpop h2 { margin: 0 44px 10px 0; font: 800 clamp(1.55rem, 6vw, 2rem)/1.05 var(--display); letter-spacing: -.02em; color: var(--white); }
+.wpop-step > p { margin: 0 0 18px; line-height: 1.5; color: rgb(255 255 255 / 80%); }
+.wpop-form { display: grid; gap: 12px; }
+.wpop-field { display: grid; gap: 6px; font-size: .85rem; font-weight: 600; color: rgb(255 255 255 / 78%); }
+.wpop-field input { width: 100%; min-height: 54px; padding: 12px 16px; border-radius: 10px; border: 1px solid rgb(255 255 255 / 25%); background: rgb(255 255 255 / 8%); color: var(--white); font: 600 18px/1 var(--font); letter-spacing: .02em; }
+.wpop-field input::placeholder { color: rgb(255 255 255 / 40%); }
+.wpop-field input:focus-visible { outline: 3px solid var(--cyan); outline-offset: 1px; border-color: transparent; }
+.wpop-field input[aria-invalid="true"] { border-color: #FF8A73; }
+.wpop-msg { margin: 0; color: #FFB4A6; font-size: .88rem; font-weight: 600; }
+.wpop-msg:empty { display: none; }
+.wpop-form .button { width: 100%; justify-content: center; min-height: 54px; font-size: 1.05rem; }
+.wpop-legal { margin: 0; font-size: .74rem; line-height: 1.45; color: rgb(255 255 255 / 55%); }
+.wpop-legal a { color: rgb(255 255 255 / 80%); }
+.wpop-ok-icon { width: 60px; height: 60px; margin: 0 0 14px; display: grid; place-items: center; border-radius: 50%; background: var(--go); color: var(--ink); }
+.wpop [data-wpop-ok-step] .button { width: 100%; justify-content: center; }
+.wpop [data-wpop-ok-title]:focus { outline: none; }
+@media (max-width: 599px) {
+  .wpop { margin: auto 0 0; max-width: none; width: 100%; }
+  .wpop-card { border-radius: 20px 20px 0 0; padding-bottom: calc(22px + env(safe-area-inset-bottom)); }
+}
+/* Cupom guardado (carrinho e finalização) */
+.coupon-saved { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 0; padding: 10px 12px; border-radius: var(--r-sm); background: var(--blue-soft); color: var(--ink); font-size: .9rem; line-height: 1.4; }
+.coupon-saved.is-ok { background: #E8F8EE; color: var(--go-ink); font-weight: 600; }
+.coupon-saved svg { flex: none; margin-top: 1px; }

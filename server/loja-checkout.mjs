@@ -29,6 +29,7 @@ import { paymentBadges } from './pagamento-icones.mjs';
 import { shippingOptions } from './store-config.mjs';
 import { attributionRecorder } from './atribuicao.mjs';
 import { merchRepository, noBenefits } from './catalogo-comercial.mjs';
+import { savedCoupon, saveCoupon, forgetCoupon } from './cupom-salvo.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SKU = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -223,6 +224,24 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     if (e.reason === 'minimo') return { code, error: `Este cupom vale para compras a partir de ${brl(e.min_subtotal_cents)} em produtos.` };
     if (e.reason) return { code, error: couponMessages[e.reason] ?? couponMessages.invalido };
     return { code: e.code, discount: e.discount_cents };
+  }
+  /**
+   * Cupom guardado no navegador (pop-up de WhatsApp ou aplicado antes): { coupon } quando vale para este subtotal,
+   * { hint } quando falta chegar ao mínimo (fica guardado e entra sozinho depois). Inválido/esgotado: esquece o cupom.
+   */
+  async function savedCouponFor(req, res, base) {
+    const code = savedCoupon(req);
+    if (!code || !(await couponsReady())) return {};
+    const q = await quoteCoupon(code, base);
+    if (q?.discount) return { coupon: q };
+    const { rows: [c] } = await db.query('SELECT kind, value, min_subtotal_cents FROM sports.coupons WHERE code = $1', [code]);
+    const { rows: [e] } = await db.query('SELECT reason FROM sports.coupon_evaluate($1, $2)', [code, base]);
+    if (c && e?.reason === 'minimo') {
+      const what = c.kind === 'percent' ? `de ${c.value}%` : `de ${brl(c.value)}`;
+      return { hint: `Seu cupom ${what} (${code}) será aplicado em compras acima de ${brl(c.min_subtotal_cents)}.` };
+    }
+    forgetCoupon(req, res);
+    return {};
   }
 
   async function priced(lines) {
@@ -421,6 +440,9 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   router.get('/carrinho', async (req, res, next) => {
     try {
       const { items, subtotal, missing, benefits } = await priced(parseCart(readCookie(req, CART)));
+      const saved = items.length ? await savedCouponFor(req, res, subtotal - (benefits.discount_cents ?? 0)) : {};
+      const savedNote = saved.coupon ? `<p class="coupon-saved is-ok">${icon('tag', 16)} <span>Cupom <b>${esc(saved.coupon.code)}</b> aplicado ✅</span></p>`
+        : saved.hint ? `<p class="coupon-saved">${icon('tag', 16)} <span>${esc(saved.hint)}</span></p>` : '';
       const giftCards = (benefits.gifts ?? []).map((g) =>
         `<article class="cart-line cart-line--gift"><span class="cart-thumb" aria-hidden="true">${thumb({ storage_key: g.storage_key, alt_text: '' })}</span><div><p class="gift-flag">${icon('box', 14)} Brinde da promoção ${esc(g.campaign)}</p><strong>${esc(g.product_name)}</strong>` +
         `<p class="muted">${g.size ? 'Tamanho ' + esc(g.size) + ' · ' : ''}${esc(g.color ?? '')} · 1 unidade</p><p class="price"><b>Grátis</b></p></div>` +
@@ -440,8 +462,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
             `<button type="button" class="icon-btn" data-step="1" aria-label="Aumentar quantidade">${icon('plus', 16)}</button></span>` +
             '<noscript><button class="button button--ghost">Atualizar</button></noscript></form>' +
             `<form method="post" action="/carrinho/atualizar" class="remove-form"><input type="hidden" name="sku" value="${esc(i.sku)}"><input type="hidden" name="quantidade" value="0"><button class="link-button">Remover</button></form></div></article>`).join('') +
-          giftCards + '</div>' + summary(items, subtotal, null, null,
-            `<p class="checkout-actions"><a class="button button--buy button--lg" href="/finalizar">Finalizar compra ${icon('arrow')}</a></p>` +
+          giftCards + '</div>' + summary(items, subtotal, null, saved.coupon ?? null,
+            savedNote + `<p class="checkout-actions"><a class="button button--buy button--lg" href="/finalizar">Finalizar compra ${icon('arrow')}</a></p>` +
             '', benefits) + '</div></section>' +
           // Barra fixa do celular (ui.js mostra quando o botão do resumo sai da tela; sem JS fica oculta).
           `<div class="buybar cartbar" data-cartbar hidden><div class="wrap"><span><small data-cartbar-label>Total</small><b data-cartbar-total></b></span><a class="button button--buy" href="/finalizar">Finalizar compra ${icon('arrow')}</a></div></div>`;
@@ -458,7 +480,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     return ms > Date.now() + 15_000 && ms <= Date.now() + 30 * 60_000 ? value : null;
   };
   const field = (name, label, b, extra = '') => `<label>${label}<input name="${name}" value="${esc(b?.[name] ?? '')}" ${extra}></label>`;
-  function checkoutForm(res, { items, subtotal, buyer = {}, errors = [], attempt, validity = freshValidity(), coupon = null, couponsOn = false, benefits = noBenefits() }) {
+  function checkoutForm(res, { items, subtotal, buyer = {}, errors = [], attempt, validity = freshValidity(), coupon = null, couponsOn = false, benefits = noBenefits(), couponHint = '' }) {
     const chosen = shipping.find((o) => o.id === buyer.frete) ?? shipping[0];
     const discount = (coupon?.discount ?? 0) + (benefits?.discount_cents ?? 0);
     render(res, {
@@ -488,7 +510,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `<label>Estado<select name="uf" required><option value="">Escolha</option>${UFS.map((u) => `<option${buyer.uf === u ? ' selected' : ''}>${u}</option>`).join('')}</select></label></fieldset>` +
         '<fieldset class="shipping-choice"><legend><span class="step-n">3</span>Entrega</legend>' + carrierNote + shipping.map((o) =>
           `<label class="check"><input type="radio" name="frete" value="${esc(o.id)}" data-cents="${o.cents}" data-name="${esc(o.name)}"${(buyer.frete ?? shipping[0].id) === o.id ? ' checked' : ''} required><span><strong>${esc(o.name)}</strong> — ${esc(price(o.cents))} · entrega em até ${o.days} dias<br><small>Total: ${esc(brl(subtotal - discount + o.cents))}</small></span></label>`).join('') + '</fieldset>' +
-        (couponsOn ? couponField(coupon) : '') +
+        (couponsOn ? couponField(coupon, couponHint) : '') +
         (card
           ? '<fieldset class="pay-choice"><legend><span class="step-n">4</span>Pagamento</legend>' +
             `<label class="check pay-option"><input type="radio" name="pagamento" value="pix"${buyer.pagamento !== 'cartao' ? ' checked' : ''} required>${icon('pix')}<span><strong>Pix</strong><br><small class="muted">O QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.</small></span></label>` +
@@ -501,7 +523,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     }, errors.length ? 422 : 200);
   }
   // "Aplicar" e "Remover" recarregam a tela sem criar pedido (formnovalidate: não exige o resto do formulário).
-  const couponField = (coupon) => '<fieldset class="coupon-field"><legend>Cupom de desconto</legend>' +
+  const couponField = (coupon, hint = '') => '<fieldset class="coupon-field"><legend>Cupom de desconto</legend>' +
+    (hint && !coupon?.discount ? `<p class="coupon-saved">${icon('tag', 16)} <span>${esc(hint)}</span></p>` : '') +
     (coupon?.discount
       ? `<p class="coupon-ok">Cupom <strong>${esc(coupon.code)}</strong> aplicado: − ${esc(brl(coupon.discount))} nos produtos.</p><input type="hidden" name="cupom" value="${esc(coupon.code)}">` +
         '<button class="link-button" name="acao" value="remover_cupom" formnovalidate>Remover cupom</button>'
@@ -531,7 +554,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       scopeOf(req, res);
       const { items, subtotal, benefits } = await priced(parseCart(readCookie(req, CART)));
       if (!items.length) return res.redirect(303, '/carrinho');
-      checkoutForm(res, { items, subtotal, benefits, attempt: randomUUID(), couponsOn: await couponsReady() });
+      const saved = await savedCouponFor(req, res, subtotal - (benefits.discount_cents ?? 0));
+      checkoutForm(res, { items, subtotal, benefits, attempt: randomUUID(), couponsOn: await couponsReady(), coupon: saved.coupon ?? null, couponHint: saved.hint ?? '' });
     } catch (error) { next(error); }
   });
 
@@ -556,8 +580,16 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       const action = req.body.acao;
       // O cupom vale sobre o valor dos produtos já com o desconto da campanha (mesma regra do banco).
       const campaignCents = benefits.discount_cents ?? 0;
-      const coupon = couponsOn && action !== 'remover_cupom' ? await quoteCoupon(couponCode(req.body.cupom), subtotal - campaignCents) : null;
-      const again = (extra) => checkoutForm(res, { items, subtotal, benefits, buyer: { ...buyer, cpf: '' }, couponsOn, ...extra });
+      let coupon = couponsOn && action !== 'remover_cupom' ? await quoteCoupon(couponCode(req.body.cupom), subtotal - campaignCents) : null;
+      // Cupom guardado no navegador (pop-up): entra quando o campo veio vazio e ele vale para esta compra.
+      let couponHint = '';
+      if (couponsOn && !coupon && action !== 'remover_cupom' && action !== 'cupom') {
+        const saved = await savedCouponFor(req, res, subtotal - campaignCents);
+        coupon = saved.coupon ?? null; couponHint = saved.hint ?? '';
+      }
+      if (action === 'remover_cupom') forgetCoupon(req, res);
+      else if (action === 'cupom' && coupon?.discount) saveCoupon(req, res, coupon.code);
+      const again = (extra) => checkoutForm(res, { items, subtotal, benefits, buyer: { ...buyer, cpf: '' }, couponsOn, couponHint, ...extra });
       if (action === 'cupom' || action === 'remover_cupom') {
         // Só atualiza a tela; nova tentativa para o pedido refletir o cupom escolhido.
         return again({ attempt: randomUUID(), coupon });
@@ -633,6 +665,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       }
       await recordAttribution(order.order_id, req);
       cookie(res, CART, '', 0);
+      // Cupom usado neste pedido não volta sozinho na próxima compra.
+      if (coupon?.discount) forgetCoupon(req, res);
       res.redirect(303, '/pedido/' + order.order_id);
     } catch (error) { next(error); }
   });

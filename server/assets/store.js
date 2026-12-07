@@ -138,9 +138,13 @@
     if (!current) return;
     if ((name === 'purchase' || name === 'add_to_cart') && !(current.analytics || current.marketing)) return;
     if (window.gtag) window.gtag('event', name, payload || {});
-    if (window.fbq) window.fbq('track', name === 'view_item' ? 'ViewContent' : name === 'add_to_cart' ? 'AddToCart' : name === 'begin_checkout' ? 'InitiateCheckout' : name === 'purchase' ? 'Purchase' : name === 'search' ? 'Search' : name, payload || {});
-    var tiktokName = { view_item: 'ViewContent', add_to_cart: 'AddToCart', begin_checkout: 'InitiateCheckout', purchase: 'CompletePayment', search: 'Search' }[name] || name;
-    if (window.ttq && config.tiktok && window.ttq.instance) window.ttq.instance(config.tiktok).track(tiktokName, payload || {});
+    if (window.fbq) window.fbq('track', name === 'view_item' ? 'ViewContent' : name === 'add_to_cart' ? 'AddToCart' : name === 'begin_checkout' ? 'InitiateCheckout' : name === 'purchase' ? 'Purchase' : name === 'search' ? 'Search' : name === 'generate_lead' ? 'Lead' : name, payload || {});
+    var tiktokName = { view_item: 'ViewContent', add_to_cart: 'AddToCart', begin_checkout: 'InitiateCheckout', purchase: 'CompletePayment', search: 'Search', generate_lead: 'SubmitForm' }[name] || name;
+    if (window.ttq && config.tiktok && window.ttq.instance) {
+      window.ttq.instance(config.tiktok).track(tiktokName, payload || {});
+      // Cadastro: além de SubmitForm, o evento padrão "Lead".
+      if (name === 'generate_lead') window.ttq.instance(config.tiktok).track('Lead', payload || {});
+    }
   }
   window.sportsTrack = track;
 

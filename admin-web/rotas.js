@@ -16,6 +16,8 @@ import { importarPastas, podeImportarPastas } from './importar-pastas.js';
 import { editarLote, podeEditarLote } from './editar-lote.js';
 import { ferramentas } from './ferramentas.js';
 import { funil } from './funil.js';
+import { leads } from './leads.js';
+import { leadsWhatsapp } from './leads-whatsapp.js';
 import { whatsapp } from './whatsapp.js';
 import { conversao } from './conversao.js';
 import { atributos } from './atributos.js';
@@ -53,7 +55,9 @@ export const VIEWS = [
   { id: 'promocoes', titulo: 'Promoções', grupo: 'Marketing', icone: 'percent', termos: 'oferta desconto campanha preco', pode: perfil(...vitrinistas), render: promocoes },
   { id: 'brindes', titulo: 'Brindes e descontos', grupo: 'Marketing', icone: 'sparkle', termos: 'brinde garrafa bolsa compre ganhe desconto carrinho campanha premium', pode: perfil(...vitrinistas), render: brindes },
   { id: 'conversao', titulo: 'Contador e urgência', grupo: 'Marketing', icone: 'clock', termos: 'contador regressivo urgencia escassez ultimas unidades gatilho mensagem', pode: perfil(...vitrinistas), render: conversao },
-  { id: 'campanhas', titulo: 'Campanhas (UTM)', grupo: 'Marketing', icone: 'megaphone', termos: 'utm trafego meta ads facebook instagram tiktok anuncios link resultado', pode: perfil(...vitrinistas), render: campanhasUtm },
+  { id: 'campanhas', titulo: 'Campanhas e anúncios', grupo: 'Marketing', icone: 'megaphone', termos: 'utm trafego meta ads facebook instagram tiktok ads anuncios link resultado roas investimento gasto cpc', pode: perfil(...vitrinistas), render: campanhasUtm },
+  { id: 'leads', titulo: 'Leads', grupo: 'Marketing', icone: 'users', termos: 'leads contatos newsletter email whatsapp cadastro ofertas clube captacao', pode: perfil(...vitrinistas, 'atendimento'), render: leads },
+  { id: 'leads-whatsapp', titulo: 'Leads WhatsApp', grupo: 'Marketing', icone: 'chat', termos: 'popup pop-up whatsapp cupom bemvindo15 desconto 15 leads contato', pode: perfil(...vitrinistas, 'atendimento'), render: leadsWhatsapp },
   { id: 'ferramentas', titulo: 'Ferramentas', grupo: 'Marketing', icone: 'tool', termos: 'link margem calculadora', pode: () => true, render: ferramentas },
 
   { id: 'clientes', titulo: 'Clientes', grupo: 'Clientes', icone: 'users', pode: tem('clientes'), render: listaGestao('clientes') },

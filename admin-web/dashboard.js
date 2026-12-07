@@ -68,6 +68,9 @@ export async function dashboard(box, ctx) {
     ctx.v2('contagens').catch(() => null),
     ctx.pode('pedidos') ? ctx.v2('atividade').catch(() => null) : null,
   ]);
+  // Leads do site no mesmo período (migração 031); perfis sem acesso ou banco sem a migração não mostram o card.
+  const podeLeads = ['superadmin', 'store_admin', 'gerente', 'marketing', 'atendimento'].includes(ctx.role);
+  const leads = podeLeads ? await ctx.request('/rest/v1/rpc/sc_leads', { acao: 'resumo', dados: { inicio: ini, fim } }).catch(() => null) : null;
   if (!ctx.ativo()) return;
   const variacao = rel && rel.anterior > 0 ? Math.round(((resumo.recebido - rel.anterior) / rel.anterior) * 100) : null;
   const delta = variacao == null ? (rel ? 'Período anterior: ' + brl(rel.anterior) : '') :
@@ -82,6 +85,7 @@ export async function dashboard(box, ctx) {
   const operacao = [
     pend && kpi({ titulo: 'Aguardando processamento', valor: esc(num(pend.a_preparar)), ico: 'box', tom: pend.a_preparar ? 'amber' : '', alerta: pend.a_preparar > 0, nota: pend.em_preparacao + ' em preparação', ir: ctx.pode('pedidos') ? 'pedidos?estado=confirmed' : '' }),
     pend && kpi({ titulo: 'Pix aguardando pagamento', valor: esc(num(pend.aguardando_pix)), ico: 'clock', nota: 'cobranças ainda válidas', ir: ctx.pode('pedidos') ? 'pedidos?estado=awaiting_payment' : '' }),
+    leads && kpi({ titulo: 'Leads do site', valor: esc(num(leads.periodo)), ico: 'users', tom: leads.periodo ? 'green' : '', nota: num(leads.hoje) + ' hoje · ' + num(leads.novos) + ' aguardando contato', ir: 'leads' }),
     cont && kpi({ titulo: 'Produtos publicados', valor: esc(num(cont.produtos_publicados)), ico: 'tag', nota: num(cont.produtos_rascunho) + ' em rascunho', ir: ctx.pode('catalogo') ? 'produtos' : '' }),
     cont && kpi({ titulo: 'Estoque baixo', valor: esc(num(cont.skus_estoque_baixo)), ico: 'layers', tom: cont.skus_estoque_baixo ? 'amber' : '', nota: (pend ? num(pend.skus_esgotados) + ' SKU(s) esgotado(s)' : 'SKUs com 2 ou menos'), ir: ctx.pode('catalogo') ? 'produtos?estoque=baixo' : '' }),
     cont?.avaliacoes_pendentes != null && kpi({ titulo: 'Avaliações pendentes', valor: esc(num(cont.avaliacoes_pendentes)), ico: 'star', tom: cont.avaliacoes_pendentes ? 'amber' : '', alerta: cont.avaliacoes_pendentes > 0, nota: 'aguardando moderação', ir: ['superadmin', 'store_admin', 'gerente', 'marketing', 'atendimento'].includes(ctx.role) ? 'avaliacoes?status=pending' : '' }),

@@ -629,3 +629,50 @@ test('card (Stripe): the order page confirms without the webhook; an amount mism
   assert.ok(s.logs.some((l) => l[0] === 'checkout.cartao.erro' && l[1] === 'AMOUNT_MISMATCH'));
   assert.match((await s.request(second)).html, /Refazer pedido/);
 });
+
+test('saved coupon (pop-up): applied by itself at the minimum, hint below it, removable, used once', async (t) => {
+  const s = await setup();
+  t.after(s.close);
+  await s.db.exec("INSERT INTO sports.coupons (code, kind, value, min_subtotal_cents) VALUES ('BEMVINDO15', 'percent', 15, 20000), ('DEZ', 'percent', 10, 0)");
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca' } });
+  s.jar.set('sc_cupom', 'BEMVINDO15');
+
+  let cart = await s.request('/carrinho');
+  assert.match(cart.html, /Seu cupom de 15% \(BEMVINDO15\) será aplicado em compras acima de R\$\s?200,00/);
+  assert.doesNotMatch(cart.html, /Cupom BEMVINDO15<\/dt>/);
+  assert.equal(s.jar.get('sc_cupom'), 'BEMVINDO15', 'stays saved below the minimum');
+  let page = await s.request('/finalizar');
+  assert.match(page.html, /será aplicado em compras acima de R\$\s?200,00/);
+  assert.doesNotMatch(page.html, /field-error/, 'no error shown for the saved coupon');
+
+  await s.request('/carrinho/atualizar', { method: 'POST', form: { sku: 'SC-campo-teste-40', quantidade: '2' } });
+  cart = await s.request('/carrinho');
+  assert.match(cart.html, /Cupom <b>BEMVINDO15<\/b> aplicado ✅/);
+  assert.match(cart.html, /Cupom BEMVINDO15<\/dt><dd>− R\$\s?44,70/);
+  page = await s.request('/finalizar');
+  assert.match(page.html, /Cupom <strong>BEMVINDO15<\/strong> aplicado: − R\$\s?44,70/);
+
+  // Manual coupon still works and replaces the saved one; removing forgets it.
+  const manual = await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(page.html), cupom: 'DEZ', acao: 'cupom' } });
+  assert.match(manual.html, /Cupom <strong>DEZ<\/strong> aplicado/);
+  assert.equal(s.jar.get('sc_cupom'), 'DEZ');
+  const removed = await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(manual.html), acao: 'remover_cupom' } });
+  assert.doesNotMatch(removed.html, /aplicado:/);
+  assert.equal(s.jar.has('sc_cupom'), false);
+
+  // Order with the saved coupon: discount recorded and the cookie is cleared.
+  s.jar.set('sc_cupom', 'BEMVINDO15');
+  page = await s.request('/finalizar');
+  const done = await s.request('/finalizar', { method: 'POST', form: buyerFor(page.html) });
+  assert.equal(done.res.status, 303);
+  const { rows: [o] } = await s.db.query('SELECT discount_cents FROM sports.orders ORDER BY created_at DESC LIMIT 1');
+  assert.equal(o.discount_cents, 4470);
+  assert.equal(s.jar.has('sc_cupom'), false, 'used coupon is not reapplied next time');
+
+  // Unknown code in the cookie is dropped silently.
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca' } });
+  s.jar.set('sc_cupom', 'NAOEXISTE');
+  cart = await s.request('/carrinho');
+  assert.doesNotMatch(cart.html, /NAOEXISTE/);
+  assert.equal(s.jar.has('sc_cupom'), false);
+});

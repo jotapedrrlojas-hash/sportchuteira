@@ -18,6 +18,7 @@ import { createPublicTracking } from './rastreio-publico.mjs';
 import { createImageProxy, imagePath } from './imagens.mjs';
 import { vitrineRepository, parseReviewForm, defaultHome, isLive } from './vitrine-data.mjs';
 import { createFunnel } from './funil.mjs';
+import { createLeads } from './leads.mjs';
 import { merchRepository, DEPARTMENTS, departmentLink, collectionLink, campaignLabel, campaignBadge } from './catalogo-comercial.mjs';
 
 const css = readFileSync(new URL('./assets/store.css', import.meta.url), 'utf8');
@@ -649,6 +650,8 @@ export function createStorefront({ db, productMediaBaseUrl, checkout = null }) {
   router.use(createImageProxy({ base }));
   // Funil anônimo próprio (POST /e); sem a migração 019 não grava nada.
   router.use(createFunnel({ db }).router);
+  // Cadastro de leads sem login (POST /leads); sem a migração 031 responde indisponível.
+  router.use(createLeads({ db }).router);
   // Campanha do link do anúncio (utm_*), guardada por 30 dias e gravada no pedido (migração 023).
   router.use(captureUtm);
   // IDs de pixel salvos no painel (migração 023). Cache de 1 minuto; a variável de ambiente sempre tem prioridade.

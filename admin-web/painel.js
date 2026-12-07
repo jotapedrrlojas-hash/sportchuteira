@@ -45,9 +45,20 @@ async function enviarFoto(pasta, arquivo, produto = '') {
   return nome;
 }
 
+// Chamada autenticada ao servidor da loja (ex.: atualizar métricas do TikTok Ads). O servidor confere a sessão e o perfil.
+async function chamarLoja(path) {
+  let res;
+  try { res = await fetch(loja + path, { method: 'POST', headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', signal: AbortSignal.timeout(30000) }); }
+  catch { throw Error('Sem conexão com a loja. Tente de novo.'); }
+  const r = await res.json().catch(() => null);
+  if (res.status === 404) throw Error('Integração ainda não ligada na loja (confira as variáveis na Vercel e faça o redeploy).');
+  if (!res.ok || !r?.ok) throw Error(r?.mensagem || 'A loja não conseguiu concluir a operação.');
+  return r;
+}
+
 /** Contexto entregue a cada tela. */
 const ctx = {
-  request, enviarFoto, loja,
+  request, enviarFoto, loja, chamarLoja,
   rpc: (acao, dados = {}) => request('/rest/v1/rpc/sc_painel', { acao, dados }),
   operacao: (acao, dados = {}) => request('/rest/v1/rpc/sc_operacao', { acao, dados }),
   v2: (acao, dados = {}) => request('/rest/v1/rpc/sc_painel_v2', { acao, dados }),

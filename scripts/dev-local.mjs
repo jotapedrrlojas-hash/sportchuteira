@@ -70,6 +70,18 @@ if (withSamples) {
     INSERT INTO sports.campaigns (name, headline, benefit, gift_variant_id, scope, scope_value, starts_at, ends_at)
       SELECT 'Exemplo local: chuteira + garrafa', 'Exemplo local: compre uma chuteira e ganhe uma garrafa', 'gift', id, 'department', 'chuteiras', now() - interval '1 hour', now() + interval '7 days'
       FROM sports.variants WHERE sku = 'EXEMPLO-GARRAFA';`);
+  // Migração 031 (exemplo local): números fictícios de duas campanhas do TikTok, só para ver a tela de Campanhas.
+  // Em produção estes dados vêm exclusivamente da API do TikTok (server/tiktok-ads.mjs).
+  await db.exec(`
+    INSERT INTO sports.ads_campanhas_dia (plataforma, campanha_id, dia, campanha_nome, status, gasto_centavos, impressoes, cliques, conversoes, compras)
+    SELECT 'tiktok', '100000000000001', d::date, 'Exemplo local society', 'ENABLE', 4500 + (extract(day from d)::int * 37) % 2500, 12000, 240, 3, 1
+      FROM generate_series(current_date - 13, current_date, interval '1 day') d;
+    INSERT INTO sports.ads_campanhas_dia (plataforma, campanha_id, dia, campanha_nome, status, gasto_centavos, impressoes, cliques, conversoes, compras)
+    SELECT 'tiktok', '100000000000002', d::date, 'Exemplo local remarketing', 'DISABLE', 1800, 5000, 90, 1, 0
+      FROM generate_series(current_date - 6, current_date, interval '1 day') d;
+    INSERT INTO sports.ads_sincronizacao (plataforma, ok, mensagem, campanhas) VALUES ('tiktok', true, 'Exemplo do ambiente local (não são dados do TikTok).', 2);
+    INSERT INTO sports.campanhas (nome, origem, meio, plataforma, utm_campaign, destino)
+      VALUES ('Exemplo local society', 'tiktok', 'cpc', 'tiktok', 'exemplo-local-society', '/');`);
 }
 
 const app = express();

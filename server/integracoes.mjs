@@ -4,6 +4,7 @@
  * ligado/desligado, modo (teste/produção), motivo em texto e IDs públicos. Nenhuma chave ou token sai daqui.
  */
 import { site, rastrocode, analytics, consentMode, shippingOptions } from './store-config.mjs';
+import { tiktokAdsConfig } from './tiktok-ads.mjs';
 
 const item = (id, nome, grupo, estado, detalhe, extra = {}) => ({ id, nome, grupo, estado, detalhe, ...extra });
 
@@ -40,6 +41,8 @@ export function integrationStatus({ env = process.env, checkout = {}, stripe = {
       pixel('ga4', 'Google Analytics 4', analytics.ga4, 'Opcional. Cole o ID de medição (G-…) abaixo.'),
       item('cookies', 'Aviso de cookies (LGPD)', 'Anúncios e medição', 'ligado',
         consentMode === 'off' ? 'Desligado por configuração (COOKIE_CONSENT=off).' : 'Os pixels só carregam depois que o visitante aceita a medição.'),
+      tiktokAdsItem(env),
+      item('leads', 'Cadastro de leads (sem login)', 'Anúncios e medição', 'ligado', 'Formulário "Receba ofertas" no rodapé da loja. Os contatos aparecem em Marketing → Leads.'),
       item('utm', 'Campanhas (UTM)', 'Anúncios e medição', 'ligado', 'A loja guarda a campanha do link do anúncio por 30 dias e grava no pedido.'),
       env.PRODUCT_MEDIA_BASE_URL ? item('imagens', 'Imagens dos produtos (Supabase Storage)', 'Loja', 'ligado', 'Fotos servidas pela própria loja, redimensionadas.')
         : item('imagens', 'Imagens dos produtos (Supabase Storage)', 'Loja', 'desligado', 'Falta PRODUCT_MEDIA_BASE_URL no servidor: a loja mostra produtos sem foto.'),
@@ -50,6 +53,14 @@ export function integrationStatus({ env = process.env, checkout = {}, stripe = {
       item('catalogo', 'Catálogo (Google Drive)', 'Loja', 'atencao', 'Sem sincronização automática: os produtos são cadastrados no painel ou importados por CSV.'),
     ],
   };
+}
+
+function tiktokAdsItem(env) {
+  const c = tiktokAdsConfig(env);
+  if (!c) return item('tiktok_ads', 'TikTok Ads (métricas das campanhas)', 'Anúncios e medição', 'desligado', 'Para ver gasto, cliques e conversões das campanhas no painel, cadastre na Vercel TIKTOK_ADS_ACCESS_TOKEN e TIKTOK_ADS_ADVERTISER_ID (e CRON_SECRET para a atualização diária).');
+  if (c.error) return item('tiktok_ads', 'TikTok Ads (métricas das campanhas)', 'Anúncios e medição', 'atencao', c.error);
+  return item('tiktok_ads', 'TikTok Ads (métricas das campanhas)', 'Anúncios e medição', 'ligado',
+    'Conta de anúncios ' + c.advertiserId + '. Atualização ' + (env.CRON_SECRET ? 'diária automática e' : 'pelo botão "Atualizar agora" (sem CRON_SECRET não há atualização diária)') + (env.CRON_SECRET ? ' pelo botão "Atualizar agora".' : '.'), { valor: c.advertiserId });
 }
 
 /** Grava o status no banco (tabela da migração 023). Sem a migração, não faz nada. */
