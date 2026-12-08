@@ -738,6 +738,141 @@
       else fallback();
     });
   });
+  /* Cadastro de leads (rodapé): envia sem recarregar; sem JavaScript, o formulário faz POST normal. */
+  $$('[data-lead-form]').forEach(function (form) {
+    var msg = $('[data-lead-msg]', form);
+    var pagina = $('[data-lead-pagina]', form);
+    if (pagina) pagina.value = location.pathname;
+    var show = function (text, ok) { if (!msg) return; msg.textContent = text; msg.className = 'lead-msg ' + (ok ? 'is-ok' : 'is-erro'); };
+    var params = new URLSearchParams(location.search);
+    if (params.get('lead') === 'ok') { show('Pronto! Você vai receber lançamentos e ofertas em primeira mão.', true); form.classList.add('is-done'); }
+    else if (params.get('lead') === 'erro') show('Não foi possível cadastrar. Confira os dados e tente de novo.', false);
+    form.addEventListener('submit', function (event) {
+      if (!window.fetch || !window.FormData) return;
+      event.preventDefault();
+      var email = form.elements.email, whats = form.elements.whatsapp, aceite = form.elements.consentimento;
+      var invalid = function (field, text) { if (field !== aceite) field.setAttribute('aria-invalid', 'true'); field.focus(); show(text, false); };
+      email.removeAttribute('aria-invalid'); whats.removeAttribute('aria-invalid');
+      var e = email.value.trim(), w = whats.value.replace(/\D/g, '');
+      if (!e && !w) return invalid(email, 'Informe seu e-mail ou WhatsApp.');
+      if (e && !/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(e)) return invalid(email, 'Confira o e-mail informado.');
+      if (w && !/^(55)?[1-9][0-9]9?[0-9]{8}$/.test(w)) return invalid(whats, 'Confira o WhatsApp: DDD + número.');
+      if (!aceite.checked) return invalid(aceite, 'Marque a autorização de contato para receber as ofertas.');
+      var button = $('button[type=submit]', form);
+      button.disabled = true;
+      fetch(form.action, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body: new URLSearchParams(new FormData(form)).toString() })
+        .then(function (res) { return res.json().catch(function () { return {}; }).then(function (data) { return { ok: res.ok && data.ok, data: data }; }); })
+        .then(function (r) {
+          button.disabled = false;
+          if (r.ok) {
+            show(r.data.mensagem || 'Cadastro feito!', true);
+            form.classList.add('is-done');
+            if (window.sportsTrack) window.sportsTrack('generate_lead', { currency: 'BRL', value: 0 });
+          } else show(r.data.mensagem || 'Não foi possível cadastrar agora. Tente de novo.', false);
+        })
+        .catch(function () { button.disabled = false; show('Sem conexão. Tente de novo.', false); });
+    });
+  });
+
+  /* Primeira visita: guarda UTM e ttclid do primeiro acesso (vão junto com o WhatsApp do pop-up). */
+  var FIRST = 'sc_first';
+  var store = { get: function (k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* modo privado */ } } };
+  (function () {
+    var q = new URLSearchParams(location.search);
+    var first = store.get(FIRST);
+    var utm = {}; var has = false;
+    ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'ttclid'].forEach(function (k) { var v = q.get(k); if (v) { utm[k] = v.slice(0, 200); has = true; } });
+    // Primeiro acesso, ou primeiro acesso com campanha depois de visitas sem campanha.
+    if (!first || (has && !first.has)) store.set(FIRST, { has: has, utm: utm, pagina: location.pathname, em: Date.now() });
+  })();
+
+  /* Pop-up "Ganhe 15% OFF" (WhatsApp). */
+  (function () {
+    var dialog = $('[data-wpop]');
+    if (!dialog || typeof dialog.showModal !== 'function') return;
+    var KEY = 'sc_wpop';
+    var WEEK = 7 * 24 * 60 * 60 * 1000;
+    var state = store.get(KEY) || {};
+    var hasCoupon = /(?:^|;\s*)sc_cupom=[A-Z0-9]{3,}/.test(document.cookie);
+    var blocked = /^\/(carrinho|finalizar|pedido|checkout|admin|rastreio)(\/|$)/.test(location.pathname);
+    if (state.enviado || hasCoupon || blocked || (state.fechado && Date.now() - state.fechado < WEEK)) return;
+    var opened = false;
+    var open = function () {
+      if (opened) return;
+      // Não interrompe quem está com outro diálogo aberto (fotos, consentimento, menu); tenta de novo em seguida.
+      if (document.querySelector('dialog[open]') || document.querySelector('.consent:not([hidden])')) { setTimeout(open, 4000); return; }
+      opened = true;
+      window.removeEventListener('scroll', onScroll);
+      dialog.showModal();
+    };
+    var onScroll = function () {
+      var max = document.documentElement.scrollHeight - innerHeight;
+      if (max > 0 && scrollY / max >= 0.6) open();
+    };
+    setTimeout(open, 8000);
+    window.addEventListener('scroll', onScroll, { passive: true });
+
+    var done = false;
+    var close = function () { if (dialog.open) dialog.close(); };
+    dialog.addEventListener('close', function () { if (!done) store.set(KEY, { fechado: Date.now() }); });
+    // Toque fora do cartão fecha.
+    dialog.addEventListener('click', function (e) { if (e.target === dialog) close(); });
+    $$('[data-wpop-close]', dialog).forEach(function (b) { b.addEventListener('click', close); });
+
+    var form = $('[data-wpop-form]', dialog);
+    var input = form.elements.whatsapp;
+    var msg = $('[data-wpop-msg]', dialog);
+    // Máscara (11) 91234-5678 / (11) 3456-7890.
+    input.addEventListener('input', function () {
+      var d = input.value.replace(/\D/g, '');
+      if (d.length > 11 && d.indexOf('55') === 0) d = d.slice(2);
+      d = d.slice(0, 11);
+      var out = d;
+      if (d.length > 2) out = '(' + d.slice(0, 2) + ') ' + d.slice(2);
+      if (d.length > 6) out = '(' + d.slice(0, 2) + ') ' + (d.length === 11 ? d.slice(2, 7) + '-' + d.slice(7) : d.slice(2, 6) + '-' + d.slice(6));
+      input.value = out;
+      input.removeAttribute('aria-invalid'); msg.textContent = '';
+    });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var d = input.value.replace(/\D/g, '');
+      if (!/^[1-9][0-9]9?[0-9]{8}$/.test(d)) {
+        input.setAttribute('aria-invalid', 'true'); input.focus();
+        msg.textContent = 'Digite o WhatsApp com DDD (10 ou 11 números).';
+        return;
+      }
+      var first = store.get(FIRST) || {};
+      var body = new URLSearchParams({ whatsapp: d, pagina: location.pathname, site: form.elements.site.value });
+      Object.keys(first.utm || {}).forEach(function (k) { body.set(k, first.utm[k]); });
+      var button = $('button[type=submit]', form);
+      button.disabled = true;
+      fetch(form.action, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: body.toString() })
+        .then(function (res) { return res.json().catch(function () { return {}; }).then(function (data) { return { ok: res.ok && data.ok, data: data }; }); })
+        .then(function (r) {
+          button.disabled = false;
+          if (!r.ok) { msg.textContent = r.data.mensagem || 'Não foi possível enviar agora. Tente de novo.'; return; }
+          done = true;
+          store.set(KEY, { enviado: Date.now() });
+          var c = r.data;
+          $('[data-wpop-form-step]', dialog).hidden = true;
+          $('[data-wpop-ok-step]', dialog).hidden = false;
+          var title = $('[data-wpop-ok-title]', dialog), text = $('[data-wpop-ok-text]', dialog);
+          if (c.cupom) {
+            title.textContent = 'Cupom ' + c.cupom + ' aplicado ✅';
+            text.textContent = 'O desconto' + (c.percentual ? ' de ' + c.percentual + '%' : '') + ' entra sozinho no carrinho' +
+              (c.minimo_centavos ? ' em compras acima de ' + (c.minimo_centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 0 }) : '') + '.';
+          } else {
+            title.textContent = 'Cadastro feito ✅';
+            text.textContent = 'Em breve você recebe nossas ofertas no WhatsApp.';
+          }
+          title.focus();
+          if (window.sportsTrack) window.sportsTrack('generate_lead', { currency: 'BRL', value: 0, content_name: 'popup_whatsapp' });
+        })
+        .catch(function () { button.disabled = false; msg.textContent = 'Sem conexão. Tente de novo.'; });
+    });
+  })();
 
   /* Galeria "Quem comprou, recebeu": vídeos sem som tocam só enquanto aparecem; lightbox com arrastar. */
   (function () {

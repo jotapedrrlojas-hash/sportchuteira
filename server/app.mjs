@@ -10,6 +10,7 @@ import { createOmegaPayWebhook } from './omegapay.mjs';
 import { createVizzionPayWebhook } from './vizzionpay.mjs';
 import { stripeSettings, createStripeCardClient, createStripeWebhook } from './stripe-checkout.mjs';
 import { integrationStatus, reportIntegrations } from './integracoes.mjs';
+import { tiktokAdsConfig, createTikTokAdsClient, createTikTokAdsRoutes } from './tiktok-ads.mjs';
 
 /**
  * Proxy confiável para req.ip (limites de tentativas).
@@ -100,6 +101,13 @@ export async function createServerApp(env = process.env) {
   // Status das integrações para o painel (só ligado/desligado e IDs públicos; nenhuma credencial).
   reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), schemaOk }))
     .catch(() => console.error('Não foi possível registrar o status das integrações.'));
+  // TikTok Ads (migração 031): métricas reais por campanha, buscadas com o token guardado só na Vercel.
+  const tiktokAds = tiktokAdsConfig(env);
+  if (tiktokAds && !tiktokAds.error) {
+    const panelOrigins = (env.ADMIN_PANEL_ORIGIN || 'https://www.sportschuteiras.org,https://sportschuteiras.org').split(',').map((v) => v.trim()).filter(Boolean);
+    app.use(createTikTokAdsRoutes({ db, express, auth: api, panelOrigins, cronSecret: env.CRON_SECRET || '',
+      client: createTikTokAdsClient({ token: tiktokAds.token, advertiserId: tiktokAds.advertiserId }) }));
+  } else if (tiktokAds?.error) console.error(tiktokAds.error);
   app.use(createStorefront({ db, productMediaBaseUrl: env.PRODUCT_MEDIA_BASE_URL, checkout }));
   app.use(createAdminApp({ origin: APP_ORIGIN, auth: api, db, trustProxy: ingressCidrs }));
   return app;

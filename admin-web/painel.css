@@ -709,6 +709,11 @@ ol.pick-list { list-style: none; padding: 0; margin-inline: 0; }
 .tema-menu button[aria-pressed=true] .tema-ok { visibility: visible; }
 .tema-menu small { display: block; padding: 6px 10px 4px; color: var(--muted); font-size: 12px; }
 
+/* Leads e campanhas (migração 031) */
+.select.select--sm { width: auto; min-width: 130px; height: 32px; min-height: 32px; padding-block: 0; font-size: 13px; }
+.row--filtros { justify-content: space-between; gap: 12px 20px; }
+.tt-conectar .passos { margin-bottom: 12px; }
+
 /* Galeria "Clientes que receberam" (migração 033) */
 .cv-adm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
 .cv-adm { overflow: hidden; }

@@ -279,6 +279,52 @@ const consentBanner = () => needsConsent ? `<div class="consent" role="dialog" a
   </form>
 </dialog>` : '';
 
+/** Cadastro sem login para receber lançamentos e ofertas (migração 031; POST /leads, funciona sem JavaScript). */
+export const leadForm = (origem = 'rodape') => `<section class="lead-band" id="receba-ofertas" aria-labelledby="lead-title"><div class="wrap lead-inner">
+    <div class="lead-copy"><p class="lead-kicker">Clube SportsChuteiras</p><h2 id="lead-title">Lançamentos e ofertas antes de todo mundo</h2>
+      <p>Cadastre seu e-mail ou WhatsApp e receba novidades, reposição de numerações e cupons exclusivos. Sem spam: saia quando quiser.</p></div>
+    <form class="lead-form" method="post" action="/leads" data-lead-form novalidate>
+      <input type="hidden" name="origem" value="${esc(origem)}"><input type="hidden" name="pagina" value="" data-lead-pagina>
+      <div class="lead-hp" aria-hidden="true"><label>Site <input name="site" tabindex="-1" autocomplete="off"></label></div>
+      <div class="lead-fields">
+        <label><span>Nome <small>(opcional)</small></span><input name="nome" autocomplete="given-name" maxlength="80" placeholder="Seu nome"></label>
+        <label><span>E-mail</span><input name="email" type="email" inputmode="email" autocomplete="email" maxlength="254" placeholder="voce@email.com"></label>
+        <label><span>WhatsApp</span><input name="whatsapp" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="20" placeholder="(11) 91234-5678"></label>
+      </div>
+      <label class="lead-consent"><input type="checkbox" name="consentimento" value="on" required> <span>Autorizo a SportsChuteiras a me enviar ofertas por e-mail ou WhatsApp. Veja a <a href="/privacidade">Política de Privacidade</a>.</span></label>
+      <button class="button lime" type="submit">Quero receber ${icon('arrow')}</button>
+      <p class="lead-msg" role="status" aria-live="polite" data-lead-msg></p>
+    </form>
+  </div></section>`;
+
+/**
+ * Pop-up "Ganhe 15% OFF" (migração 032; POST /leads/whatsapp). Só com JavaScript: ui.js abre depois de 8 s ou 60% de
+ * rolagem, nunca no carrinho/finalização, nem para quem já enviou, fechou há menos de 7 dias ou já tem cupom.
+ */
+export const whatsPopup = () => `<dialog class="wpop" data-wpop aria-labelledby="wpop-title" aria-describedby="wpop-text">
+  <div class="wpop-card">
+    <button type="button" class="wpop-close" data-wpop-close aria-label="Fechar">${icon('close', 26)}</button>
+    <div class="wpop-step" data-wpop-form-step>
+      <p class="wpop-kicker">Primeira compra</p>
+      <h2 id="wpop-title">Ganhe 15% OFF na sua primeira compra</h2>
+      <p id="wpop-text">Deixe seu WhatsApp e o desconto é aplicado automaticamente.</p>
+      <form class="wpop-form" method="post" action="/leads/whatsapp" data-wpop-form novalidate>
+        <div class="lead-hp" aria-hidden="true"><label>Site <input name="site" tabindex="-1" autocomplete="off"></label></div>
+        <label class="wpop-field"><span>Seu WhatsApp</span><input name="whatsapp" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="16" placeholder="(11) 91234-5678" required></label>
+        <p class="wpop-msg" role="alert" data-wpop-msg></p>
+        <button class="button button--buy button--lg" type="submit">Quero meu desconto</button>
+        <p class="wpop-legal">Ao enviar, você aceita receber o cupom e ofertas da SportsChuteiras no WhatsApp. Saia quando quiser. <a href="/privacidade">Privacidade</a></p>
+      </form>
+    </div>
+    <div class="wpop-step" data-wpop-ok-step hidden>
+      <p class="wpop-ok-icon" aria-hidden="true">${icon('check', 34)}</p>
+      <h2 data-wpop-ok-title tabindex="-1">Cupom BEMVINDO15 aplicado ✅</h2>
+      <p data-wpop-ok-text>O desconto entra sozinho no carrinho.</p>
+      <button type="button" class="button button--primary button--lg" data-wpop-close>Continuar comprando</button>
+    </div>
+  </div>
+</dialog>`;
+
 export function siteFooter({ preview = false, cart = true, menu = null } = {}) {
   const m = menu?.departments?.length ? menu : staticMenu();
   const boots = m.departments.find((d) => d.key === 'chuteiras');
@@ -288,6 +334,7 @@ export function siteFooter({ preview = false, cart = true, menu = null } = {}) {
   const company = [site.company.legalName, site.company.cnpj ? 'CNPJ ' + site.company.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : null, site.company.address].filter(Boolean);
   const social = [site.social.instagram && ['Instagram', site.social.instagram], site.social.tiktok && ['TikTok', site.social.tiktok]].filter(Boolean);
   return `<footer class="foot">
+  ${preview ? '' : leadForm()}
   <div class="foot-band"><div class="wrap foot-band-inner">
     <p class="foot-slogan">O FUTEBOL COMEÇA<br><span>NOS SEUS PÉS.</span></p>
     <ul class="foot-trust">
@@ -350,6 +397,7 @@ ${minimal ? `<footer class="foot foot--minimal"><div class="wrap footnote"><span
 ${whatsappButton(whatsappContext)}
 ${cart?.drawer ? drawer : ''}
 <div class="toast" role="status" aria-live="polite" data-toast hidden></div>
+${minimal || preview ? '' : whatsPopup()}
 ${consentBanner()}
 ${scriptTags}</body></html>`;
 }

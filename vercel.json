@@ -11,5 +11,6 @@
       "maxDuration": 15
     }
   },
-  "rewrites": [{ "source": "/(.*)", "destination": "/api" }]
+  "rewrites": [{ "source": "/(.*)", "destination": "/api" }],
+  "crons": [{ "path": "/api/cron/tiktok-ads", "schedule": "0 9 * * *" }]
 }
