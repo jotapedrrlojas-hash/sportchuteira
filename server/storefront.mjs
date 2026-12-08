@@ -19,7 +19,7 @@ import { createImageProxy, imagePath } from './imagens.mjs';
 import { vitrineRepository, parseReviewForm, defaultHome, isLive } from './vitrine-data.mjs';
 import { createFunnel } from './funil.mjs';
 import { createLeads } from './leads.mjs';
-import { customersRepository, customerStrip, customerProof, customersPage } from './clientes-galeria.mjs';
+import { customersRepository, customerStrip, customerProof, customersPage, CUSTOMER_TEXTS } from './clientes-galeria.mjs';
 import { merchRepository, DEPARTMENTS, departmentLink, collectionLink, campaignLabel, campaignBadge } from './catalogo-comercial.mjs';
 
 const css = readFileSync(new URL('./assets/store.css', import.meta.url), 'utf8');
@@ -229,7 +229,7 @@ function homeSections(rendered, strip) {
   return rendered.map(([, html]) => html).join('');
 }
 
-function home({ settings, recent, bestSellers, offers, featured, heroPool = [], picks, reviews, ratings, promos, tags = {}, premium = [], gear = [], gearDepts = [], campaigns = [], shortcuts = {}, conversion = {}, customersStrip = '' }, base, ui = {}, { preview = false } = {}) {
+function home({ settings, recent, bestSellers, offers, featured, heroPool = [], picks, reviews, ratings, promos, tags = {}, premium = [], gear = [], gearDepts = [], campaigns = [], shortcuts = {}, conversion = {}, customersStrip = () => '' }, base, ui = {}, { preview = false } = {}) {
   const heroProducts = [...heroPool, ...featured, ...recent.products];
   const extra = { ratings, promos, tags };
   const hasCollection = (slug) => (ui.menu?.collections ?? []).some((c) => c.slug === slug);
@@ -240,9 +240,12 @@ function home({ settings, recent, bestSellers, offers, featured, heroPool = [], 
     beneficios: () => benefitsBar(),
     categorias: () => `<section class="wrap section cats-section" aria-labelledby="cats-title"><div class="sec-head"><div><p class="kicker">${esc(copy('categorias').kicker || 'Compre por modalidade')}</p>` +
       `<h2 id="cats-title" class="display">${copy('categorias').title ? displayTitle(copy('categorias').title) : 'ESCOLHA <span>SEU CAMPO.</span>'}</h2>${copy('categorias').text ? `<p class="sec-lede">${esc(copy('categorias').text)}</p>` : ''}</div><a class="link-arrow" href="/guia">Qual é o meu piso? ` + icon('arrow', 18) + '</a></div>' +
-      `<div class="categories categories--${Object.keys(shortcuts).length ? 'many' : 'four'}">${categoryTiles(picks, base, settings, shortcuts)}</div></section>`,
+      `<div class="rail" data-rail><button type="button" class="rail-btn rail-btn--prev" data-rail-step="-1" aria-label="Categorias anteriores" hidden>${icon('back', 20)}</button>` +
+      `<div class="categories categories--circles categories--${Object.keys(shortcuts).length ? 'many' : 'four'}" data-rail-track>${categoryTiles(picks, base, settings, shortcuts)}</div>` +
+      `<button type="button" class="rail-btn rail-btn--next" data-rail-step="1" aria-label="Próximas categorias" hidden>${icon('arrow', 20)}</button></div></section>`,
     destaques: () => shelf({ id: 'sel-title', ...txt('destaques', { kicker: 'Chuteiras em destaque', title: 'Chuteiras que merecem entrar em campo' }), href: departmentLink('chuteiras'), products: (featured.length ? featured : recent.products).slice(0, 8), base, ...extra }),
     premium: () => premiumShelf(premium, base, extra, copy('premium')),
+    clientes: () => customersStrip(copy('clientes')),
     'mais-vendidos': () => shelf({ id: 'mv-title', ...txt('mais-vendidos', { kicker: 'Os preferidos', title: 'Mais vendidos' }), href: hasCollection('mais-vendidos') ? collectionLink('mais-vendidos') : '/catalogo?ordem=mais-vendidos', products: bestSellers, base, ...extra }),
     novidades: () => shelf({ id: 'new-title', ...txt('novidades', { kicker: 'Acabaram de chegar', title: 'Novidades' }), href: hasCollection('novidades') ? collectionLink('novidades') : '/catalogo?ordem=recentes', products: recent.products.slice(0, 8), base, ...extra }),
     ofertas: () => shelf({ id: 'off-title', ...txt('ofertas', { kicker: 'Preço especial', title: 'Ofertas' }), href: '/catalogo?promocao=1', linkText: 'Ver ofertas', products: offers, base, ...extra }),
@@ -265,7 +268,7 @@ function home({ settings, recent, bestSellers, offers, featured, heroPool = [], 
     body: (preview ? '<p class="preview-flag">Pré-visualização do rascunho · não publicado</p>' : '') +
       hero(settings.banners, heroProducts, base) + '<!--lembrete-carrinho-->' +
       (conversion.countdown?.places.includes('home') ? countdownBlock(conversion.countdown) : '') +
-      homeSections(settings.sections.filter((s) => s.active).map((s) => [s.id, blocks[s.id]?.() ?? '']), customersStrip),
+      homeSections(settings.sections.filter((s) => s.active).map((s) => [s.id, blocks[s.id]?.() ?? ''])),
   });
 }
 
@@ -435,6 +438,7 @@ function buyForm(p, variants, ui) {
     `<p class="stock-note">${icon('check', 16)} ${options.length === variants.length ? (footwear ? 'Todas as numerações disponíveis' : 'Disponível') : `Disponível: ${esc([...new Set(options.map((v) => v.size))].join(', '))}`}</p></div>` +
     `<div class="buy-actions"><button class="button button--buy button--lg" name="destino" value="finalizar">Comprar agora ${icon('arrow')}</button>` +
     `<button class="button button--dark button--lg" name="destino" value="carrinho">${icon('bag')} Adicionar ao carrinho</button></div>` +
+    (whatsappLink() ? `<a class="button button--whats button--lg" href="${esc(whatsappLink(`Olá! Quero comprar o produto ${p.product_name}.`))}" target="_blank" rel="noopener" data-whats-buy data-whats-product="${esc(p.product_name)}" data-whats-link="${esc(route(p.slug))}">${icon('whatsapp')} Comprar pelo WhatsApp</a>` : '') +
     `<button type="button" class="link-button compare-toggle" data-compare="${esc(p.slug)}" data-compare-name="${esc(p.product_name)}" aria-pressed="false" hidden>${icon('swap', 16)} <span>Comparar com outros modelos</span></button></form>`;
 }
 
@@ -528,7 +532,13 @@ function colorSwatches(colors, current, base) {
     '</ul></div>';
 }
 
-function product(p, base, ui = {}, related = [], { reviews = null, promo = null, ratings = {}, promos = {}, tags = {}, topbar = null, campaigns = [], premium = false, attributes = [], conversion = { countdown: null, lowStock: null, message: null }, colors = null, customersBlock = '' } = {}) {
+/** Vantagens da loja (Painel → Página inicial → Vantagens), logo abaixo da compra. */
+function perksList(perks = []) {
+  if (!perks.length) return '';
+  return '<ul class="pdp-trust" aria-label="Vantagens da SportsChuteiras">' + perks.map((k) => `<li>${icon(k.icon, 20)}<span>${k.href ? `<a href="${esc(k.href)}">${esc(k.text)}</a>` : esc(k.text)}</span></li>`).join('') + '</ul>';
+}
+
+function product(p, base, ui = {}, related = [], { perks = [], reviews = null, promo = null, ratings = {}, promos = {}, tags = {}, topbar = null, campaigns = [], premium = false, attributes = [], conversion = { countdown: null, lowStock: null, message: null }, colors = null, customersBlock = '' } = {}) {
   const footwear = ui.footwear !== false;
   const variants = p.variants;
   const prices = variants.map((x) => x.sale ?? x.price);
@@ -547,7 +557,9 @@ function product(p, base, ui = {}, related = [], { reviews = null, promo = null,
   const ends = promo?.show_countdown && promo.ends_at ? new Date(promo.ends_at) : null;
   // Ancoragem honesta: preço original real do cadastro, preço atual, economia em reais e % arredondado para baixo.
   const priceBlock = `<div class="pdp-price${off ? ' is-sale' : ''}">${off ? `<p class="was"><span>De <del>${esc(brl(list))}</del></span><span class="badge badge--sale">−${off}%</span></p>` : ''}` +
+    `<div class="price-hero"><span class="price-flag">${off ? 'Oferta' : 'Melhor preço'}</span>` +
     `<p class="big-price">${lowest == null ? '' : (off ? '<small>por </small>' : prices.every((x) => x === prices[0]) ? '' : '<small>a partir de </small>') + esc(brl(lowest))}</p>` +
+    `<span class="price-hero-note">${cardPayments ? 'no Pix ou no cartão' : 'à vista no Pix'}</span></div>` +
     (off ? `<p class="save-line">${icon('tag', 16)} Você economiza <b>${esc(brl(savings(list, lowest)))}</b> (${off}% de desconto)</p>` : '') +
     `<p class="pay-line">${icon('pix', 16)} ${cardPayments ? `Pix ou ${icon('card', 16)} cartão de crédito, com aprovação automática` : 'Pagamento via Pix, com aprovação automática'}</p>${paymentBadges({ className: 'pay-badges--sm' })}` +
     (ends ? `<p class="promo-ends" data-ends="${esc(ends.toISOString())}">${icon('clock', 16)} ${esc(promo.name)}: termina em <b data-countdown>${esc(ends.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}</b></p>`
@@ -581,7 +593,7 @@ function product(p, base, ui = {}, related = [], { reviews = null, promo = null,
       (ui.buy ? buyForm(p, variants, ui)
         : `<p class="product-color">${availableSizes.length ? `Numerações disponíveis: <strong>${esc(availableSizes.join(', '))}</strong>` + (availableSizes.length < variants.length ? ` · Sem estoque: ${esc(variants.filter((v) => !v.available).map((v) => v.size).join(', '))}` : '') : 'Sem estoque no momento.'}</p>` +
           (whatsappLink() ? `<p class="notice">A compra online deste modelo ainda não está disponível. <a href="${esc(whatsappLink(`Olá! Tenho interesse no produto ${p.product_name}.`))}" target="_blank" rel="noopener">Fale com o atendimento</a> para consultar.</p>` : '<p class="notice">A compra online deste modelo ainda não está disponível.</p>')) +
-      customersBlock + deliveryBox() +
+      perksList(perks) + customersBlock + deliveryBox() +
       '<div class="pdp-details">' +
       `<details open><summary>Descrição</summary><div class="description">${desc ? `<p>${esc(desc)}</p>` : (footwear ? `<p>${esc(p.product_name)}${p.brand_name ? ' da ' + esc(p.brand_name) : ''}, chuteira de ${esc((p.category_name ?? 'futebol').toLowerCase())}${story ? ' indicada para ' + esc(story.surface.toLowerCase()) : ''}. Fotos reais do modelo e numeração do 32 ao 46 conforme o estoque.</p>` : `<p>${esc(p.product_name)}${p.brand_name ? ' da ' + esc(p.brand_name) : ''}. Fotos reais do produto; tamanhos e estoque conforme a disponibilidade mostrada acima.</p>`)}${story ? `<p>${esc(story.text)}</p>` : ''}</div></details>` +
       (specs.length ? `<details><summary>Características</summary><dl class="specs">${specs.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></details>` : '') +
@@ -823,12 +835,13 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
   // Galeria "Quem comprou, recebeu" (filtros por link: funciona sem JavaScript e é indexável).
   router.get('/clientes', async (q, r) => {
     const pick = (v) => (typeof v === 'string' && v.length <= 100 && slugPattern.test(v) ? v : '');
-    const all = await customers.all();
+    const [all, settings] = await Promise.all([customers.all(), homeSettings()]);
+    const texts = settings.sections.find((s) => s.id === 'clientes') ?? {};
     send(r, page({
-      title: 'Quem comprou, recebeu: fotos de clientes',
+      title: (texts.title || 'Quem comprou, recebeu').replace(/\s*\p{Extended_Pictographic}\s*/gu, ' ').trim() + ': fotos de clientes',
       description: 'Fotos e vídeos reais de clientes da SportsChuteiras com a chuteira em mãos, enviados de todo o Brasil.',
       active: 'clientes',
-      body: customersPage(all, base, { modalidade: pick(q.query.modalidade), produto: pick(q.query.produto), videoBase }),
+      body: customersPage(all, base, { modalidade: pick(q.query.modalidade), produto: pick(q.query.produto), videoBase, texts: { kicker: texts.kicker, title: texts.title, text: texts.text } }),
     }));
   });
 
@@ -888,7 +901,8 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
     }
     const all = [...recent.products, ...bestSellers, ...offers.products, ...featured, ...selection, ...premium, ...gear];
     const featuredCustomers = await customers.featured(12);
-    const customersStrip = featuredCustomers.length >= 1 ? customerStrip(featuredCustomers, base, { id: 'cv-home-title', title: 'Quem comprou, recebeu 📦', linkText: 'Ver todos', videoBase }) : '';
+    // Seção "clientes" da página inicial: textos do painel (vazio = padrão).
+    const customersStrip = (c) => (featuredCustomers.length ? customerStrip(featuredCustomers, base, { id: 'cv-home-title', kicker: c.kicker || CUSTOMER_TEXTS.kicker, title: c.title || CUSTOMER_TEXTS.title, lede: c.text || '', linkText: 'Ver todos', videoBase }) : '');
     send(res, home({ customersStrip, settings, recent, bestSellers, offers: offers.products.slice(0, 8), featured: selection, heroPool: featured, picks, reviews, premium, gear, gearDepts, campaigns, shortcuts, conversion: await exp.conversion(), ...(await extras(all)) }, base, uiNow(), options));
   }
   router.get('/', async (_, r) => renderHome(r, await homeSettings(), {}));
@@ -976,7 +990,7 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
       title: near.exact ? 'Clientes com este modelo' : `Clientes que compraram ${String(p.category_name ?? 'chuteiras').toLowerCase()}`,
       href: near.exact ? '/clientes?produto=' + encodeURIComponent(p.slug) : (p.category_slug ? '/clientes?modalidade=' + encodeURIComponent(p.category_slug) : '/clientes'), videoBase }) : '';
     return send(r, product(p, base, { ...uiNow(), footwear: footwearCategory(p.category_slug), sizeError: q.query.erro === 'numeracao', reviewOrder: order, reviewStars, reviewVerified, reviewSent: ['ok', 'verificada'].includes(q.query.avaliacao) ? q.query.avaliacao : '', stock, lowStock: conversion.lowStock },
-      related, { reviews, promo: promoMap[p.slug], ...(await extras(related)), premium: Boolean(members[p.slug]?.includes('premium')), campaigns: camps[p.slug] ?? [], attributes, conversion, colors, customersBlock }));
+      related, { reviews, promo: promoMap[p.slug], ...(await extras(related)), premium: Boolean(members[p.slug]?.includes('premium')), campaigns: camps[p.slug] ?? [], attributes, conversion, colors, customersBlock, perks: (await homeSettings()).perks }));
   });
 
   // Avaliação enviada pelo cliente: entra como pendente e só aparece depois da moderação no painel.
@@ -999,13 +1013,14 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
       const p = await repo.product(slug);
       if (!p) return notFound(r);
       const [reviews, promoMap] = await Promise.all([vitrine.reviews(slug), vitrine.promotions([slug])]);
-      return send(r, product(p, base, { ...uiNow(), footwear: footwearCategory(p.category_slug), reviewErrors: errors, reviewDraft: review }, [], { reviews, promo: promoMap[slug] }), 422);
+      return send(r, product(p, base, { ...uiNow(), footwear: footwearCategory(p.category_slug), reviewErrors: errors, reviewDraft: review }, [], { reviews, promo: promoMap[slug], perks: (await homeSettings()).perks }), 422);
     } catch (error) { next(error); }
   });
 
   if (checkout) router.use(checkout({ render: (res, options, status) => send(res, page(options), status), thumb: (row) => imageFor(row, base, { sizes: '120px' }),
     // Prova social do carrinho/finalização (migração 033): 3 miniaturas + pedidos entregues.
-    proof: async () => customerProof(await customers.featured(3), await customers.deliveredCount(), base) }).router);
+    proof: async () => customerProof(await customers.featured(3), await customers.deliveredCount(), base,
+      (await homeSettings()).sections.find((s) => s.id === 'clientes')?.checkout || '') }).router);
   router.use((error, _req, res, next) => {
     if (res.headersSent) return next(error);
     console.error('Catálogo indisponível.', /^[A-Z0-9_]{1,40}$/.test(error.code ?? '') ? error.code : 'SEM_CODIGO');

@@ -32,6 +32,7 @@ export const HOME_SECTIONS = [
   ['categorias', 'Compre por modalidade (categorias)'],
   ['destaques', 'Chuteiras em destaque'],
   ['premium', 'Chuteiras Premium'],
+  ['clientes', 'Quem comprou, recebeu (fotos de clientes)'],
   ['ofertas', 'Ofertas'],
   ['promocoes-especiais', 'Promoções especiais (brindes e descontos)'],
   ['mais-vendidos', 'Mais vendidos'],
@@ -77,7 +78,21 @@ export const defaultHome = () => ({
   sections: HOME_SECTIONS.map(([id]) => ({ id, active: true })),
   featured: [],
   promo_banners: [],
+  perks: defaultPerks(),
 });
+
+/** Ícones aceitos na lista de vantagens (página do produto). */
+export const PERK_ICONS = ['medal', 'box', 'truck', 'gift', 'bolt', 'shield', 'swap', 'check', 'pix', 'tag', 'star', 'clock', 'heart'];
+/** Vantagens padrão: confirmadas pela loja (preço, entregas, frete, brinde, pronta entrega, garantia e devolução). */
+export const defaultPerks = () => [
+  { icon: 'medal', text: 'Melhor preço do Brasil' },
+  { icon: 'box', text: 'Mais de 7.000 entregas realizadas' },
+  { icon: 'truck', text: 'Frete grátis para todo o Brasil' },
+  { icon: 'gift', text: 'Brinde em compras acima de R$ 199' },
+  { icon: 'bolt', text: 'Postagem imediata em itens de Pronta Entrega' },
+  { icon: 'shield', text: 'Garantia de 90 dias para defeitos de fabricação' },
+  { icon: 'swap', text: 'Devolução em até 7 dias', href: '/trocas-e-devolucoes' },
+];
 
 /** Normaliza o JSON salvo pelo painel (nada de HTML, links externos ou chaves de imagem estranhas). */
 export function normalizeHome(raw) {
@@ -114,7 +129,8 @@ export function normalizeHome(raw) {
     categories: cats,
     sections,
     featured: Array.isArray(raw.featured) ? [...new Set(raw.featured.map((s) => str(s, 100)).filter((s) => SLUG.test(s)))].slice(0, 12) : [],
-    promo_banners: Array.isArray(raw.promo_banners) ? raw.promo_banners.slice(0, 2).map((p) => ({
+    perks: Array.isArray(raw.perks) ? raw.perks.slice(0, 8).map((p) => ({ icon: PERK_ICONS.includes(p?.icon) ? p.icon : 'check', text: str(p?.text, 90), ...(p?.href ? { href: safeHref(p.href, '') } : {}) })).filter((p) => p.text) : d.perks,
+    promo_banners: Array.isArray(raw.promo_banners) ? raw.promo_banners.slice(0, 3).map((p) => ({
       active: bool(p?.active), name: str(p?.name, 60), starts_at: when(p?.starts_at), ends_at: when(p?.ends_at), title: str(p?.title, 60), text: str(p?.text, 140),
       label: str(p?.label, 32) || 'Ver produtos', href: safeHref(p?.href), image_key: imageKey(p?.image_key),
     })).filter((p) => p.title) : [],
@@ -123,7 +139,8 @@ export function normalizeHome(raw) {
 
 /** Textos opcionais de cada seção da home (vazio = texto padrão da loja). */
 function sectionCopy(s) {
-  const copy = { kicker: str(s?.kicker, 60), title: str(s?.title, 80), text: str(s?.text, 280) };
+  // checkout: só na seção "clientes" (frase da galeria no carrinho e na finalização).
+  const copy = { kicker: str(s?.kicker, 60), title: str(s?.title, 80), text: str(s?.text, 280), checkout: s?.id === 'clientes' ? str(s?.checkout, 120) : '' };
   return Object.fromEntries(Object.entries(copy).filter(([, v]) => v));
 }
 
