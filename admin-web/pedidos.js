@@ -1,6 +1,7 @@
 // Pedidos: lista com busca, filtro por situação e paginação; detalhes em painel lateral com itens, totais,
 // preparação e envio (sc_envio grava o histórico que o cliente vê no rastreio). Nada é inventado.
 import { esc, icon, brl, badge, badgePedido, pagamentoDoPedido, situacoesPedido, dataHora, cabecalho, tabelaViva, paginacao, painelLateral, carregando, confirmar, empty } from './ui.js';
+import { compradorDoPedido, contatoHtml } from './clientes.js';
 
 let filtro = { busca: '', estado: '' }, pagina = 0;
 const ESTADOS = [['', 'Todos'], ['awaiting_payment', 'Aguardando pagamento'], ['confirmed', 'A preparar'], ['preparing', 'Em preparação'], ['shipped', 'Enviados'], ['in_transit', 'Em trânsito'], ['delivered', 'Entregues'], ['cancelled', 'Cancelados'], ['refunded', 'Reembolsados']];
@@ -40,13 +41,15 @@ async function detalhe(p, ctx) {
   const d = painelLateral({ titulo: 'Pedido #' + p.numero, subtitulo: esc(dataHora(p.criado)) + ' · ' + badgePedido(p.status), largura: 'md' });
   d.corpo.innerHTML = '<div class="sk"></div><div class="sk"></div>';
   let info;
-  try { info = await ctx.rpc('detalhe_pedido', { numero: p.numero }); }
+  let comprador = null;
+  try { [info, comprador] = await Promise.all([ctx.rpc('detalhe_pedido', { numero: p.numero }), compradorDoPedido(ctx, p.numero)]); }
   catch (e) { d.corpo.innerHTML = empty({ icone: 'alert', titulo: 'Não foi possível carregar o pedido', texto: esc(e.message) }); return; }
   const [pagT, pagTom] = pagamentoDoPedido(p.status);
   const podeEnviar = ctx.pode('pedidos') && ['confirmed', 'preparing', 'shipped'].includes(p.status);
   d.corpo.innerHTML =
     `<section class="card"><div class="card-head"><h3>${icon('users', 18)} Cliente</h3></div><div class="card-body"><dl class="dl"><dt>Nome</dt><dd>${esc(p.cliente || 'Cliente sem cadastro')}</dd><dt>Pagamento</dt><dd>${badge(pagT, pagTom)}</dd><dt>Situação</dt><dd>${badgePedido(p.status)}</dd></dl>` +
-    '<p class="muted mt-1"><small>E-mail, telefone e endereço de entrega ficam protegidos no banco e não são expostos por esta consulta do painel.</small></p></div></section>' +
+    (comprador ? `<h4 class="mt-2">${icon('truck', 16)} Contato e endereço de entrega</h4>` + contatoHtml(comprador) + '<p class="muted mt-1"><small>Consulta registrada na Auditoria. O CPF continua criptografado.</small></p>'
+      : '<p class="muted mt-1"><small>E-mail, telefone e endereço aparecem aqui depois da migração 035 (perfis: administrador, gerente e atendimento).</small></p>') + '</div></section>' +
     `<section class="card"><div class="card-head"><h3>${icon('box', 18)} Produtos (${info.itens.length})</h3></div><div class="card-body"><div class="items">` +
     info.itens.map((v) => `<div class="item"><div><b>${esc(v.nome)}</b><small>BR ${esc(v.tamanho)} · ${esc(v.cor)} · <span class="mono">${esc(v.sku)}</span></small></div><div class="text-right"><b>${esc(brl(v.unitario * v.quantidade))}</b><small>${esc(v.quantidade)} × ${esc(brl(v.unitario))}</small></div></div>`).join('') +
     '</div></div></section>' +

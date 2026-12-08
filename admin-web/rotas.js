@@ -4,6 +4,7 @@ import { pedidos } from './pedidos.js';
 import { produtos, skus } from './produtos.js';
 import { banners } from './banners.js';
 import { clientesGaleria } from './clientes-galeria.js';
+import { clientes } from './clientes.js';
 import { homepage } from './homepage.js';
 import { avaliacoes } from './avaliacoes.js';
 import { cupons } from './cupons.js';
@@ -58,7 +59,7 @@ export const VIEWS = [
   { id: 'campanhas', titulo: 'Campanhas (UTM)', grupo: 'Marketing', icone: 'megaphone', termos: 'utm trafego meta ads facebook instagram tiktok anuncios link resultado', pode: perfil(...vitrinistas), render: campanhasUtm },
   { id: 'ferramentas', titulo: 'Ferramentas', grupo: 'Marketing', icone: 'tool', termos: 'link margem calculadora', pode: () => true, render: ferramentas },
 
-  { id: 'clientes', titulo: 'Clientes', grupo: 'Clientes', icone: 'users', pode: tem('clientes'), render: listaGestao('clientes') },
+  { id: 'clientes', titulo: 'Clientes', grupo: 'Clientes', icone: 'users', termos: 'clientes endereco telefone email whatsapp historico compras cep', pode: tem('clientes'), render: clientes },
   { id: 'entregas', titulo: 'Entregas', grupo: 'Clientes', icone: 'truck', termos: 'rastreio transportadora', pode: tem('entregas'), render: listaGestao('entregas') },
   { id: 'chamados', titulo: 'Atendimento', grupo: 'Clientes', icone: 'chat', termos: 'chamados suporte pos-venda', pode: tem('chamados'), render: listaGestao('chamados') },
 
