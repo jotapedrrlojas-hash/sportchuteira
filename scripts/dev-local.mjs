@@ -22,6 +22,8 @@ import { createStorefront } from '../server/storefront.mjs';
 import { createLojaCheckout } from '../server/loja-checkout.mjs';
 import { IMAGE_WIDTHS, imageKey } from '../server/imagens.mjs';
 import { integrationStatus, reportIntegrations } from '../server/integracoes.mjs';
+import { cpfKey } from '../server/cpf-cripto.mjs';
+import { createPainelRoutes } from '../server/painel-api.mjs';
 
 const root = new URL('../', import.meta.url);
 const PORT = Number(process.env.PORT) || 3030;
@@ -209,15 +211,19 @@ app.get('/local-media/*key', (req, res) => {
   res.type(tiposEnviados.get(key) || 'application/octet-stream').set('Cache-Control', 'no-store').send(enviados.get(key));
 });
 app.use('/local-supabase', api);
+// CPF (rota do painel) com chave aleatória deste processo: os CPFs locais somem ao reiniciar.
+const chaveCpfLocal = cpfKey({ CPF_ENCRYPTION_KEY: randomUUID() + randomUUID() });
+app.use(createPainelRoutes({ db, express, cpfKey: chaveCpfLocal,
+  auth: { getUser: async (tk) => (tk === 'local-' + adminId ? { data: { user: { id: adminId } } } : { error: new Error('sessão local inválida') }) } }));
 
 let loja;
 app.use(createStorefront({
   db, productMediaBaseUrl: 'https://fotos.local.invalid/produtos/', videoBaseUrl: ORIGIN + '/local-media/',
-  checkout: ({ render, thumb, proof }) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, render, thumb, proof })),
+  checkout: ({ render, thumb, proof }) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, render, thumb, proof, cpfKey: chaveCpfLocal })),
 }));
 
 // Status das integrações (tela Integrações do painel): ambiente local, sem gateway nem chaves.
-await reportIntegrations(db, integrationStatus({ env: { PRODUCT_MEDIA_BASE_URL: 'local' }, checkout: { error: 'ambiente local sem gateway de pagamento' }, stripe: {} }));
+await reportIntegrations(db, integrationStatus({ env: { PRODUCT_MEDIA_BASE_URL: 'local' }, checkout: { error: 'ambiente local sem gateway de pagamento' }, stripe: {}, cpf: chaveCpfLocal }));
 
 app.listen(PORT, '127.0.0.1', () => {
   console.log(`Loja local: ${ORIGIN}  ·  Painel local: ${ORIGIN}/admin (e-mail ${ADMIN_EMAIL})`);

@@ -53,13 +53,59 @@ export async function integracoes(box, ctx) {
       itens.filter((i) => i.grupo === 'Anúncios e medição' && !PIXELS.some(([id]) => id === i.id)).map((i) => linha(i.nome, i.estado, i.detalhe, i.valor)).join('') + '</ul>' +
       `<p class="mt-2"><a href="#/campanhas">${icon('megaphone', 16)} Ver resultados por campanha</a></p></div></section>` +
     '</div></div>' +
+    '<div class="mt-2" data-whatsapp></div>' +
     `<div class="notice mt-2">${icon('info', 18)}<div>Pagamentos, frete, rastreio e dados da empresa dependem de chaves secretas e são configurados nas variáveis de ambiente da Vercel. Depois de alterar uma variável, publique a loja de novo para o status atualizar aqui.</div></div>`;
 
+  confirmacaoWhatsapp(box.querySelector('[data-whatsapp]'), ctx);
   const f = box.querySelector('[data-pixels]');
   f.onsubmit = (e) => { e.preventDefault(); carregando(f.querySelector('.btn--primary'), async () => {
     const v = Object.fromEntries(new FormData(f));
     try { await call(ctx, 'salvar_pixels', { meta: v.meta ?? d.pixels.meta, tiktok: v.tiktok ?? d.pixels.tiktok, ga4: v.ga4 ?? d.pixels.ga4 }); ctx.aviso('Pixels salvos. A loja passa a usá-los em até 1 minuto.'); ctx.recarregar(); }
     catch (err) { ctx.falha(err); }
+  }); };
+}
+
+/* ================================================================== CONFIRMAÇÃO PELO WHATSAPP (migração 036) */
+// Texto sugerido para cadastrar na Meta (categoria Utilidade, idioma Português (BR)). As variáveis são fixas:
+// {{1}} primeiro nome, {{2}} número do pedido, {{3}} valor total.
+export const MODELO_SUGERIDO = 'Olá, {{1}}! Recebemos o pagamento do seu pedido #{{2}} no valor de {{3}}. ✅ Agora vamos separar e enviar sua chuteira. Você acompanha a entrega em sportschuteiras.com/rastrear-pedido. Obrigado por comprar na SportsChuteiras!';
+const ESTADO_ENVIO = { sent: ['Enviada', 'success'], failed: ['Falhou', 'danger'], skipped: ['Não enviada', 'neutral'], pending: ['Enviando', 'warning'] };
+const MOTIVO = {
+  meta_132001: 'Modelo não existe nesse idioma ou ainda não foi aprovado pela Meta.',
+  meta_132000: 'O modelo não tem exatamente 3 variáveis ({{1}}, {{2}} e {{3}}).',
+  meta_131026: 'O número do cliente não tem WhatsApp.',
+  meta_190: 'Token da Meta inválido ou expirado (troque na Vercel).',
+  telefone_invalido: 'Celular do pedido incompleto.',
+  sem_resposta: 'A Meta não respondeu a tempo.',
+};
+
+async function confirmacaoWhatsapp(alvo, ctx) {
+  if (!alvo || !['superadmin', 'store_admin', 'gerente'].includes(ctx.role)) return;
+  let w;
+  try { w = await ctx.request('/rest/v1/rpc/sc_whatsapp_confirmacao', { acao: 'ver', dados: {} }); }
+  catch { alvo.innerHTML = `<div class="notice notice--warning">${icon('alert', 18)}<div>Para ligar a confirmação de pagamento pelo WhatsApp, rode a migração <span class="mono">036_pedido_manual_whatsapp.sql</span> no SQL Editor do Supabase.</div></div>`; return; }
+  if (!ctx.ativo()) return;
+  const servidor = w.servidor?.estado === 'ligado';
+  alvo.innerHTML = `<section class="card"><div class="card-head"><div><h2>${icon('whatsapp', 18)} Confirmação de pagamento pelo WhatsApp</h2><p>Assim que o pagamento do pedido é confirmado no site, o cliente recebe uma mensagem automática no WhatsApp (API oficial da Meta). Pedidos manuais não recebem.</p></div>${badge(...(w.ligado && servidor ? ['Ligada', 'success'] : w.ligado ? ['Falta configurar', 'warning'] : ['Desligada', 'neutral']))}</div>` +
+    '<form class="card-body form" data-whats-form>' +
+    (servidor ? '' : `<div class="notice notice--warning">${icon('alert', 18)}<div><b>Falta conectar a conta da Meta.</b> ${esc(w.servidor?.detalhe || 'Cadastre WHATSAPP_CLOUD_TOKEN e WHATSAPP_PHONE_NUMBER_ID nas variáveis da Vercel e publique a loja de novo.')}</div></div>`) +
+    `<label class="check"><input type="checkbox" name="ligado"${w.ligado ? ' checked' : ''}> Enviar a confirmação automática</label>` +
+    '<div class="form-grid">' +
+    campo('Nome do modelo aprovado na Meta', `<input class="input mono" name="modelo" maxlength="512" placeholder="pagamento_confirmado" value="${esc(w.modelo)}" autocomplete="off">`, 'Exatamente como aparece no WhatsApp Manager (minúsculas e _).') +
+    campo('Idioma do modelo', `<input class="input mono" name="idioma" maxlength="6" value="${esc(w.idioma || 'pt_BR')}">`, 'Português (BR) = pt_BR.') + '</div>' +
+    `<details class="mt-1"><summary>Texto sugerido para criar o modelo na Meta</summary><p class="muted"><small>WhatsApp Manager → Modelos de mensagem → Criar modelo → categoria <b>Utilidade</b>, idioma <b>Português (BR)</b>. Cole o texto abaixo (as 3 variáveis precisam ficar nessa ordem) e aguarde a aprovação.</small></p><pre class="mono pre-wrap" data-modelo-texto>${esc(MODELO_SUGERIDO)}</pre><button type="button" class="btn btn--ghost btn--sm" data-copiar>${icon('copy', 15)} Copiar texto</button><p class="muted"><small>{{1}} = primeiro nome · {{2}} = número do pedido · {{3}} = valor total. Exemplo: “Olá, Ana! Recebemos o pagamento do seu pedido #1042 no valor de R$ 299,90…”.</small></p></details>` +
+    `<div class="row"><button class="btn btn--primary">${icon('check', 16)} Salvar</button></div></form>` +
+    (w.envios.length ? '<div class="card-body"><h3>Últimos envios</h3><ul class="integ-lista">' + w.envios.map((e) => { const [t, tom] = ESTADO_ENVIO[e.estado] || [e.estado, 'neutral']; return `<li class="integ"><span class="integ-nome"><b>Pedido #${esc(e.numero)}</b><small>${esc(dataHora(e.quando))}${e.motivo ? ' · ' + esc(MOTIVO[e.motivo] || e.motivo) : ''}</small></span>${badge(t, tom)}</li>`; }).join('') + '</ul></div>' : '') +
+    '</section>';
+  const copiar = alvo.querySelector('[data-copiar]');
+  if (copiar) copiar.onclick = () => navigator.clipboard?.writeText(MODELO_SUGERIDO).then(() => ctx.aviso('Texto copiado.'), () => ctx.falha(new Error('Não foi possível copiar. Selecione o texto e copie.')));
+  const f = alvo.querySelector('[data-whats-form]');
+  f.onsubmit = (e) => { e.preventDefault(); carregando(f.querySelector('.btn--primary'), async () => {
+    try {
+      await ctx.request('/rest/v1/rpc/sc_whatsapp_confirmacao', { acao: 'salvar', dados: { ligado: f.ligado.checked, modelo: f.modelo.value.trim(), idioma: f.idioma.value.trim() } });
+      ctx.aviso(f.ligado.checked ? (servidor ? 'Confirmação pelo WhatsApp ligada.' : 'Salvo. A mensagem começa a sair quando a conta da Meta estiver conectada na Vercel.') : 'Confirmação pelo WhatsApp desligada.');
+      confirmacaoWhatsapp(alvo, ctx);
+    } catch (err) { ctx.falha(err); }
   }); };
 }
 

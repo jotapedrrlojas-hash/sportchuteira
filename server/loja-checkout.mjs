@@ -10,7 +10,8 @@
  * - O pedido só vira "confirmado" com um snapshot do gateway obtido pela API (webhook ou
  *   consulta da página do pedido), decidido por decideVerifiedPixEvent. O corpo do webhook
  *   nunca é usado como prova.
- * - O CPF é enviado ao gateway e não é gravado no banco da loja.
+ * - O CPF é enviado ao gateway e gravado no banco só criptografado (CPF_ENCRYPTION_KEY, server/cpf-cripto.mjs).
+ *   Sem a chave, o CPF não é gravado e a compra segue normalmente.
  */
 import express from 'express';
 import { randomUUID } from 'node:crypto';
@@ -20,6 +21,7 @@ import { decideVerifiedPixEvent } from './pix-state.mjs';
 import { createParadiseClient } from './paradise.mjs';
 import { createOmegaPayClient } from './omegapay.mjs';
 import { createVizzionPayClient } from './vizzionpay.mjs';
+import { encryptCpf } from './cpf-cripto.mjs';
 
 class CheckoutPixError extends Error {
   constructor(code) { super('Pix: ' + code); this.code = code; }
@@ -175,7 +177,7 @@ const carrierNote = `<div class="carrier-note">${correiosMark}<p><strong>Frete g
  * @param o.webhookToken (compatibilidade) token do webhook da Paradise
  * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
  */
-export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null }) {
+export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null, cpfKey = null, onPaid = null }) {
   // Campanhas de brinde/desconto (migração 020). Sem ela, nenhum benefício e o fluxo é o mesmo de antes.
   const promo = merch ?? merchRepository(db, { log });
   const recordAttribution = attributionRecorder(db, { log });
@@ -259,7 +261,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
 
   /** Aplica um snapshot verificado do gateway (webhook ou consulta). */
   async function applyVerifiedCharge(charge, eventId) {
-    return inTransaction(db, async (tx) => {
+    let pago = null;
+    const result = await inTransaction(db, async (tx) => {
       const { rows: [row] } = await tx.query(
         `SELECT p.id AS payment_id, p.order_id, p.provider_charge_id, p.amount_cents, p.status AS payment_status, p.expires_at,
                 o.status AS order_status, o.total_cents
@@ -281,6 +284,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           [row.payment_id, decision.paymentStatus, decision.paidAt ?? null]);
         if (decision.orderStatus === 'confirmed') {
           await tx.query("UPDATE sports.orders SET status = 'confirmed' WHERE id = $1", [row.order_id]);
+          pago = row.order_id;
           await tx.query("INSERT INTO sports.order_history (order_id, status) VALUES ($1, 'confirmed')", [row.order_id]);
           // Estoque finito (se houver): a reserva vira baixa definitiva.
           const { rows: reservations } = await tx.query(
@@ -298,6 +302,9 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       if (decision.action === 'review') log('checkout.pix.revisao', decision.reason, row.order_id);
       return decision;
     });
+    // Confirmação pelo WhatsApp só depois de gravar: uma falha no envio nunca desfaz o pagamento.
+    if (pago && onPaid) await Promise.resolve().then(() => onPaid(pago)).catch(() => log('checkout.aviso_pago', 'SEM_CODIGO'));
+    return result;
   }
 
   /** Garante uma cobrança Pix pendente para o pedido (no máximo uma). */
@@ -653,9 +660,10 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         }
       }
       await db.query(
-        `INSERT INTO sports.order_private_details (order_id, buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, complement, neighborhood, city, state)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,nullif($8,''),$9,$10,$11) ON CONFLICT (order_id) DO NOTHING`,
-        [order.order_id, buyer.nome, buyer.email, buyer.telefone, buyer.cep, buyer.rua, buyer.numero, buyer.complemento, buyer.bairro, buyer.cidade, buyer.uf]);
+        `INSERT INTO sports.order_private_details (order_id, buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, complement, neighborhood, city, state, cpf_ciphertext)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,nullif($8,''),$9,$10,$11,$12) ON CONFLICT (order_id) DO NOTHING`,
+        [order.order_id, buyer.nome, buyer.email, buyer.telefone, buyer.cep, buyer.rua, buyer.numero, buyer.complemento, buyer.bairro, buyer.cidade, buyer.uf,
+          cpfKey ? encryptCpf(buyer.cpf, cpfKey) : null]);
       await saveCustomer(order.order_id);
       try {
         // Cartão: a sessão da Stripe é criada aqui, com o total final do pedido (itens, promoções, cupom e frete).
