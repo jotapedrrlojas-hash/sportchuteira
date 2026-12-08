@@ -89,7 +89,7 @@ export async function createServerApp(env = process.env) {
     else if (!stripe.webhookSecret) console.error('Stripe sem STRIPE_WEBHOOK_SECRET: pagamentos só serão confirmados quando o cliente abrir a página do pedido.');
     else app.use(createStripeWebhook({ stripe: stripe.stripe, secret: stripe.webhookSecret, client: card,
       onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId) }));
-    checkout = ({ render, thumb }) => (loja = createLojaCheckout({ db, ...settings, render, thumb, card }));
+    checkout = ({ render, thumb, proof }) => (loja = createLojaCheckout({ db, ...settings, render, thumb, proof, card }));
     const hooks = { vizzionpay: createVizzionPayWebhook, paradise: createParadiseWebhook, omegapay: createOmegaPayWebhook };
     for (const [name, g] of Object.entries(settings.gateways)) {
       app.use(hooks[name]({ client: g.client, token: g.webhookToken,

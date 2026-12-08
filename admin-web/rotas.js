@@ -3,6 +3,7 @@ import { dashboard, relatorios } from './dashboard.js';
 import { pedidos } from './pedidos.js';
 import { produtos, skus } from './produtos.js';
 import { banners } from './banners.js';
+import { clientesGaleria } from './clientes-galeria.js';
 import { homepage } from './homepage.js';
 import { avaliacoes } from './avaliacoes.js';
 import { cupons } from './cupons.js';
@@ -47,6 +48,7 @@ export const VIEWS = [
   { id: 'arquivos', titulo: 'Imagens do catálogo', grupo: 'Produtos e estoque', icone: 'image', termos: 'fotos', pode: tem('arquivos'), render: listaGestao('arquivos') },
 
   { id: 'banners', titulo: 'Banners', grupo: 'Aparência da loja', icone: 'banner', termos: 'carrossel hero campanha imagem promocional', pode: perfil(...vitrinistas), render: banners },
+  { id: 'clientes-receberam', titulo: 'Clientes que receberam', grupo: 'Aparência da loja', icone: 'image', termos: 'galeria fotos videos clientes entrega prova social quem comprou recebeu depoimento', pode: perfil(...vitrinistas), render: clientesGaleria },
   { id: 'home', titulo: 'Página inicial', grupo: 'Aparência da loja', icone: 'home', termos: 'vitrines secoes destaques editor home', pode: perfil(...vitrinistas), render: homepage },
   { id: 'colecoes', titulo: 'Menu, categorias e coleções', grupo: 'Aparência da loja', icone: 'layers', termos: 'premium colecao menu categoria bolas bolsas garrafas acessorios visibilidade', pode: perfil(...vitrinistas, 'estoque'), render: colecoes },
   { id: 'vitrine', titulo: 'Texto do banner (legado)', grupo: 'Aparência da loja', icone: 'text', termos: 'vitrine titulo', pode: tem('vitrine'), render: vitrineTexto },

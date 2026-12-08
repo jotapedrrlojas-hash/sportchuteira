@@ -175,7 +175,7 @@ const carrierNote = `<div class="carrier-note">${correiosMark}<p><strong>Frete g
  * @param o.webhookToken (compatibilidade) token do webhook da Paradise
  * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
  */
-export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null }) {
+export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null }) {
   // Campanhas de brinde/desconto (migração 020). Sem ela, nenhum benefício e o fluxo é o mesmo de antes.
   const promo = merch ?? merchRepository(db, { log });
   const recordAttribution = attributionRecorder(db, { log });
@@ -447,6 +447,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `<article class="cart-line cart-line--gift"><span class="cart-thumb" aria-hidden="true">${thumb({ storage_key: g.storage_key, alt_text: '' })}</span><div><p class="gift-flag">${icon('box', 14)} Brinde da promoção ${esc(g.campaign)}</p><strong>${esc(g.product_name)}</strong>` +
         `<p class="muted">${g.size ? 'Tamanho ' + esc(g.size) + ' · ' : ''}${esc(g.color ?? '')} · 1 unidade</p><p class="price"><b>Grátis</b></p></div>` +
         '<div class="cart-line-actions"><small class="muted">Incluído automaticamente enquanto a compra cumprir a condição.</small></div></article>').join('');
+      const social = items.length ? await proof().catch(() => '') : '';
       const body = !items.length
         ? `<section class="wrap block"><div class="empty">${icon('bag', 40)}<h1 class="page-title">Seu carrinho está vazio</h1><p>Escolha sua chuteira por tipo de campo, marca ou numeração.</p><p><a class="button button--primary button--lg" href="/catalogo">Ver chuteiras ${icon('arrow')}</a></p></div></section>`
         : '<section class="wrap block checkout-page">' + steps(0) +
@@ -464,7 +465,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
             `<form method="post" action="/carrinho/atualizar" class="remove-form"><input type="hidden" name="sku" value="${esc(i.sku)}"><input type="hidden" name="quantidade" value="0"><button class="link-button">Remover</button></form></div></article>`).join('') +
           giftCards + '</div>' + summary(items, subtotal, null, saved.coupon ?? null,
             savedNote + `<p class="checkout-actions"><a class="button button--buy button--lg" href="/finalizar">Finalizar compra ${icon('arrow')}</a></p>` +
-            '', benefits) + '</div></section>' +
+            social, benefits) + '</div></section>' +
           // Barra fixa do celular (ui.js mostra quando o botão do resumo sai da tela; sem JS fica oculta).
           `<div class="buybar cartbar" data-cartbar hidden><div class="wrap"><span><small data-cartbar-label>Total</small><b data-cartbar-total></b></span><a class="button button--buy" href="/finalizar">Finalizar compra ${icon('arrow')}</a></div></div>`;
       render(res, { title: 'Carrinho', description: 'Seu carrinho na SportsChuteiras.', body, robots: 'noindex' });
@@ -480,7 +481,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     return ms > Date.now() + 15_000 && ms <= Date.now() + 30 * 60_000 ? value : null;
   };
   const field = (name, label, b, extra = '') => `<label>${label}<input name="${name}" value="${esc(b?.[name] ?? '')}" ${extra}></label>`;
-  function checkoutForm(res, { items, subtotal, buyer = {}, errors = [], attempt, validity = freshValidity(), coupon = null, couponsOn = false, benefits = noBenefits(), couponHint = '' }) {
+  function checkoutForm(res, { items, subtotal, buyer = {}, errors = [], attempt, validity = freshValidity(), coupon = null, couponsOn = false, benefits = noBenefits(), couponHint = '', social = '' }) {
     const chosen = shipping.find((o) => o.id === buyer.frete) ?? shipping[0];
     const discount = (coupon?.discount ?? 0) + (benefits?.discount_cents ?? 0);
     render(res, {
@@ -519,7 +520,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `<label class="check"><input type="checkbox" name="aceite"${buyer.aceite ? ' checked' : ''} required><span>Li e aceito os <a href="/termos" target="_blank">Termos de Uso</a> e a <a href="/trocas-e-devolucoes" target="_blank">Política de Trocas</a>.</span></label>` +
         '<p class="muted">Seus dados são usados para entrega, emissão da cobrança e atendimento, conforme a <a href="/privacidade" target="_blank">Política de Privacidade</a>.</p>' +
         `<p class="pay-total">Total a pagar <strong data-checkout-total>${esc(brl(subtotal - discount + chosen.cents))}</strong></p>` +
-        `<button class="button button--primary button--lg">${icon('lock', 18)} ${card ? 'Finalizar pedido' : 'Gerar Pix e finalizar'}</button></form>` + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, '', benefits) + '</div></section>',
+        `<button class="button button--primary button--lg">${icon('lock', 18)} ${card ? 'Finalizar pedido' : 'Gerar Pix e finalizar'}</button></form>` + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, social, benefits) + '</div></section>',
     }, errors.length ? 422 : 200);
   }
   // "Aplicar" e "Remover" recarregam a tela sem criar pedido (formnovalidate: não exige o resto do formulário).
@@ -555,7 +556,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       const { items, subtotal, benefits } = await priced(parseCart(readCookie(req, CART)));
       if (!items.length) return res.redirect(303, '/carrinho');
       const saved = await savedCouponFor(req, res, subtotal - (benefits.discount_cents ?? 0));
-      checkoutForm(res, { items, subtotal, benefits, attempt: randomUUID(), couponsOn: await couponsReady(), coupon: saved.coupon ?? null, couponHint: saved.hint ?? '' });
+      checkoutForm(res, { items, subtotal, benefits, attempt: randomUUID(), couponsOn: await couponsReady(), coupon: saved.coupon ?? null, couponHint: saved.hint ?? '', social: await proof().catch(() => '') });
     } catch (error) { next(error); }
   });
 
@@ -655,6 +656,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `INSERT INTO sports.order_private_details (order_id, buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, complement, neighborhood, city, state)
          VALUES ($1,$2,$3,$4,$5,$6,$7,nullif($8,''),$9,$10,$11) ON CONFLICT (order_id) DO NOTHING`,
         [order.order_id, buyer.nome, buyer.email, buyer.telefone, buyer.cep, buyer.rua, buyer.numero, buyer.complemento, buyer.bairro, buyer.cidade, buyer.uf]);
+      await saveCustomer(order.order_id);
       try {
         // Cartão: a sessão da Stripe é criada aqui, com o total final do pedido (itens, promoções, cupom e frete).
         if (byCard) await ensureCard(order, buyer.email);
@@ -670,6 +672,22 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       res.redirect(303, '/pedido/' + order.order_id);
     } catch (error) { next(error); }
   });
+
+  // Cliente do painel (migração 034): cria ou atualiza o cadastro pelo e-mail do pedido e liga o pedido a ele.
+  // Sem a migração, não faz nada; uma falha aqui nunca impede a compra.
+  let customerFn = null; let customerFnAt = 0;
+  async function saveCustomer(orderId) {
+    try {
+      if (customerFn === null || (!customerFn && Date.now() - customerFnAt > 60_000)) {
+        customerFnAt = Date.now();
+        const { rows: [r] } = await db.query("SELECT to_regprocedure('sports.salvar_cliente_do_pedido(uuid)') IS NOT NULL AS ok");
+        customerFn = Boolean(r?.ok);
+      }
+      if (customerFn) await db.query('SELECT sports.salvar_cliente_do_pedido($1)', [orderId]);
+    } catch (error) {
+      log('checkout.cliente', /^[A-Z0-9_]{1,40}$/.test(error?.code ?? '') ? error.code : 'SEM_CODIGO');
+    }
+  }
 
   // VizzionPay e OmegaPay (mesma plataforma) bloqueiam consultas repetidas: só como reserva,
   // se o aviso não chegou em 2 min, e no máximo a cada 2 min.

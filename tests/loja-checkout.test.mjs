@@ -77,6 +77,7 @@ async function setup({ withParadise = true, withOmega = false, withVizzion = fal
   await db.exec(combined);
   await db.exec(combined); // pode rodar duas vezes
   await db.exec(await readFile(new URL('../db/migrations/015_cupons.sql', import.meta.url), 'utf8'));
+  await db.exec(await readFile(new URL('../db/migrations/034_clientes_dos_pedidos.sql', import.meta.url), 'utf8'));
   await db.exec(`
     INSERT INTO sports.categories (slug, name) VALUES ('campo', 'Campo');
     INSERT INTO sports.products (category_id, slug, name, published_at) SELECT id, 'campo-teste', 'Chuteira Teste', now() - interval '1 day' FROM sports.categories;
@@ -214,6 +215,9 @@ test('cart → checkout → Pix → verified payment confirms the order once', a
   const { rows: [details] } = await s.db.query('SELECT * FROM sports.order_private_details WHERE order_id = $1', [orderId]);
   assert.equal(details.buyer_phone, '11900000000');
   assert.equal(details.cpf_ciphertext, null, 'CPF is not stored');
+  // Cliente do painel (migração 034): criado pelo e-mail do pedido e ligado a ele, sem duplicar no duplo clique.
+  const { rows: clientes } = await s.db.query('SELECT c.full_name, c.email, c.phone, (SELECT count(*)::int FROM sports.orders o WHERE o.customer_id = c.id) pedidos FROM sports.customers c');
+  assert.deepEqual(clientes, [{ full_name: 'Cliente Teste', email: 'cliente@example.test', phone: '11900000000', pedidos: 1 }]);
 
   const page = await s.request(orderPath);
   assert.match(page.html, /Pague com Pix/);
