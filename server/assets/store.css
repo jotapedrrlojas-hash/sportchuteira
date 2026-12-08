@@ -1461,3 +1461,82 @@ body:has(.card-box) .whatsapp { display: none; }
   .zoom-stage img { height: 100%; max-height: 100dvh; }
 }
 .zoom-dialog:has(.is-zoomed) .zoom-hint { display: none; }
+.cv-strip .cv-lede { margin: 6px 0 0; max-width: 60ch; line-height: 1.5; color: rgb(255 255 255 / 72%); }
+
+/* ================================================================ Vitrine v3 (categorias em bolinhas, cards de coleção, vídeos em pé, vantagens) */
+/* Categorias em bolinhas: arrastar no celular, setas no computador. */
+.rail { position: relative; }
+.categories.categories--circles { display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-behavior: smooth; scrollbar-width: none; overscroll-behavior-x: contain; padding: 6px 2px 10px; margin-inline: -2px; }
+.categories--circles::-webkit-scrollbar { display: none; }
+.categories--circles .cat { flex: 0 0 112px; min-height: 0; align-items: center; text-align: center; border-radius: 0; overflow: visible; color: var(--ink); background: none; scroll-snap-align: start; box-shadow: none; }
+.categories--circles .cat::before, .categories--circles .cat::after, .categories--circles .cat-num, .categories--circles .cat-cta { display: none; }
+.categories--circles .cat:hover { transform: none; box-shadow: none; }
+.categories--circles .cat-media { flex: none; position: relative; width: 96px; aspect-ratio: 1; padding: 0; border-radius: 50%; background: #EDF0F4; display: grid; place-items: center; transition: transform .3s var(--ease), background .3s; }
+.categories--circles .cat-media { overflow: hidden; isolation: isolate; }
+.categories--circles .cat-media img:not(.cat-photo) { width: 100%; height: 100%; max-width: none; aspect-ratio: 1; padding: 8%; border-radius: 0; background: none; box-shadow: none; object-fit: contain; mix-blend-mode: multiply; }
+.categories--circles .cat-photo { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; z-index: 0; }
+.categories--circles .cat:hover .cat-media { transform: translateY(-4px); background: #E2E8F0; }
+.categories--circles .cat:hover .cat-media img { transform: scale(1.06); }
+.categories--circles .cat:focus-visible { outline: none; }
+.categories--circles .cat:focus-visible .cat-media { outline: 3px solid var(--blue); outline-offset: 3px; }
+.categories--circles .cat-body { padding: 10px 2px 0; gap: 2px; justify-items: center; }
+.categories--circles .cat-body b { order: -1; font: 700 .92rem/1.2 var(--font); text-transform: none; letter-spacing: 0; color: var(--ink); }
+.categories--circles .cat-body small { font-size: .72rem; line-height: 1.25; letter-spacing: 0; text-transform: none; color: var(--ink-soft); }
+.rail-btn { position: absolute; top: 54px; z-index: 2; width: 42px; height: 42px; margin-top: -21px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: var(--white); color: var(--ink); box-shadow: 0 8px 20px -10px rgb(16 18 20 / 40%); cursor: pointer; }
+.rail-btn:hover { background: var(--ink); color: var(--white); }
+.rail-btn:disabled { opacity: 0; pointer-events: none; }
+.rail-btn--prev { left: -14px; }
+.rail-btn--next { right: -14px; }
+.rail-btn:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+@media (min-width: 900px) {
+  .categories--circles .cat { flex-basis: 168px; }
+  .categories--circles .cat-media { width: 140px; }
+  .categories--circles .cat-body b { font-size: 1.05rem; }
+  .rail-btn { top: 76px; }
+}
+@media (hover: none), (max-width: 899px) { .rail-btn { display: none !important; } }
+
+/* Cards de coleção (até 3): foto inteira, título grande e botão contornado. No celular, arrasta para o lado. */
+.promos .promo { min-height: 340px; align-items: flex-end; }
+.promos .promo::after { background: linear-gradient(180deg, rgb(5 7 13 / 0%) 35%, rgb(5 7 13 / 82%) 100%); }
+.promos .promo-copy { padding: 28px; gap: 12px; }
+.promos .promo-copy b { text-transform: none; font-size: clamp(1.6rem, 2.6vw, 2.3rem); letter-spacing: -.02em; }
+.promos .promo-copy em { justify-self: start; margin: 0; padding: 12px 20px; border: 1.5px solid rgb(255 255 255 / 85%); border-radius: 10px; color: var(--white); font-size: .95rem; transition: background .2s, color .2s; }
+.promos .promo:hover .promo-copy em { background: var(--white); color: var(--ink); }
+.promos--3 { grid-template-columns: repeat(3, 1fr); }
+.promos--3 .promo { min-height: 460px; }
+@media (max-width: 899px) {
+  .promos.promos--2, .promos.promos--3 { display: flex; grid-template-columns: none; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; padding-bottom: 4px; }
+  .promos--2::-webkit-scrollbar, .promos--3::-webkit-scrollbar { display: none; }
+  .promos--2 .promo, .promos--3 .promo { flex: 0 0 82%; min-height: 380px; scroll-snap-align: start; }
+  .promos .promo-copy { padding: 20px; }
+}
+
+/* "Quem comprou, recebeu" na home: vídeos e fotos em pé (formato stories). */
+.cv-strip:not(.cv-strip--pdp) .cv-row { grid-auto-columns: minmax(150px, 44vw); }
+.cv-strip:not(.cv-strip--pdp) .cv-media { aspect-ratio: 9 / 16; border-radius: 14px; }
+@media (min-width: 900px) { .cv-strip:not(.cv-strip--pdp) .cv-row { grid-auto-columns: 240px; gap: 16px; } }
+
+/* Página do produto: preço atual em destaque. */
+.price-hero { position: relative; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 14px 0 4px; padding: 20px 16px 14px; border: 2px solid var(--navy); border-radius: 14px; background: var(--white); }
+.price-flag { position: absolute; top: -12px; left: 14px; padding: 3px 10px; border-radius: 6px; background: #FFD43B; color: var(--ink); font: 800 .7rem/1.4 var(--font); text-transform: uppercase; letter-spacing: .06em; }
+.price-hero .big-price { font-size: clamp(2.1rem, 7vw, 2.7rem); }
+.price-hero-note { font-size: .92rem; font-weight: 600; color: var(--ink-soft); }
+.pdp-price.is-sale .price-hero { border-color: var(--go-2); }
+.pdp-price.is-sale .price-flag { background: var(--go); }
+
+/* Comprar pelo WhatsApp. */
+.button--whats { --bg: #EAF8EF; --fg: #0F5132; --bd: #A7E3BD; width: 100%; justify-content: center; margin-top: 10px; font-weight: 700; }
+.button--whats:hover { --bg: #25D366; --fg: var(--ink); --bd: #25D366; }
+.button--whats svg { color: #128C4A; }
+.button--whats:hover svg { color: var(--ink); }
+
+/* Vantagens logo abaixo da compra. */
+.pdp-trust { list-style: none; display: grid; gap: 10px; margin: 18px 0; padding: 16px 18px; border-radius: 14px; background: var(--white); border: 1px solid var(--line); }
+.pdp-trust li { display: flex; align-items: center; gap: 12px; font-size: .95rem; font-weight: 600; color: var(--ink); line-height: 1.35; }
+.pdp-trust svg { flex: none; color: var(--navy); }
+.pdp-trust a { color: inherit; text-decoration-color: rgb(16 27 53 / 35%); text-underline-offset: 3px; }
+
+/* Correção: a galeria de clientes dentro da página do produto não pode alargar a coluna (estourava a largura no celular). */
+.product > *, .product-info > * { min-width: 0; }
+.product-info > .cv-strip { width: auto; max-width: 100%; margin-inline: 0; }

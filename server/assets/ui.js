@@ -919,4 +919,43 @@
       box.addEventListener('close', pauseAll);
     });
   })();
+
+  /* Faixas com setas (categorias em bolinhas): setas só quando há mais itens do que cabem. */
+  $$('[data-rail]').forEach(function (rail) {
+    var track = $('[data-rail-track]', rail);
+    var prev = $('[data-rail-step="-1"]', rail), next = $('[data-rail-step="1"]', rail);
+    if (!track || !prev || !next) return;
+    var update = function () {
+      var max = track.scrollWidth - track.clientWidth;
+      var show = max > 4;
+      prev.hidden = next.hidden = !show;
+      prev.disabled = track.scrollLeft <= 4;
+      next.disabled = track.scrollLeft >= max - 4;
+    };
+    [prev, next].forEach(function (b) {
+      b.addEventListener('click', function () { track.scrollBy({ left: Number(b.getAttribute('data-rail-step')) * Math.max(160, track.clientWidth * 0.8), behavior: 'smooth' }); });
+    });
+    track.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    update();
+  });
+
+  /* Comprar pelo WhatsApp: a mensagem leva o produto, a numeração escolhida, a quantidade e o link. */
+  $$('[data-whats-buy]').forEach(function (link) {
+    var form = link.closest('form');
+    if (!form) return;
+    var update = function () {
+      var picked = $('input[name="variante"]:checked', form);
+      var qty = form.elements.quantidade ? Number(form.elements.quantidade.value) || 1 : 1;
+      var size = picked ? picked.value.split('|') : null;
+      var text = 'Olá! Quero comprar o produto ' + link.getAttribute('data-whats-product') +
+        (size ? ', numeração ' + size[0] + (size[1] ? ' (' + size[1] + ')' : '') : '') + (qty > 1 ? ', ' + qty + ' unidades' : '') + '. ' + location.origin + link.getAttribute('data-whats-link');
+      try { var url = new URL(link.href); url.searchParams.set('text', text); link.href = url.toString(); } catch (e) { /* link inválido: mantém */ }
+    };
+    form.addEventListener('change', update);
+    form.addEventListener('input', update);
+    form.addEventListener('click', function (e) { if (e.target.closest('[data-step]')) setTimeout(update, 0); });
+    link.addEventListener('click', function () { update(); if (window.sportsTrack) window.sportsTrack('contact', { content_name: 'comprar_whatsapp' }); });
+    update();
+  });
 })();

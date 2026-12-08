@@ -78,6 +78,9 @@ const paths = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   card: '<rect x="2.5" y="5.5" width="19" height="13" rx="2.2"/><path d="M2.5 10h19M6 14.8h4"/>',
   bolt: '<path d="M13 2.8 5.5 13.2h6l-1 8 7.5-10.4h-6l1-8Z"/>',
+  medal: '<circle cx="12" cy="14.5" r="5.5"/><path d="m8.5 10.2-3-6.7h4.2l2.3 5m3.5 1.7 3-6.7h-4.2l-2.3 5"/><path d="m12 12 .9 1.8 2 .3-1.5 1.4.4 2-1.8-1-1.8 1 .4-2-1.5-1.4 2-.3L12 12Z"/>',
+  gift: '<rect x="3.5" y="8.5" width="17" height="4" rx="1"/><path d="M5 12.5v8h14v-8M12 8.5v12M12 8.5c-1.5-3.5-5.5-4.5-5.5-1.8C6.5 8.5 9.5 8.5 12 8.5Zm0 0c1.5-3.5 5.5-4.5 5.5-1.8 0 1.8-3 1.8-5.5 1.8Z"/>',
+  whatsapp: '<path d="M20.5 11.6a8.5 8.5 0 0 1-12.6 7.4L3.5 20.5l1.5-4.3a8.5 8.5 0 1 1 15.5-4.6Z"/><path d="M9 8.2c.3-.6.8-.6 1-.2l.8 1.8c.1.3 0 .6-.2.8l-.5.6c.6 1.3 1.6 2.3 2.9 2.9l.6-.5c.2-.2.5-.3.8-.2l1.8.8c.4.2.4.7-.2 1-1 .8-2.3.8-3.6.2a8.6 8.6 0 0 1-4-4c-.6-1.3-.6-2.6.2-3.6Z"/>',
   heart: '<path d="M12 20.2s-7.6-4.6-8.9-9.6C2.3 7.4 4.3 4.6 7.4 4.6c2 0 3.5 1.1 4.6 2.7 1.1-1.6 2.6-2.7 4.6-2.7 3.1 0 5.1 2.8 4.3 6-1.3 5-8.9 9.6-8.9 9.6Z"/>',
 };
 export const icon = (name, size = 20) => `<svg aria-hidden="true" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">` + (paths[name] ?? '') + '</svg>';

@@ -131,3 +131,33 @@ test('carrinho: prova social com número real arredondado para baixo', () => {
   assert.equal(mesAno('2026-03-01'), 'mar/2026');
   assert.equal(customerAlt({ cidade: 'Natal', uf: 'RN', produtos: [] }), 'Cliente de Natal/RN com sua compra da SportsChuteiras');
 });
+
+test('textos da galeria vêm do painel: seção da home, página /clientes e frase do carrinho', async (t) => {
+  const { db, rpc } = await setup(t);
+  await rpc('salvar', foto({ produtos: ['phantom'], status: 'publicado' }));
+  const { normalizeHome } = await import('../server/vitrine-data.mjs');
+  const h = normalizeHome({ sections: [
+    { id: 'destaques', active: true },
+    { id: 'clientes', active: true, kicker: 'Entregas reais', title: 'Chegou, jogou', text: 'Clientes de todo o Brasil.', checkout: 'Veja quem já recebeu a sua' },
+  ] });
+  assert.equal(h.sections.find((s) => s.id === 'clientes').checkout, 'Veja quem já recebeu a sua');
+  assert.equal(normalizeHome({ sections: [{ id: 'destaques', active: true, checkout: 'x' }] }).sections.find((s) => s.id === 'destaques').checkout, undefined);
+  await db.query('update sports.home_settings set published = $1::jsonb', [JSON.stringify(h)]);
+  const app = express().use(createStorefront({ db, productMediaBaseUrl: 'https://media.example.test/produtos/' }));
+  const server = app.listen(0); t.after(() => server.close());
+  const get = async (p) => (await fetch(`http://127.0.0.1:${server.address().port}${p}`)).text();
+  const home = await get('/');
+  assert.match(home, /<p class="kicker">Entregas reais<\/p><h2 id="cv-home-title" class="cv-title">Chegou, jogou<\/h2><p class="cv-lede">Clientes de todo o Brasil\.<\/p>/);
+  const page = await get('/clientes');
+  assert.match(page, /<title>Chegou, jogou: fotos de clientes/);
+  assert.match(page, /<p class="kicker">Entregas reais<\/p><h1 class="page-title">Chegou, jogou<\/h1><p class="lede">Clientes de todo o Brasil\.<\/p>/);
+  const base = new URL('https://media.example.test/produtos/');
+  assert.match(customerProof([{ tipo: 'foto', arquivo: 'clientes/a.webp', produtos: [] }], 47, base, 'Veja quem já recebeu a sua'), /Veja quem já recebeu a sua/);
+
+  // Seção desligada no painel: a faixa some da home.
+  h.sections.find((s) => s.id === 'clientes').active = false;
+  await db.query('update sports.home_settings set published = $1::jsonb', [JSON.stringify(h)]);
+  const app2 = express().use(createStorefront({ db, productMediaBaseUrl: 'https://media.example.test/produtos/' }));
+  const s2 = app2.listen(0); t.after(() => s2.close());
+  assert.doesNotMatch(await (await fetch(`http://127.0.0.1:${s2.address().port}/`)).text(), /cv-home-title/);
+});

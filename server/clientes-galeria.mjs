@@ -94,34 +94,38 @@ export function customerLightbox(items, base, { videoBase } = {}) {
 }
 
 /** Faixa horizontal (home e produto). */
-export function customerStrip(items, base, { id, kicker = '', title, href = '/clientes', linkText = 'Ver todos', className = '', videoBase = null }) {
+export function customerStrip(items, base, { id, kicker = '', title, lede = '', href = '/clientes', linkText = 'Ver todos', className = '', videoBase = null }) {
   if (!items.length) return '';
-  return `<section class="wrap section cv-strip ${className}" aria-labelledby="${id}" data-cv-gallery><div class="sec-head"><div>${kicker ? `<p class="kicker">${esc(kicker)}</p>` : ''}<h2 id="${id}" class="cv-title">${esc(title)}</h2></div>` +
+  return `<section class="wrap section cv-strip ${className}" aria-labelledby="${id}" data-cv-gallery><div class="sec-head"><div>${kicker ? `<p class="kicker">${esc(kicker)}</p>` : ''}<h2 id="${id}" class="cv-title">${esc(title)}</h2>${lede ? `<p class="cv-lede">${esc(lede)}</p>` : ''}</div>` +
     `<a class="link-arrow" href="${href}">${esc(linkText)} ${icon('arrow', 18)}</a></div>` +
     `<div class="cv-row">${items.map((i, n) => customerTile(i, base, n, { sizes: '(min-width: 900px) 220px, 42vw', videoBase })).join('')}</div>` + customerLightbox(items, base, { videoBase }) + '</section>';
 }
 
 /** Linha curta do carrinho/finalização: 3 miniaturas + pedidos entregues de verdade. */
-export function customerProof(items, delivered, base) {
+export function customerProof(items, delivered, base, custom = '') {
   const thumbs = items.slice(0, 3);
   if (!thumbs.length) return '';
   // "Mais de X" só com número real e arredondado para baixo (47 → "Mais de 40").
   const n = delivered > 10 ? Math.floor((delivered - 1) / 10) * 10 : 0;
-  const text = n >= 10 ? `Mais de ${n.toLocaleString('pt-BR')} pedidos entregues em todo o Brasil` : 'Veja clientes que já receberam em todo o Brasil';
+  const text = custom ? custom : n >= 10 ? `Mais de ${n.toLocaleString('pt-BR')} pedidos entregues em todo o Brasil` : 'Veja clientes que já receberam em todo o Brasil';
   return `<a class="cv-proof" href="/clientes" target="_blank" rel="noopener"><span class="cv-proof-thumbs" aria-hidden="true">` +
     thumbs.map((i) => imageFor({ storage_key: i.tipo === 'video' ? i.poster : i.arquivo, alt_text: '' }, base, { sizes: '40px' }).replace('<img ', '<img width="40" height="40" ')).join('') +
     `</span><span>${esc(text)} ${icon('arrow', 14)}</span></a>`;
 }
 
 /** Página /clientes: grade com filtro por modalidade e produto (funciona sem JavaScript: filtros por link/formulário). */
-export function customersPage(all, base, { modalidade = '', produto = '', videoBase = null } = {}) {
+/** Textos padrão da galeria (o painel troca em Página inicial → Textos das seções → Quem comprou, recebeu). */
+export const CUSTOMER_TEXTS = { kicker: 'Clientes SportsChuteiras', title: 'Quem comprou, recebeu 📦', text: 'Fotos e vídeos enviados por clientes com a compra em mãos, de vários cantos do Brasil.' };
+
+export function customersPage(all, base, { modalidade = '', produto = '', videoBase = null, texts = {} } = {}) {
+  const t = { ...CUSTOMER_TEXTS, ...Object.fromEntries(Object.entries(texts).filter(([, v]) => v)) };
   const cats = new Map(); const prods = new Map();
   for (const i of all) for (const p of i.produtos) { if (p.category) cats.set(p.category, p.category_name ?? p.category); prods.set(p.slug, p.name); }
   const items = all.filter((i) => (!modalidade || i.produtos.some((p) => p.category === modalidade)) && (!produto || i.produtos.some((p) => p.slug === produto)));
   const chip = (value, label) => `<a class="chip" href="/clientes${value ? '?modalidade=' + encodeURIComponent(value) : ''}"${value === modalidade ? ' aria-current="true"' : ''}>${esc(label)}</a>`;
   return '<section class="wrap block cv-page" data-cv-gallery>' +
-    '<header class="cv-hero"><p class="kicker">Clientes SportsChuteiras</p><h1 class="page-title">Quem comprou, recebeu 📦</h1>' +
-    '<p class="lede">Fotos e vídeos enviados por clientes com a compra em mãos, de vários cantos do Brasil.</p></header>' +
+    `<header class="cv-hero"><p class="kicker">${esc(t.kicker)}</p><h1 class="page-title">${esc(t.title)}</h1>` +
+    `<p class="lede">${esc(t.text)}</p></header>` +
     (all.length ? '<form class="cv-filters" method="get" action="/clientes" role="search">' +
       (cats.size ? `<nav class="chips" aria-label="Modalidade">${chip('', 'Todas')}${[...cats].sort((a, b) => a[1].localeCompare(b[1])).map(([k, v]) => chip(k, v)).join('')}</nav>` : '') +
       (prods.size > 1 ? `<label class="cv-product-filter"><span class="sr-only">Produto</span>${modalidade ? `<input type="hidden" name="modalidade" value="${esc(modalidade)}">` : ''}<select name="produto" data-autosubmit><option value="">Todos os produtos</option>` +

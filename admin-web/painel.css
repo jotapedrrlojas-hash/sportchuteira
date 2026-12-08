@@ -725,3 +725,7 @@ ol.pick-list { list-style: none; padding: 0; margin-inline: 0; }
 .cv-adm-previa img { max-width: 220px; max-height: 260px; border-radius: 10px; display: block; }
 .cv-adm-previa:empty { display: none; }
 .endereco { font-style: normal; line-height: 1.45; }
+/* Vantagens da página do produto (Página inicial) */
+.vantagem-edit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; align-items: center; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.vantagem-edit .input { grid-column: 1 / -1; grid-row: 2; }
+.vantagem-edit .select { width: 100%; }
