@@ -1,9 +1,9 @@
 -- 012 — Envio de pedidos à Rastrocode e fila de comunicações pós-venda.
--- Requer 001_base.sql. Não altera status de pedidos: o envio só passa a
+-- Requer 001_base.sql. Pode ser rodada de novo (IF NOT EXISTS): a 036 também cria notification_outbox. Não altera status de pedidos: o envio só passa a
 -- "shipped" por confirmação operacional real, nunca pela simples requisição.
 BEGIN;
 
-CREATE TABLE sports.shipping_dispatches (
+CREATE TABLE IF NOT EXISTS sports.shipping_dispatches (
   order_id uuid PRIMARY KEY REFERENCES sports.orders,
   provider text NOT NULL DEFAULT 'rastrocode' CHECK (provider = 'rastrocode'),
   -- pending: aguardando envio · sending: requisição em andamento
@@ -24,9 +24,9 @@ CREATE TABLE sports.shipping_dispatches (
   accepted_at timestamptz,
   CHECK (state <> 'accepted' OR accepted_at IS NOT NULL)
 );
-CREATE INDEX shipping_dispatch_due ON sports.shipping_dispatches(next_attempt_at) WHERE state IN ('pending','retry');
+CREATE INDEX IF NOT EXISTS shipping_dispatch_due ON sports.shipping_dispatches(next_attempt_at) WHERE state IN ('pending','retry');
 
-CREATE TABLE sports.notification_outbox (
+CREATE TABLE IF NOT EXISTS sports.notification_outbox (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   order_id uuid NOT NULL REFERENCES sports.orders,
   event text NOT NULL CHECK (event IN (
