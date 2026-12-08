@@ -32,7 +32,7 @@ const fakeFetch = (responses, calls = []) => async (url, options) => {
   return { ok: next.status < 300, status: next.status, json: async () => next.body ?? {} };
 };
 
-test('client is disabled without a key and sends the key only in the Authorization header', async () => {
+test('client is disabled without a key and sends the key only in the X-API-Key header', async () => {
   assert.equal(createRastrocodeClient({ apiKey: '' }), null);
   assert.throws(() => createRastrocodeClient({ apiKey: key, baseUrl: 'http://app.rastrocode.site' }), /HTTPS/);
   const calls = [];
@@ -40,7 +40,8 @@ test('client is disabled without a key and sends the key only in the Authorizati
   const result = await client.createOrder({ any: 'mapped' });
   assert.equal(result.outcome, 'accepted');
   assert.equal(calls[0].url, 'https://app.rastrocode.site/api/v1/orders');
-  assert.equal(calls[0].options.headers.Authorization, 'Bearer ' + key);
+  assert.equal(calls[0].options.headers['X-API-Key'], key);
+  assert.equal(calls[0].options.headers.Authorization, undefined, 'a RastroCode não aceita Bearer');
   assert.ok(!calls[0].options.body.includes(key));
 });
 

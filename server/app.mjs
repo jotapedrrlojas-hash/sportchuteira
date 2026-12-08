@@ -9,6 +9,8 @@ import { createParadiseWebhook } from './paradise.mjs';
 import { createOmegaPayWebhook } from './omegapay.mjs';
 import { stripeSettings, createStripeCardClient, createStripeWebhook } from './stripe-checkout.mjs';
 import { integrationStatus, reportIntegrations } from './integracoes.mjs';
+import { createRastrocodeClient } from './rastrocode.mjs';
+import { createRastrocodePainel } from './rastrocode-painel.mjs';
 
 /**
  * Proxy confiável para req.ip (limites de tentativas).
@@ -20,6 +22,13 @@ export function proxyTrust(env) {
   const cidrs = env.TRUST_PROXY_CIDRS?.split(',').map((v) => v.trim()).filter(Boolean);
   if (cidrs?.length) return cidrs;
   return env.VERCEL === '1' ? 1 : false;
+}
+
+/** Origens HTTPS (ou localhost) do painel autorizadas a chamar /api/painel/* (ADMIN_PANEL_ORIGIN, separadas por vírgula). */
+export function panelOrigins(env) {
+  return [env.APP_ORIGIN, ...(env.ADMIN_PANEL_ORIGIN ?? '').split(',')].map((v) => v?.trim()).filter((v) => {
+    try { const u = new URL(v); return u.origin === v && (u.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(u.hostname)); } catch { return false; }
+  });
 }
 
 /** Monta a aplicação da loja + painel sem abrir porta (usada por start.mjs e pela Vercel). */
@@ -99,6 +108,20 @@ export async function createServerApp(env = process.env) {
   // Status das integrações para o painel (só ligado/desligado e IDs públicos; nenhuma credencial).
   reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), schemaOk }))
     .catch(() => console.error('Não foi possível registrar o status das integrações.'));
+  // Aba "Rastreio (RastroCode)" do painel: a chave fica só aqui; o painel chama com o token da sessão.
+  let rastrocodeClient = null;
+  try {
+    rastrocodeClient = createRastrocodeClient({ apiKey: env.RASTROCODE_API_KEY?.trim(), baseUrl: env.RASTROCODE_API_BASE_URL || 'https://app.rastrocode.site' });
+  } catch (error) { console.error('RastroCode desligada:', error.message); }
+  app.use(createRastrocodePainel({
+    db, client: rastrocodeClient, allowedOrigins: panelOrigins(env),
+    verifyToken: async (token) => {
+      const { data, error } = await auth.getUser(token);
+      if (error) { if ([400, 401, 403].includes(error.status)) return null; throw new Error('Serviço de autenticação indisponível.'); }
+      return data?.user?.id ?? null;
+    },
+    log: (event, data) => console.log(event, JSON.stringify(data)),
+  }));
   app.use(createStorefront({ db, productMediaBaseUrl: env.PRODUCT_MEDIA_BASE_URL, checkout }));
   app.use(createAdminApp({ origin: APP_ORIGIN, auth: api, db, trustProxy: ingressCidrs }));
   return app;

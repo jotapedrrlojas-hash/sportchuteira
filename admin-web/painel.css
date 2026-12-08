@@ -322,7 +322,7 @@ dialog::backdrop { background: rgb(5 7 13 / 55%); backdrop-filter: blur(2px); }
 @media (max-width: 640px) { .drawer { border-radius: 0; } .drawer-body { padding: 18px; } .drawer-foot { margin: 0 -18px -18px; padding: 12px 18px; bottom: -18px; } .drawer-head { padding: 16px 18px; } }
 
 /* Abas internas */
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); overflow-x: auto; flex-shrink: 0; min-height: max-content; }
 .tabs button { height: 40px; padding: 0 14px; border: 0; background: none; border-bottom: 2px solid transparent; font: 600 14px var(--font); color: var(--muted); cursor: pointer; white-space: nowrap; margin-bottom: -1px; }
 .tabs button[aria-selected=true] { color: var(--blue); border-color: var(--blue); }
 
@@ -595,3 +595,8 @@ ol.pick-list { list-style: none; padding: 0; margin-inline: 0; }
 .foto-esq .i { transform: scaleX(-1); }
 [data-painel].is-busy { opacity: .6; pointer-events: none; }
 .small { font-size: 13px; }
+
+/* ------------------------------------------------------------ Rastreio (RastroCode) */
+.rc-status { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+.rc-status > div { display: flex; align-items: center; gap: 8px; }
+.rc-json { margin: 10px 0 0; padding: 12px; max-height: 260px; overflow: auto; background: var(--surface-2, #F5F7FA); border: 1px solid var(--border); border-radius: 10px; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; word-break: break-word; color: inherit; }

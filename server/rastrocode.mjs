@@ -1,13 +1,14 @@
 /**
  * Integração de servidor com a Rastrocode (criação de pedidos para logística/rastreio).
  *
- * Confirmado no painel do lojista: POST {base}/api/v1/orders ("cria um pedido na sua
- * operação"), GET {base}/api/v1/balance ("consulta o saldo atual de créditos"), autenticação
- * "Authorization: Bearer <chave>" e "Content-Type: application/json".
- * NÃO confirmado: o corpo JSON, a resposta, consulta/atualização de pedidos,
- * webhooks, limites e idempotência. A documentação exige login e não foi lida.
- * Por isso o corpo da requisição vem de um `mapOrder` fornecido depois que o
- * contrato for conferido; sem ele, nada é enviado e o pedido continua na fila.
+ * Contrato confirmado pela documentação da RastroCode (enviada pelo lojista em 08/12/2026):
+ *   POST {base}/api/v1/orders · cabeçalhos "X-API-Key: <chave>" e "Content-Type: application/json"
+ *   (NÃO usar Authorization Bearer). Corpo: transaction_id único, paid_at ISO-8601, customer
+ *   {name,email,phone,document}, address {street,number,complement,neighborhood,city,state,zipcode},
+ *   products [{name,quantity,price}] e total = soma de price × quantity. Ver mapRastrocodeOrder.
+ *   GET {base}/api/v1/balance: consulta de saldo (somente leitura).
+ * NÃO documentado: o formato da resposta, webhooks e limites. A resposta é guardada reduzida,
+ * sem interpretação.
  *
  * A chave existe só no servidor (RASTROCODE_API_KEY) e nunca é registrada em log.
  */
@@ -51,7 +52,7 @@ export function createRastrocodeClient({ apiKey, baseUrl = 'https://app.rastroco
       try {
         res = await fetchImpl(balanceEndpoint, {
           method: 'GET',
-          headers: { Authorization: 'Bearer ' + apiKey, Accept: 'application/json' },
+          headers: { 'X-API-Key': apiKey, Accept: 'application/json' },
           redirect: 'error',
           signal: AbortSignal.timeout(timeoutMs),
         });
@@ -74,7 +75,7 @@ export function createRastrocodeClient({ apiKey, baseUrl = 'https://app.rastroco
       try {
         res = await fetchImpl(endpoint, {
           method: 'POST',
-          headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
+          headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify(body),
           redirect: 'error',
           signal: AbortSignal.timeout(timeoutMs),
@@ -95,12 +96,12 @@ export function createRastrocodeClient({ apiKey, baseUrl = 'https://app.rastroco
 /** Repositório PostgreSQL (migration 012). Todas as transições são atômicas. */
 export function dispatchRepository(db) {
   return {
-    /** Enfileira apenas pedidos pagos e confirmados; repetir a chamada não duplica. */
+    /** Enfileira apenas pedidos pagos (a preparar, em preparação ou já postados); repetir a chamada não duplica. */
     async enqueue(orderId) {
       const { rows } = await db.query(`
         INSERT INTO sports.shipping_dispatches (order_id)
         SELECT o.id FROM sports.orders o
-        WHERE o.id = $1 AND o.status IN ('confirmed','preparing')
+        WHERE o.id = $1 AND o.status IN ('confirmed','preparing','shipped','in_transit')
           AND EXISTS (SELECT 1 FROM sports.payments p WHERE p.order_id = o.id AND p.status = 'paid')
         ON CONFLICT (order_id) DO NOTHING
         RETURNING order_id`, [orderId]);
@@ -127,10 +128,12 @@ export function dispatchRepository(db) {
       const { rows } = await db.query('SELECT state, attempts, last_error_code FROM sports.shipping_dispatches WHERE order_id = $1', [orderId]);
       return rows[0] ?? null;
     },
-    /** Carrega os dados do pedido necessários para o mapeamento (sem CPF). */
+    /** Carrega os dados do pedido necessários para o mapeamento (o CPF não é gravado na loja). */
     async orderForDispatch(orderId) {
       const { rows } = await db.query(`
-        SELECT o.id, o.order_number::text AS order_number, o.subtotal_cents, o.shipping_cents, o.discount_cents, o.total_cents,
+        SELECT o.id, o.order_number::text AS order_number, o.status,
+               (SELECT max(p.paid_at) FROM sports.payments p WHERE p.order_id = o.id AND p.status = 'paid') AS paid_at,
+               o.subtotal_cents, o.shipping_cents, o.discount_cents, o.total_cents,
                d.buyer_name, d.buyer_email, d.buyer_phone, d.postal_code, d.street, d.street_number, d.complement,
                d.neighborhood, d.city, d.state,
                COALESCE((SELECT json_agg(json_build_object('sku', i.sku_snapshot, 'name', i.product_snapshot, 'size', i.size_snapshot,
@@ -140,6 +143,126 @@ export function dispatchRepository(db) {
         WHERE o.id = $1`, [orderId]);
       return rows[0] ?? null;
     },
+    async orderIdByNumber(numero) {
+      const { rows } = await db.query('SELECT id FROM sports.orders WHERE order_number::text = $1', [String(numero)]);
+      return rows[0]?.id ?? null;
+    },
+    /** Pedidos pagos com a situação do envio à RastroCode (dados pessoais mínimos: nome e cidade). */
+    async list({ busca = '', situacao = '' } = {}) {
+      const { rows } = await db.query(`
+        SELECT o.order_number::text AS numero, o.status, o.created_at AS criado, o.total_cents AS centavos,
+               d.buyer_name AS cliente, d.city AS cidade, d.state AS uf,
+               s.tracking_code AS rastreio, s.carrier AS transportadora,
+               COALESCE(x.state, 'nao_enviado') AS envio, x.attempts AS tentativas, x.last_error_code AS erro,
+               x.accepted_at AS aceito_em, x.updated_at AS atualizado_em, x.provider_response AS resposta,
+               (SELECT count(*)::int FROM sports.order_items i WHERE i.order_id = o.id) AS itens
+        FROM sports.orders o
+        JOIN sports.order_private_details d ON d.order_id = o.id
+        LEFT JOIN sports.shipments s ON s.order_id = o.id
+        LEFT JOIN sports.shipping_dispatches x ON x.order_id = o.id
+        WHERE o.status IN ('confirmed','preparing','shipped','in_transit','delivered')
+          AND EXISTS (SELECT 1 FROM sports.payments p WHERE p.order_id = o.id AND p.status = 'paid')
+          AND ($1 = '' OR o.order_number::text = $1 OR d.buyer_name ILIKE '%' || $1 || '%' OR s.tracking_code ILIKE $1)
+          AND ($2 = '' OR COALESCE(x.state, 'nao_enviado') = $2)
+        ORDER BY o.created_at DESC LIMIT 100`, [busca, situacao]);
+      return rows;
+    },
+    /** Volta para a fila um envio recusado (dados corrigidos) ou incerto (conferido no painel da RastroCode). */
+    async requeue(orderId, fromStates, now) {
+      const { rows } = await db.query(`
+        UPDATE sports.shipping_dispatches SET state = 'pending', next_attempt_at = $3, last_error_code = NULL, updated_at = $3
+        WHERE order_id = $1 AND state = ANY($2::text[]) RETURNING order_id`, [orderId, fromStates, now]);
+      return rows.length === 1;
+    },
+  };
+}
+
+export class RastrocodeValidationError extends Error {
+  constructor(problemas) {
+    super('Dados do pedido incompletos para a RastroCode.');
+    this.code = 'INVALID';
+    this.problemas = problemas;
+  }
+}
+
+const onlyDigits = (v) => String(v ?? '').replace(/\D/g, '');
+const UFS = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
+
+function validCpf(d) {
+  if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+  for (const len of [9, 10]) {
+    let sum = 0;
+    for (let i = 0; i < len; i++) sum += Number(d[i]) * (len + 1 - i);
+    if (((sum * 10) % 11) % 10 !== Number(d[len])) return false;
+  }
+  return true;
+}
+function validCnpj(d) {
+  if (d.length !== 14 || /^(\d)\1{13}$/.test(d)) return false;
+  for (const len of [12, 13]) {
+    let sum = 0;
+    for (let i = 0; i < len; i++) sum += Number(d[i]) * [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2].slice(13 - len)[i];
+    const r = sum % 11;
+    if ((r < 2 ? 0 : 11 - r) !== Number(d[len])) return false;
+  }
+  return true;
+}
+/** CPF (11 dígitos) ou CNPJ (14 dígitos), com dígitos verificadores. */
+export const validDocument = (value) => { const d = onlyDigits(value); return validCpf(d) || validCnpj(d); };
+
+/** Data com o fuso de Brasília (UTC−03:00, sem horário de verão desde 2019), como no exemplo da documentação. */
+export function brasiliaIso(value) {
+  const t = new Date(value).getTime();
+  if (!Number.isFinite(t)) return null;
+  return new Date(t - 3 * 3600000).toISOString().slice(0, 19) + '-03:00';
+}
+
+const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+/**
+ * Monta o corpo de POST /api/v1/orders a partir do pedido gravado + CPF/CNPJ informado no painel
+ * (a loja não guarda CPF). Lança RastrocodeValidationError com a lista do que falta corrigir.
+ * total = soma de price × quantity dos produtos (regra da RastroCode); frete e desconto não entram.
+ */
+export function mapRastrocodeOrder(order, { document } = {}) {
+  const problemas = [];
+  const doc = onlyDigits(document);
+  if (!validDocument(doc)) problemas.push('Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido do cliente.');
+  let phone = onlyDigits(order.buyer_phone);
+  if ((phone.length === 12 || phone.length === 13) && phone.startsWith('55')) phone = phone.slice(2);
+  if (phone.length < 10 || phone.length > 11) problemas.push('Telefone do cliente sem DDD ou inválido.');
+  const zipcode = onlyDigits(order.postal_code);
+  if (zipcode.length !== 8) problemas.push('CEP do pedido não tem 8 dígitos.');
+  const state = text(order.state, 2).toUpperCase();
+  if (!UFS.includes(state)) problemas.push('UF do endereço inválida.');
+  const name = text(order.buyer_name, 120), email = text(order.buyer_email, 160).toLowerCase();
+  if (name.length < 2) problemas.push('Pedido sem nome do cliente.');
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) problemas.push('E-mail do cliente inválido.');
+  const address = {
+    street: text(order.street, 160), number: text(order.street_number, 20), complement: text(order.complement, 80),
+    neighborhood: text(order.neighborhood, 80), city: text(order.city, 80), state, zipcode,
+  };
+  if (!address.street || !address.number || !address.neighborhood || !address.city) problemas.push('Endereço de entrega incompleto (rua, número, bairro ou cidade).');
+  const paidAt = order.paid_at ? brasiliaIso(order.paid_at) : null;
+  if (!paidAt) problemas.push('Pedido sem pagamento confirmado.');
+  const items = Array.isArray(order.items) ? order.items : [];
+  if (!items.length) problemas.push('Pedido sem produtos.');
+  let totalCents = 0;
+  const products = items.map((i) => {
+    const quantity = Number(i.quantity), cents = Number(i.unit_price_cents);
+    if (!Number.isInteger(quantity) || quantity <= 0 || !Number.isInteger(cents) || cents <= 0) problemas.push('Produto com quantidade ou preço inválido.');
+    totalCents += quantity * cents;
+    const detalhe = [i.size ? 'nº ' + text(i.size, 20) : '', text(i.color, 40)].filter(Boolean).join(' · ');
+    return { name: text(i.name, 160) + (detalhe ? ' — ' + detalhe : ''), quantity, price: cents / 100 };
+  });
+  if (problemas.length) throw new RastrocodeValidationError([...new Set(problemas)]);
+  return {
+    transaction_id: 'SC-' + order.order_number,
+    paid_at: paidAt,
+    customer: { name, email, phone, document: doc },
+    address,
+    products,
+    total: totalCents / 100,
   };
 }
 
@@ -159,6 +282,7 @@ export function createDispatcher({ repo, client, mapOrder = pendingContractMappe
       body = mapOrder(order);
     } catch (error) {
       if (error instanceof RastrocodeContractPendingError) return { state: 'contract_pending' };
+      if (error instanceof RastrocodeValidationError) return { state: 'invalid', problemas: error.problemas };
       throw error;
     }
     const at = now();
@@ -176,6 +300,7 @@ export function createDispatcher({ repo, client, mapOrder = pendingContractMappe
     }
     // Log sem dados pessoais nem credenciais: apenas identificador interno e resultado.
     log('rastrocode.dispatch', { order: String(orderId).slice(0, 8), outcome: result.outcome, status: result.status });
-    return { state: result.outcome === 'retry' && claim.attempts < backoffMinutes.length ? 'retry' : (result.outcome === 'retry' ? 'needs_review' : result.outcome) };
+    const state = result.outcome === 'retry' && claim.attempts < backoffMinutes.length ? 'retry' : (result.outcome === 'retry' ? 'needs_review' : result.outcome);
+    return { state, status: result.status, code: result.code ?? null, response: result.response ?? null };
   };
 }

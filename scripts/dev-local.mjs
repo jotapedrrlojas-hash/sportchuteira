@@ -22,6 +22,8 @@ import { createStorefront } from '../server/storefront.mjs';
 import { createLojaCheckout } from '../server/loja-checkout.mjs';
 import { IMAGE_WIDTHS, imageKey } from '../server/imagens.mjs';
 import { integrationStatus, reportIntegrations } from '../server/integracoes.mjs';
+import { createRastrocodeClient } from '../server/rastrocode.mjs';
+import { createRastrocodePainel } from '../server/rastrocode-painel.mjs';
 
 const root = new URL('../', import.meta.url);
 const PORT = Number(process.env.PORT) || 3030;
@@ -105,8 +107,10 @@ app.get(['/admin', '/admin/'], async (_req, res) => {
     .replaceAll('https://www.sportschuteiras.com/', ORIGIN + '/');
   res.type('html').send(html);
 });
-app.get('/admin/conexao.js', (_req, res) => res.type('application/javascript').send(
-  `export const endpoint=${JSON.stringify(ORIGIN + '/local-supabase')};\nexport const loja=${JSON.stringify(ORIGIN)};\nexport const key="local";\n`));
+// Mesmo host em que o painel foi aberto (127.0.0.1 ou localhost), para o CSP connect-src 'self' aceitar.
+const localOrigin = (req) => (req.get('host') === `localhost:${PORT}` ? `http://localhost:${PORT}` : ORIGIN);
+app.get('/admin/conexao.js', (req, res) => res.type('application/javascript').send(
+  `export const endpoint=${JSON.stringify(localOrigin(req) + '/local-supabase')};\nexport const loja=${JSON.stringify(localOrigin(req))};\nexport const key="local";\n`));
 app.get('/admin/:file', async (req, res) => {
   if (!/^[a-z-]+\.(js|css)$/.test(req.params.file)) return res.status(404).end();
   try { res.type(req.params.file.endsWith('.css') ? 'text/css' : 'application/javascript').send(await readFile(new URL(req.params.file, adminDir), 'utf8')); }
@@ -154,6 +158,13 @@ app.post('/local-supabase/storage/v1/object/produtos/*name', express.raw({ type:
   res.json({ Key: 'produtos/' + key });
 });
 app.use('/local-supabase', api);
+
+// Aba Rastreio (RastroCode): sem RASTROCODE_API_KEY no ambiente, a tela mostra "Sem chave" e nada é enviado.
+app.use(createRastrocodePainel({
+  db, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`],
+  client: createRastrocodeClient({ apiKey: process.env.RASTROCODE_API_KEY?.trim(), baseUrl: process.env.RASTROCODE_API_BASE_URL || 'https://app.rastrocode.site' }),
+  verifyToken: async (token) => (token === 'local-' + adminId ? adminId : null),
+}));
 
 let loja;
 app.use(createStorefront({
