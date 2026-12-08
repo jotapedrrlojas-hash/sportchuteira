@@ -57,6 +57,13 @@ if (withSamples) {
   await db.query(`INSERT INTO sports.promotions (name, percent, starts_at, ends_at, category_slug, product_slugs, show_countdown)
     VALUES ('Exemplo local: semana do society', 15, now() - interval '1 hour', now() + interval '3 days', 'society', '{}', true)`);
   await db.query('SELECT sports.sync_promotions()');
+  // Migração 035 (exemplo local): cliente fictício com dois pedidos, para ver a tela Clientes e o endereço no pedido.
+  for (const [status, dias, cidade] of [['delivered', 12, 'Campinas'], ['confirmed', 1, 'Santos']]) {
+    const { rows: [o] } = await db.query(`INSERT INTO sports.orders (status, subtotal_cents, shipping_cents, created_at) VALUES ($1, 29990, 0, now() - make_interval(days => $2)) RETURNING id`, [status, dias]);
+    await db.query(`INSERT INTO sports.order_private_details (order_id, buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, complement, neighborhood, city, state)
+      VALUES ($1, 'Cliente Exemplo Local', 'cliente@example.test', '11912345678', '11010000', 'Rua de Exemplo', '100', 'Apto 1', 'Centro', $2, 'SP')`, [o.id, cidade]);
+    await db.query('SELECT sports.salvar_cliente_do_pedido($1)', [o.id]);
+  }
   // Migração 020 (exemplo local): 4 chuteiras na coleção Premium e uma regra "chuteira + brinde" com um brinde
   // fictício em rascunho (fora da vitrine), só para ver menu, faixa Premium, carrinho e pedido com brinde.
   await db.exec(`

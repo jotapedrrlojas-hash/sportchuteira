@@ -724,3 +724,4 @@ ol.pick-list { list-style: none; padding: 0; margin-inline: 0; }
 .cv-adm .acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .cv-adm-previa img { max-width: 220px; max-height: 260px; border-radius: 10px; display: block; }
 .cv-adm-previa:empty { display: none; }
+.endereco { font-style: normal; line-height: 1.45; }
