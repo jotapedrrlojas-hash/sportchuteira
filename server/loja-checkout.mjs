@@ -624,6 +624,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `INSERT INTO sports.order_private_details (order_id, buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, complement, neighborhood, city, state)
          VALUES ($1,$2,$3,$4,$5,$6,$7,nullif($8,''),$9,$10,$11) ON CONFLICT (order_id) DO NOTHING`,
         [order.order_id, buyer.nome, buyer.email, buyer.telefone, buyer.cep, buyer.rua, buyer.numero, buyer.complemento, buyer.bairro, buyer.cidade, buyer.uf]);
+      await saveCustomer(order.order_id);
       try {
         // Cartão: a sessão da Stripe é criada aqui, com o total final do pedido (itens, promoções, cupom e frete).
         if (byCard) await ensureCard(order, buyer.email);
@@ -637,6 +638,22 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       res.redirect(303, '/pedido/' + order.order_id);
     } catch (error) { next(error); }
   });
+
+  // Cliente do painel (migração 034): cria ou atualiza o cadastro pelo e-mail do pedido e liga o pedido a ele.
+  // Sem a migração, não faz nada; uma falha aqui nunca impede a compra.
+  let customerFn = null; let customerFnAt = 0;
+  async function saveCustomer(orderId) {
+    try {
+      if (customerFn === null || (!customerFn && Date.now() - customerFnAt > 60_000)) {
+        customerFnAt = Date.now();
+        const { rows: [r] } = await db.query("SELECT to_regprocedure('sports.salvar_cliente_do_pedido(uuid)') IS NOT NULL AS ok");
+        customerFn = Boolean(r?.ok);
+      }
+      if (customerFn) await db.query('SELECT sports.salvar_cliente_do_pedido($1)', [orderId]);
+    } catch (error) {
+      log('checkout.cliente', /^[A-Z0-9_]{1,40}$/.test(error?.code ?? '') ? error.code : 'SEM_CODIGO');
+    }
+  }
 
   // VizzionPay e OmegaPay (mesma plataforma) bloqueiam consultas repetidas: só como reserva,
   // se o aviso não chegou em 2 min, e no máximo a cada 2 min.
