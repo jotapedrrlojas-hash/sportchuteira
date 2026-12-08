@@ -3,6 +3,7 @@
 // Campanhas: links prontos para Meta Ads e TikTok Ads e resultado por campanha (visitas, pedidos pagos e receita).
 import { esc, icon, brl, num, badge, cabecalho, painelLateral, carregando, campo, dataHora, empty, confirmar } from './ui.js';
 import { escolherProdutos } from './seletor-produtos.js';
+import { resumoLeads } from './leads.js';
 
 const call = (ctx, acao, dados = {}) => ctx.request('/rest/v1/rpc/sc_marketing', { acao, dados });
 const semMigracao = `<div class="notice notice--warning">${icon('alert', 18)}<div>Rode a migração <span class="mono">023_marketing_integracoes.sql</span> no SQL Editor do Supabase para liberar esta tela.</div></div>`;
@@ -52,13 +53,59 @@ export async function integracoes(box, ctx) {
       itens.filter((i) => i.grupo === 'Anúncios e medição' && !PIXELS.some(([id]) => id === i.id)).map((i) => linha(i.nome, i.estado, i.detalhe, i.valor)).join('') + '</ul>' +
       `<p class="mt-2"><a href="#/campanhas">${icon('megaphone', 16)} Ver resultados por campanha</a></p></div></section>` +
     '</div></div>' +
+    '<div class="mt-2" data-whatsapp></div>' +
     `<div class="notice mt-2">${icon('info', 18)}<div>Pagamentos, frete, rastreio e dados da empresa dependem de chaves secretas e são configurados nas variáveis de ambiente da Vercel. Depois de alterar uma variável, publique a loja de novo para o status atualizar aqui.</div></div>`;
 
+  confirmacaoWhatsapp(box.querySelector('[data-whatsapp]'), ctx);
   const f = box.querySelector('[data-pixels]');
   f.onsubmit = (e) => { e.preventDefault(); carregando(f.querySelector('.btn--primary'), async () => {
     const v = Object.fromEntries(new FormData(f));
     try { await call(ctx, 'salvar_pixels', { meta: v.meta ?? d.pixels.meta, tiktok: v.tiktok ?? d.pixels.tiktok, ga4: v.ga4 ?? d.pixels.ga4 }); ctx.aviso('Pixels salvos. A loja passa a usá-los em até 1 minuto.'); ctx.recarregar(); }
     catch (err) { ctx.falha(err); }
+  }); };
+}
+
+/* ================================================================== CONFIRMAÇÃO PELO WHATSAPP (migração 036) */
+// Texto sugerido para cadastrar na Meta (categoria Utilidade, idioma Português (BR)). As variáveis são fixas:
+// {{1}} primeiro nome, {{2}} número do pedido, {{3}} valor total.
+export const MODELO_SUGERIDO = 'Olá, {{1}}! Recebemos o pagamento do seu pedido #{{2}} no valor de {{3}}. ✅ Agora vamos separar e enviar sua chuteira. Você acompanha a entrega em sportschuteiras.com/rastrear-pedido. Obrigado por comprar na SportsChuteiras!';
+const ESTADO_ENVIO = { sent: ['Enviada', 'success'], failed: ['Falhou', 'danger'], skipped: ['Não enviada', 'neutral'], pending: ['Enviando', 'warning'] };
+const MOTIVO = {
+  meta_132001: 'Modelo não existe nesse idioma ou ainda não foi aprovado pela Meta.',
+  meta_132000: 'O modelo não tem exatamente 3 variáveis ({{1}}, {{2}} e {{3}}).',
+  meta_131026: 'O número do cliente não tem WhatsApp.',
+  meta_190: 'Token da Meta inválido ou expirado (troque na Vercel).',
+  telefone_invalido: 'Celular do pedido incompleto.',
+  sem_resposta: 'A Meta não respondeu a tempo.',
+};
+
+async function confirmacaoWhatsapp(alvo, ctx) {
+  if (!alvo || !['superadmin', 'store_admin', 'gerente'].includes(ctx.role)) return;
+  let w;
+  try { w = await ctx.request('/rest/v1/rpc/sc_whatsapp_confirmacao', { acao: 'ver', dados: {} }); }
+  catch { alvo.innerHTML = `<div class="notice notice--warning">${icon('alert', 18)}<div>Para ligar a confirmação de pagamento pelo WhatsApp, rode a migração <span class="mono">036_pedido_manual_whatsapp.sql</span> no SQL Editor do Supabase.</div></div>`; return; }
+  if (!ctx.ativo()) return;
+  const servidor = w.servidor?.estado === 'ligado';
+  alvo.innerHTML = `<section class="card"><div class="card-head"><div><h2>${icon('whatsapp', 18)} Confirmação de pagamento pelo WhatsApp</h2><p>Assim que o pagamento do pedido é confirmado no site, o cliente recebe uma mensagem automática no WhatsApp (API oficial da Meta). Pedidos manuais não recebem.</p></div>${badge(...(w.ligado && servidor ? ['Ligada', 'success'] : w.ligado ? ['Falta configurar', 'warning'] : ['Desligada', 'neutral']))}</div>` +
+    '<form class="card-body form" data-whats-form>' +
+    (servidor ? '' : `<div class="notice notice--warning">${icon('alert', 18)}<div><b>Falta conectar a conta da Meta.</b> ${esc(w.servidor?.detalhe || 'Cadastre WHATSAPP_CLOUD_TOKEN e WHATSAPP_PHONE_NUMBER_ID nas variáveis da Vercel e publique a loja de novo.')}</div></div>`) +
+    `<label class="check"><input type="checkbox" name="ligado"${w.ligado ? ' checked' : ''}> Enviar a confirmação automática</label>` +
+    '<div class="form-grid">' +
+    campo('Nome do modelo aprovado na Meta', `<input class="input mono" name="modelo" maxlength="512" placeholder="pagamento_confirmado" value="${esc(w.modelo)}" autocomplete="off">`, 'Exatamente como aparece no WhatsApp Manager (minúsculas e _).') +
+    campo('Idioma do modelo', `<input class="input mono" name="idioma" maxlength="6" value="${esc(w.idioma || 'pt_BR')}">`, 'Português (BR) = pt_BR.') + '</div>' +
+    `<details class="mt-1"><summary>Texto sugerido para criar o modelo na Meta</summary><p class="muted"><small>WhatsApp Manager → Modelos de mensagem → Criar modelo → categoria <b>Utilidade</b>, idioma <b>Português (BR)</b>. Cole o texto abaixo (as 3 variáveis precisam ficar nessa ordem) e aguarde a aprovação.</small></p><pre class="mono pre-wrap" data-modelo-texto>${esc(MODELO_SUGERIDO)}</pre><button type="button" class="btn btn--ghost btn--sm" data-copiar>${icon('copy', 15)} Copiar texto</button><p class="muted"><small>{{1}} = primeiro nome · {{2}} = número do pedido · {{3}} = valor total. Exemplo: “Olá, Ana! Recebemos o pagamento do seu pedido #1042 no valor de R$ 299,90…”.</small></p></details>` +
+    `<div class="row"><button class="btn btn--primary">${icon('check', 16)} Salvar</button></div></form>` +
+    (w.envios.length ? '<div class="card-body"><h3>Últimos envios</h3><ul class="integ-lista">' + w.envios.map((e) => { const [t, tom] = ESTADO_ENVIO[e.estado] || [e.estado, 'neutral']; return `<li class="integ"><span class="integ-nome"><b>Pedido #${esc(e.numero)}</b><small>${esc(dataHora(e.quando))}${e.motivo ? ' · ' + esc(MOTIVO[e.motivo] || e.motivo) : ''}</small></span>${badge(t, tom)}</li>`; }).join('') + '</ul></div>' : '') +
+    '</section>';
+  const copiar = alvo.querySelector('[data-copiar]');
+  if (copiar) copiar.onclick = () => navigator.clipboard?.writeText(MODELO_SUGERIDO).then(() => ctx.aviso('Texto copiado.'), () => ctx.falha(new Error('Não foi possível copiar. Selecione o texto e copie.')));
+  const f = alvo.querySelector('[data-whats-form]');
+  f.onsubmit = (e) => { e.preventDefault(); carregando(f.querySelector('.btn--primary'), async () => {
+    try {
+      await ctx.request('/rest/v1/rpc/sc_whatsapp_confirmacao', { acao: 'salvar', dados: { ligado: f.ligado.checked, modelo: f.modelo.value.trim(), idioma: f.idioma.value.trim() } });
+      ctx.aviso(f.ligado.checked ? (servidor ? 'Confirmação pelo WhatsApp ligada.' : 'Salvo. A mensagem começa a sair quando a conta da Meta estiver conectada na Vercel.') : 'Confirmação pelo WhatsApp desligada.');
+      confirmacaoWhatsapp(alvo, ctx);
+    } catch (err) { ctx.falha(err); }
   }); };
 }
 
@@ -168,41 +215,108 @@ function novaCampanha(ctx, aoCriar) {
   }); };
 }
 
-let periodo = 30;
+let periodo = 30, filtroPlat = '';
+const FILTROS = [['', 'Todas'], ['tiktok', 'TikTok Ads'], ['meta', 'Meta Ads'], ['google', 'Google'], ['outras', 'Outras']];
+const pctN = (a, b) => (b ? (Math.round((a * 1000) / b) / 10).toLocaleString('pt-BR') + '%' : '—');
+const roas = (receita, gasto) => (gasto ? (Math.round((receita / gasto) * 100) / 100).toLocaleString('pt-BR') + '×' : '—');
+
+/* ------------------------------------------------------------------ TikTok Ads (migração 031, sc_ads) */
+const STATUS_TT = { ENABLE: ['Ativa', 'success'], DISABLE: ['Pausada', 'neutral'], DELETE: ['Excluída', 'neutral'] };
+function secaoTikTok(ads, ctx) {
+  if (!ads) return `<section class="card mt-2"><div class="card-head"><div><h2>${icon('chart', 18)} TikTok Ads: dados da conta de anúncios</h2></div></div><div class="card-body">${semMigracaoAds}</div></section>`;
+  const sync = ads.sincronizacao, lista = ads.campanhas;
+  if (!sync && !lista.length) {
+    return `<section class="card mt-2 tt-conectar"><div class="card-head"><div><h2>${icon('chart', 18)} Conecte o TikTok Ads para ver investimento, cliques e retorno</h2>` +
+      '<p>Com a conexão, o painel mostra o gasto real de cada campanha ao lado das vendas e leads que ela trouxe para a loja (ROAS e custo por venda).</p></div></div><div class="card-body">' +
+      '<ol class="passos"><li>Em <b>TikTok for Business Developers</b> (business-api.tiktok.com/portal), crie um app com acesso à <b>Marketing API</b> e permissão de leitura de <b>relatórios</b> e <b>campanhas</b>.</li>' +
+      '<li>Autorize o app na sua conta de anúncios e gere o <b>Access Token</b> de longo prazo.</li>' +
+      '<li>Copie o <b>ID da conta de anúncios</b> (Advertiser ID, só números), que aparece no topo do TikTok Ads Manager.</li>' +
+      '<li>Na Vercel, projeto da loja → Settings → Environment Variables, cadastre <span class="mono">TIKTOK_ADS_ACCESS_TOKEN</span>, <span class="mono">TIKTOK_ADS_ADVERTISER_ID</span> e <span class="mono">CRON_SECRET</span> (texto aleatório de 32+ caracteres, para a atualização diária) e faça o redeploy.</li>' +
+      '<li>Volte aqui e clique em <b>Atualizar agora</b>.</li></ol>' +
+      `<p class="muted small">Nunca cole o token no chat ou no painel: ele fica só na Vercel. <a href="#/integracoes">Ver status em Integrações</a>.</p>` +
+      `<div class="row"><button type="button" class="btn btn--secondary" data-tt-sync>${icon('refresh', 16)} Atualizar agora</button></div></div></section>`;
+  }
+  const t = lista.reduce((a, c) => ({ gasto: a.gasto + Number(c.gasto_centavos), impr: a.impr + Number(c.impressoes), cliques: a.cliques + Number(c.cliques),
+    conv: a.conv + Number(c.conversoes), visitas: a.visitas + c.visitas, leads: a.leads + c.leads, pagos: a.pagos + c.pagos, receita: a.receita + Number(c.receita_centavos) }),
+  { gasto: 0, impr: 0, cliques: 0, conv: 0, visitas: 0, leads: 0, pagos: 0, receita: 0 });
+  const k = (titulo, valor, nota, tom = '') => `<article class="kpi${tom ? ' kpi--' + tom : ''}"><span class="kpi-top">${esc(titulo)}</span><strong>${esc(valor)}</strong><small class="muted">${nota}</small></article>`;
+  const opcoes = (c) => '<option value="">Sem vínculo</option>' + ads.painel.map((p) => `<option value="${p.id}"${p.utm_campaign === c.utm_campaign ? ' selected' : ''}>${esc(p.nome)} (${esc(p.utm_campaign)})</option>`).join('');
+  const linha = (c) => { const [st, tom] = STATUS_TT[c.status] || [c.status || '—', 'neutral']; return `<tr>
+    <td class="cell-first"><b>${esc(c.nome || 'Campanha ' + c.id)}</b> ${badge(st, tom)}<br><small class="muted mono">${esc(c.id)}</small></td>
+    <td class="num strong">${esc(brl(c.gasto_centavos))}</td><td class="num">${num(c.impressoes)}</td><td class="num">${num(c.cliques)}</td>
+    <td class="num">${pctN(Number(c.cliques), Number(c.impressoes))}</td><td class="num">${Number(c.cliques) ? esc(brl(Math.round(c.gasto_centavos / c.cliques))) : '—'}</td>
+    <td class="num">${num(c.conversoes)}</td><td class="num">${num(c.visitas)}</td><td class="num">${num(c.leads)}</td><td class="num">${num(c.pagos)}</td>
+    <td class="num strong">${esc(brl(c.receita_centavos))}</td><td class="num">${roas(Number(c.receita_centavos), Number(c.gasto_centavos))}</td>
+    <td>${ads.painel.length ? `<select class="select select--sm" data-vincular="${esc(c.id)}" aria-label="Campanha do painel ligada a ${esc(c.nome || c.id)}">${opcoes(c)}</select>` : '<small class="muted">Crie a campanha TikTok no painel</small>'}</td></tr>`; };
+  return `<section class="card mt-2"><div class="card-head"><div><h2>${icon('chart', 18)} TikTok Ads: dados reais da conta de anúncios</h2>` +
+    `<p>Gasto, impressões, cliques e conversões vêm da API oficial do TikTok; visitas, leads, pedidos pagos e receita vêm da loja (último clique em até 30 dias). ` +
+    (sync ? `Última atualização: <b>${esc(dataHora(sync.sincronizado_em))}</b>${sync.ok ? '' : ' — ' + badge('Falhou', 'danger') + ' ' + esc(sync.mensagem || '')}.` : '') + '</p></div>' +
+    `<button type="button" class="btn btn--secondary btn--sm" data-tt-sync>${icon('refresh', 14)} Atualizar agora</button></div>` +
+    `<div class="card-body"><section class="kpis">` +
+      k('Investimento', brl(t.gasto), 'gasto no TikTok no período') +
+      k('Cliques', num(t.cliques), pctN(t.cliques, t.impr) + ' de CTR · ' + num(t.impr) + ' impressões') +
+      k('Custo por clique', t.cliques ? brl(Math.round(t.gasto / t.cliques)) : '—', 'gasto ÷ cliques') +
+      k('Vendas na loja', num(t.pagos), (t.pagos ? brl(Math.round(t.gasto / t.pagos)) : '—') + ' de custo por venda', t.pagos ? 'green' : '') +
+      k('Receita', brl(t.receita), 'ROAS ' + roas(t.receita, t.gasto) + ' (receita ÷ gasto)', t.receita > t.gasto ? 'green' : t.gasto ? 'amber' : '') +
+      k('Leads', num(t.leads), (t.leads ? brl(Math.round(t.gasto / t.leads)) : '—') + ' por lead') + '</section></div>' +
+    (lista.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Campanha no TikTok</th><th class="num">Gasto</th><th class="num">Impressões</th><th class="num">Cliques</th><th class="num">CTR</th><th class="num">CPC</th><th class="num" title="Conversões contadas pelo pixel do TikTok">Conv. TikTok</th><th class="num">Visitas</th><th class="num">Leads</th><th class="num">Pagos</th><th class="num">Receita</th><th class="num">ROAS</th><th>Campanha do painel</th></tr></thead><tbody>${lista.map(linha).join('')}</tbody></table></div>`
+      : `<div class="card-body">${empty({ icone: 'chart', titulo: 'Nenhum gasto no período', texto: 'Quando as campanhas do TikTok veicularem, os números aparecem aqui depois da próxima atualização.' })}</div>`) +
+    '<div class="card-body"><p class="muted small">Valores na moeda da conta de anúncios. Para ligar as vendas da loja a uma campanha do TikTok, use o link gerado em “Nova campanha” (plataforma TikTok Ads) nos anúncios dela; se o nome da campanha no TikTok for igual ao identificador, o vínculo é automático; se não, escolha na última coluna.</p></div></section>';
+}
+const semMigracaoAds = `<div class="notice notice--warning">${icon('alert', 18)}<div>Rode a migração <span class="mono">031_leads_tiktok_ads.sql</span> no SQL Editor do Supabase para ver as métricas do TikTok Ads e os leads por campanha.</div></div>`;
+
 export async function campanhasUtm(box, ctx) {
-  let d;
-  try { d = await call(ctx, 'campanhas', { dias: periodo }); } catch (err) {
+  let d, ads, ld;
+  try {
+    [d, ads, ld] = await Promise.all([call(ctx, 'campanhas', { dias: periodo }),
+      ctx.request('/rest/v1/rpc/sc_ads', { acao: 'tiktok', dados: { dias: periodo } }).catch(() => null), resumoLeads(ctx, periodo)]);
+  } catch (err) {
     if (!ctx.ativo()) return;
     box.innerHTML = cabecalho('Campanhas (UTM)', 'Links de anúncio e resultado por campanha.') + semMigracao;
     return;
   }
   if (!ctx.ativo()) return;
-  const lista = d.campanhas, ativas = lista.filter((c) => c.ativa);
-  const tot = ativas.reduce((a, c) => ({ visitas: a.visitas + c.visitas, pagos: a.pagos + c.pagos, receita: a.receita + Number(c.receita_centavos) }), { visitas: 0, pagos: 0, receita: 0 });
+  const leadsPor = new Map((ld?.por_campanha || []).map((c) => [c.utm_campaign, c.leads]));
+  const conhecidas = ['tiktok', 'meta', 'google'];
+  const daPlat = (c) => !filtroPlat || (filtroPlat === 'outras' ? !conhecidas.includes(c.plataforma) : c.plataforma === filtroPlat);
+  const lista = d.campanhas.filter(daPlat).map((c) => ({ ...c, leads: leadsPor.get(c.utm_campaign) || 0 })), ativas = lista.filter((c) => c.ativa);
+  const outras = d.outras.filter(() => !filtroPlat || filtroPlat === 'outras').map((o) => ({ ...o, leads: leadsPor.get(o.utm_campaign) || 0 }));
+  const tot = ativas.reduce((a, c) => ({ visitas: a.visitas + c.visitas, pagos: a.pagos + c.pagos, leads: a.leads + c.leads, receita: a.receita + Number(c.receita_centavos) }), { visitas: 0, pagos: 0, leads: 0, receita: 0 });
   const plat = (c) => PLATAFORMAS[c.plataforma]?.nome || c.origem || '—';
   const linhaCampanha = (c) => `<tr${c.ativa ? '' : ' class="is-off"'}><td class="cell-first"><b>${esc(c.nome)}</b><br><small class="muted">${esc(plat(c))}${c.utm_campaign ? ' · <span class="mono">' + esc(c.utm_campaign) + '</span>' : ''}</small>${c.ativa ? '' : ' ' + badge('Arquivada', 'neutral')}</td>` +
-    `<td class="num">${num(c.visitas)}</td><td class="num">${num(c.pedidos)}</td><td class="num">${num(c.pagos)}</td><td class="num strong">${esc(brl(c.receita_centavos))}</td>` +
+    `<td class="num">${num(c.visitas)}</td><td class="num">${num(c.leads)}</td><td class="num">${num(c.pedidos)}</td><td class="num">${num(c.pagos)}</td><td class="num strong">${esc(brl(c.receita_centavos))}</td>` +
     `<td class="num">${pct(c.pagos, c.visitas)}</td><td class="num">${c.pagos ? esc(brl(Math.round(c.receita_centavos / c.pagos))) : '—'}</td>` +
     `<td class="acoes">${c.utm_campaign ? `<button type="button" class="btn btn--secondary btn--sm" data-link="${c.id}">${icon('external', 14)} Link</button>` : '<small class="muted">Sem identificador</small>'}` +
     `<button type="button" class="btn btn--ghost btn--sm" data-arquivar="${c.id}" data-ativa="${c.ativa}">${c.ativa ? 'Arquivar' : 'Reativar'}</button></td></tr>`;
 
-  box.innerHTML = cabecalho('Campanhas (UTM)', 'Crie o link de cada anúncio (Meta, TikTok e outros) e acompanhe visitas, pedidos pagos e receita de cada campanha.',
+  box.innerHTML = cabecalho('Campanhas', 'Crie o link de cada anúncio (TikTok, Meta e outros) e acompanhe investimento, visitas, leads, pedidos pagos e receita de cada campanha.',
     `<button type="button" class="btn btn--primary" data-nova>${icon('plus', 16)} Nova campanha</button>`) +
-    `<div class="chips" role="group" aria-label="Período">${[7, 30, 90].map((n) => `<button type="button" class="chip" data-dias="${n}" aria-pressed="${n === periodo}">Últimos ${n} dias</button>`).join('')}</div>` +
+    `<div class="row row--filtros"><div class="chips" role="group" aria-label="Período">${[7, 30, 90].map((n) => `<button type="button" class="chip" data-dias="${n}" aria-pressed="${n === periodo}">Últimos ${n} dias</button>`).join('')}</div>` +
+    `<div class="chips" role="group" aria-label="Plataforma">${FILTROS.map(([k, t]) => `<button type="button" class="chip" data-plat-filtro="${k}" aria-pressed="${k === filtroPlat}">${esc(t)}</button>`).join('')}</div></div>` +
     `<section class="kpis mt-2">` +
-      [['Visitas de campanhas', num(tot.visitas), 'visitantes únicos por dia'], ['Pedidos pagos', num(tot.pagos), 'de quem chegou por campanha'],
+      [['Visitas de campanhas', num(tot.visitas), 'visitantes únicos por dia'], ['Leads de campanhas', num(tot.leads), pct(tot.leads, tot.visitas) + ' das visitas'], ['Pedidos pagos', num(tot.pagos), 'de quem chegou por campanha'],
         ['Receita de campanhas', brl(tot.receita), 'pedidos pagos no período'], ['Conversão', pct(tot.pagos, tot.visitas), 'pedidos pagos ÷ visitas']]
         .map(([t, v, s]) => `<article class="kpi"><span class="kpi-top">${esc(t)}</span><strong>${esc(v)}</strong><small class="muted">${esc(s)}</small></article>`).join('') + '</section>' +
+    (!filtroPlat || filtroPlat === 'tiktok' ? secaoTikTok(ads, ctx) : '') +
     `<section class="card mt-2"><div class="card-head"><div><h2>Suas campanhas</h2><p>Visitas vêm do contador anônimo da loja; pedidos e receita vêm dos pagamentos confirmados (último clique em até 30 dias).</p></div></div>` +
-    (lista.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Campanha</th><th class="num">Visitas</th><th class="num">Pedidos</th><th class="num">Pagos</th><th class="num">Receita</th><th class="num">Conversão</th><th class="num">Ticket médio</th><th></th></tr></thead><tbody>${lista.map(linhaCampanha).join('')}</tbody></table></div>`
-      : `<div class="card-body">${empty({ icone: 'megaphone', titulo: 'Nenhuma campanha ainda', texto: 'Crie uma campanha, copie o link e cole no anúncio da Meta ou do TikTok.' })}</div>`) + '</section>' +
-    (d.outras.length ? `<section class="card mt-2"><div class="card-head"><div><h2>Outras campanhas detectadas</h2><p>Links com UTM que chegaram à loja sem estar cadastrados aqui (ex.: criados direto no gerenciador de anúncios).</p></div></div>` +
-      `<div class="table-wrap"><table class="table"><thead><tr><th>utm_campaign</th><th class="num">Visitas</th><th class="num">Pedidos</th><th class="num">Pagos</th><th class="num">Receita</th></tr></thead><tbody>` +
-      d.outras.map((o) => `<tr><td class="mono">${esc(o.utm_campaign)}</td><td class="num">${num(o.visitas)}</td><td class="num">${num(o.pedidos)}</td><td class="num">${num(o.pagos)}</td><td class="num">${esc(brl(o.receita_centavos))}</td></tr>`).join('') + '</tbody></table></div></section>' : '') +
+    (lista.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Campanha</th><th class="num">Visitas</th><th class="num">Leads</th><th class="num">Pedidos</th><th class="num">Pagos</th><th class="num">Receita</th><th class="num">Conversão</th><th class="num">Ticket médio</th><th></th></tr></thead><tbody>${lista.map(linhaCampanha).join('')}</tbody></table></div>`
+      : `<div class="card-body">${empty({ icone: 'megaphone', titulo: filtroPlat ? 'Nenhuma campanha desta plataforma' : 'Nenhuma campanha ainda', texto: 'Crie uma campanha, copie o link e cole no anúncio do TikTok ou da Meta.' })}</div>`) + '</section>' +
+    (outras.length ? `<section class="card mt-2"><div class="card-head"><div><h2>Outras campanhas detectadas</h2><p>Links com UTM que chegaram à loja sem estar cadastrados aqui (ex.: criados direto no gerenciador de anúncios).</p></div></div>` +
+      `<div class="table-wrap"><table class="table"><thead><tr><th>utm_campaign</th><th class="num">Visitas</th><th class="num">Leads</th><th class="num">Pedidos</th><th class="num">Pagos</th><th class="num">Receita</th></tr></thead><tbody>` +
+      outras.map((o) => `<tr><td class="mono">${esc(o.utm_campaign)}</td><td class="num">${num(o.visitas)}</td><td class="num">${num(o.leads)}</td><td class="num">${num(o.pedidos)}</td><td class="num">${num(o.pagos)}</td><td class="num">${esc(brl(o.receita_centavos))}</td></tr>`).join('') + '</tbody></table></div></section>' : '') +
     `<div class="notice mt-2">${icon('info', 18)}<div>Para os anúncios otimizarem para vendas, configure também o pixel da Meta e do TikTok em <a href="#/integracoes">Integrações</a>. ${d.medindo_desde ? 'Visitas por campanha medidas desde ' + esc(new Date(d.medindo_desde + 'T12:00:00').toLocaleDateString('pt-BR')) + '.' : 'Ainda não chegou nenhuma visita por link de campanha.'}</div></div>`;
 
   box.querySelector('[data-nova]').onclick = () => novaCampanha(ctx, (c) => { ctx.recarregar(); mostrarLink(ctx, c); });
   for (const b of box.querySelectorAll('[data-dias]')) b.onclick = () => { periodo = Number(b.dataset.dias); ctx.recarregar(); };
+  for (const b of box.querySelectorAll('[data-plat-filtro]')) b.onclick = () => { filtroPlat = b.dataset.platFiltro; ctx.recarregar(); };
+  for (const b of box.querySelectorAll('[data-tt-sync]')) b.onclick = () => carregando(b, async () => {
+    try { const r = await ctx.chamarLoja('/api/tiktok-ads/sincronizar'); ctx.aviso(r.mensagem || 'Campanhas atualizadas.'); ctx.recarregar(); } catch (err) { ctx.falha(err); }
+  });
+  for (const s of box.querySelectorAll('[data-vincular]')) s.onchange = async () => {
+    s.disabled = true;
+    try { await ctx.request('/rest/v1/rpc/sc_ads', { acao: 'vincular', dados: { ads_campanha_id: s.dataset.vincular, id: s.value ? Number(s.value) : null } }); ctx.aviso('Vínculo salvo.'); ctx.recarregar(); }
+    catch (err) { s.disabled = false; ctx.falha(err); }
+  };
   for (const b of box.querySelectorAll('[data-link]')) b.onclick = () => mostrarLink(ctx, lista.find((c) => String(c.id) === b.dataset.link));
   for (const b of box.querySelectorAll('[data-arquivar]')) b.onclick = async () => {
     const ativa = b.dataset.ativa === 'true';

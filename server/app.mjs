@@ -7,10 +7,15 @@ import { configureCheckoutQuote } from './checkout.mjs';
 import { checkoutSettings, checkoutSchemaReady, createLojaCheckout } from './loja-checkout.mjs';
 import { createParadiseWebhook } from './paradise.mjs';
 import { createOmegaPayWebhook } from './omegapay.mjs';
+import { createVizzionPayWebhook } from './vizzionpay.mjs';
 import { stripeSettings, createStripeCardClient, createStripeWebhook } from './stripe-checkout.mjs';
 import { integrationStatus, reportIntegrations } from './integracoes.mjs';
 import { createRastrocodeClient } from './rastrocode.mjs';
 import { createRastrocodePainel } from './rastrocode-painel.mjs';
+import { tiktokAdsConfig, createTikTokAdsClient, createTikTokAdsRoutes } from './tiktok-ads.mjs';
+import { cpfKey as lerChaveCpf } from './cpf-cripto.mjs';
+import { whatsappCloudConfig, createWhatsAppCloudClient, createPaymentWhatsApp } from './whatsapp-cloud.mjs';
+import { createPainelRoutes } from './painel-api.mjs';
 
 /**
  * Proxy confiável para req.ip (limites de tentativas).
@@ -22,13 +27,6 @@ export function proxyTrust(env) {
   const cidrs = env.TRUST_PROXY_CIDRS?.split(',').map((v) => v.trim()).filter(Boolean);
   if (cidrs?.length) return cidrs;
   return env.VERCEL === '1' ? 1 : false;
-}
-
-/** Origens HTTPS (ou localhost) do painel autorizadas a chamar /api/painel/* (ADMIN_PANEL_ORIGIN, separadas por vírgula). */
-export function panelOrigins(env) {
-  return [env.APP_ORIGIN, ...(env.ADMIN_PANEL_ORIGIN ?? '').split(',')].map((v) => v?.trim()).filter((v) => {
-    try { const u = new URL(v); return u.origin === v && (u.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(u.hostname)); } catch { return false; }
-  });
 }
 
 /** Monta a aplicação da loja + painel sem abrir porta (usada por start.mjs e pela Vercel). */
@@ -70,6 +68,15 @@ export async function createServerApp(env = process.env) {
   };
   const app = express();
   app.disable('x-powered-by');
+  // CPF criptografado (CPF_ENCRYPTION_KEY) e confirmação de pagamento pelo WhatsApp (API oficial da Meta).
+  const chaveCpf = lerChaveCpf(env);
+  if (chaveCpf?.error) console.error('CPF não será gravado:', chaveCpf.error);
+  const cpfKey = Buffer.isBuffer(chaveCpf) ? chaveCpf : null;
+  const whats = whatsappCloudConfig(env);
+  if (whats?.error) console.error('WhatsApp (confirmação) desligado:', whats.error);
+  const avisoPago = createPaymentWhatsApp({ db, client: whats && !whats.error ? createWhatsAppCloudClient(whats) : null });
+  const panelOrigins = (env.ADMIN_PANEL_ORIGIN || 'https://www.sportschuteiras.org,https://sportschuteiras.org').split(',').map((v) => v.trim()).filter(Boolean);
+  app.use(createPainelRoutes({ db, auth: api, express, panelOrigins, cpfKey }));
   const ingressCidrs = proxyTrust(env);
   app.set('trust proxy', ingressCidrs);
   const checkoutQuote = await configureCheckoutQuote({ db, enabled: env.CHECKOUT_QUOTE_ENABLED });
@@ -79,7 +86,7 @@ export async function createServerApp(env = process.env) {
     checkoutApp.use(checkoutQuote);
     app.use(checkoutApp);
   }
-  // Checkout Pix: só liga com ao menos um gateway (Paradise e/ou OmegaPay) configurado e o banco com as migrações 004, 006 e 013.
+  // Checkout Pix: só liga com ao menos um gateway (VizzionPay, OmegaPay e/ou Paradise) configurado e o banco com as migrações 004, 006 e 013.
   let checkout = null;
   const settings = checkoutSettings(env);
   let schemaOk = true;
@@ -96,8 +103,8 @@ export async function createServerApp(env = process.env) {
     else if (!stripe.webhookSecret) console.error('Stripe sem STRIPE_WEBHOOK_SECRET: pagamentos só serão confirmados quando o cliente abrir a página do pedido.');
     else app.use(createStripeWebhook({ stripe: stripe.stripe, secret: stripe.webhookSecret, client: card,
       onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId) }));
-    checkout = ({ render, thumb }) => (loja = createLojaCheckout({ db, ...settings, render, thumb, card }));
-    const hooks = { paradise: createParadiseWebhook, omegapay: createOmegaPayWebhook };
+    checkout = ({ render, thumb, proof }) => (loja = createLojaCheckout({ db, ...settings, render, thumb, proof, card, cpfKey, onPaid: avisoPago }));
+    const hooks = { vizzionpay: createVizzionPayWebhook, paradise: createParadiseWebhook, omegapay: createOmegaPayWebhook };
     for (const [name, g] of Object.entries(settings.gateways)) {
       app.use(hooks[name]({ client: g.client, token: g.webhookToken,
         onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId),
@@ -106,7 +113,7 @@ export async function createServerApp(env = process.env) {
     console.log('Checkout Pix ligado:', Object.keys(settings.gateways).join(' + '));
   }
   // Status das integrações para o painel (só ligado/desligado e IDs públicos; nenhuma credencial).
-  reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), schemaOk }))
+  reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), schemaOk, cpf: chaveCpf, whatsapp: whats }))
     .catch(() => console.error('Não foi possível registrar o status das integrações.'));
   // Aba "Rastreio (RastroCode)" do painel: a chave fica só aqui; o painel chama com o token da sessão.
   let rastrocodeClient = null;
@@ -114,7 +121,7 @@ export async function createServerApp(env = process.env) {
     rastrocodeClient = createRastrocodeClient({ apiKey: env.RASTROCODE_API_KEY?.trim(), baseUrl: env.RASTROCODE_API_BASE_URL || 'https://app.rastrocode.site' });
   } catch (error) { console.error('RastroCode desligada:', error.message); }
   app.use(createRastrocodePainel({
-    db, client: rastrocodeClient, allowedOrigins: panelOrigins(env),
+    db, client: rastrocodeClient, allowedOrigins: [APP_ORIGIN, ...panelOrigins], cpfKey,
     verifyToken: async (token) => {
       const { data, error } = await auth.getUser(token);
       if (error) { if ([400, 401, 403].includes(error.status)) return null; throw new Error('Serviço de autenticação indisponível.'); }
@@ -122,6 +129,12 @@ export async function createServerApp(env = process.env) {
     },
     log: (event, data) => console.log(event, JSON.stringify(data)),
   }));
+  // TikTok Ads (migração 031): métricas reais por campanha, buscadas com o token guardado só na Vercel.
+  const tiktokAds = tiktokAdsConfig(env);
+  if (tiktokAds && !tiktokAds.error) {
+    app.use(createTikTokAdsRoutes({ db, express, auth: api, panelOrigins, cronSecret: env.CRON_SECRET || '',
+      client: createTikTokAdsClient({ token: tiktokAds.token, advertiserId: tiktokAds.advertiserId }) }));
+  } else if (tiktokAds?.error) console.error(tiktokAds.error);
   app.use(createStorefront({ db, productMediaBaseUrl: env.PRODUCT_MEDIA_BASE_URL, checkout }));
   app.use(createAdminApp({ origin: APP_ORIGIN, auth: api, db, trustProxy: ingressCidrs }));
   return app;

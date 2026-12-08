@@ -6,7 +6,7 @@ import { carregarHome, barraPublicacao, ligarBarra, novoBanner, novoPromo, LIMIT
 
 const ZONAS = {
   banners: { titulo: 'Carrossel principal', desc: 'Topo da página inicial. Até 4 banners, em sequência.', tam: 'Desktop 1920×900 · Mobile 900×1200' },
-  promo_banners: { titulo: 'Banners promocionais', desc: 'Faixa de campanhas no meio da página inicial (seção “Banners promocionais”). Até 2.', tam: '1200×600' },
+  promo_banners: { titulo: 'Banners promocionais', desc: 'Cards grandes de coleção no meio da página inicial (seção “Banners promocionais”), ex.: Mais vendidas, Pronta entrega. Até 3. No celular, o cliente arrasta para o lado.', tam: '1200×600' },
 };
 const DESTINOS = [['/catalogo', 'Todas as chuteiras'], ['/catalogo?categoria=campo', 'Chuteiras campo'], ['/catalogo?categoria=society', 'Chuteiras society'], ['/catalogo?categoria=futsal', 'Chuteiras futsal'], ['/catalogo?categoria=trava-mista', 'Trava mista'], ['/catalogo?promocao=1', 'Produtos em oferta'], ['/catalogo?ordem=recentes', 'Novidades'], ['/guia', 'Guia: qual chuteira escolher'], ['/entrega', 'Entrega e frete'], ['/trocas-e-devolucoes', 'Trocas e devoluções']];
 

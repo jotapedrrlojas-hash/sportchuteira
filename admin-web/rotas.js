@@ -3,6 +3,8 @@ import { dashboard, relatorios } from './dashboard.js';
 import { pedidos } from './pedidos.js';
 import { produtos, skus } from './produtos.js';
 import { banners } from './banners.js';
+import { clientesGaleria } from './clientes-galeria.js';
+import { clientes } from './clientes.js';
 import { homepage } from './homepage.js';
 import { avaliacoes } from './avaliacoes.js';
 import { cupons } from './cupons.js';
@@ -12,8 +14,12 @@ import { brindes } from './brindes.js';
 import { listaGestao, usuarios, saude, vitrineTexto } from './gestao.js';
 import { integracoes, campanhasUtm } from './marketing.js';
 import { importacao } from './importacao.js';
+import { importarPastas, podeImportarPastas } from './importar-pastas.js';
+import { editarLote, podeEditarLote } from './editar-lote.js';
 import { ferramentas } from './ferramentas.js';
 import { funil } from './funil.js';
+import { leads } from './leads.js';
+import { leadsWhatsapp } from './leads-whatsapp.js';
 import { whatsapp } from './whatsapp.js';
 import { conversao } from './conversao.js';
 import { atributos } from './atributos.js';
@@ -39,10 +45,13 @@ export const VIEWS = [
   { id: 'estoque', titulo: 'Saldos de estoque', grupo: 'Produtos e estoque', icone: 'layers', pode: tem('estoque'), render: listaGestao('estoque') },
   { id: 'movimentos', titulo: 'Movimentações', grupo: 'Produtos e estoque', icone: 'swap', termos: 'estoque entrada saida', pode: tem('movimentos'), render: listaGestao('movimentos') },
   { id: 'atributos', titulo: 'Características por tipo', grupo: 'Produtos e estoque', icone: 'list', termos: 'atributos trava cano capacidade material tamanho bola bolsa garrafa', pode: perfil(...vitrinistas, 'estoque'), render: atributos },
+  { id: 'editar-lote', titulo: 'Editar vários produtos', grupo: 'Produtos e estoque', icone: 'edit', termos: 'lote massa varios precos descricoes valores em massa', pode: podeEditarLote, render: editarLote },
+  { id: 'importar-pastas', titulo: 'Importar produtos por pastas', grupo: 'Produtos e estoque', icone: 'upload', termos: 'zip fotos galerias lote varios produtos cadastro em massa', pode: podeImportarPastas, render: importarPastas },
   { id: 'importacao', titulo: 'Importar e exportar CSV', grupo: 'Produtos e estoque', icone: 'upload', termos: 'planilha preco saldo', pode: tem('catalogo'), render: importacao },
   { id: 'arquivos', titulo: 'Imagens do catálogo', grupo: 'Produtos e estoque', icone: 'image', termos: 'fotos', pode: tem('arquivos'), render: listaGestao('arquivos') },
 
   { id: 'banners', titulo: 'Banners', grupo: 'Aparência da loja', icone: 'banner', termos: 'carrossel hero campanha imagem promocional', pode: perfil(...vitrinistas), render: banners },
+  { id: 'clientes-receberam', titulo: 'Clientes que receberam', grupo: 'Aparência da loja', icone: 'image', termos: 'galeria fotos videos clientes entrega prova social quem comprou recebeu depoimento', pode: perfil(...vitrinistas), render: clientesGaleria },
   { id: 'home', titulo: 'Página inicial', grupo: 'Aparência da loja', icone: 'home', termos: 'vitrines secoes destaques editor home', pode: perfil(...vitrinistas), render: homepage },
   { id: 'colecoes', titulo: 'Menu, categorias e coleções', grupo: 'Aparência da loja', icone: 'layers', termos: 'premium colecao menu categoria bolas bolsas garrafas acessorios visibilidade', pode: perfil(...vitrinistas, 'estoque'), render: colecoes },
   { id: 'vitrine', titulo: 'Texto do banner (legado)', grupo: 'Aparência da loja', icone: 'text', termos: 'vitrine titulo', pode: tem('vitrine'), render: vitrineTexto },
@@ -51,10 +60,12 @@ export const VIEWS = [
   { id: 'promocoes', titulo: 'Promoções', grupo: 'Marketing', icone: 'percent', termos: 'oferta desconto campanha preco', pode: perfil(...vitrinistas), render: promocoes },
   { id: 'brindes', titulo: 'Brindes e descontos', grupo: 'Marketing', icone: 'sparkle', termos: 'brinde garrafa bolsa compre ganhe desconto carrinho campanha premium', pode: perfil(...vitrinistas), render: brindes },
   { id: 'conversao', titulo: 'Contador e urgência', grupo: 'Marketing', icone: 'clock', termos: 'contador regressivo urgencia escassez ultimas unidades gatilho mensagem', pode: perfil(...vitrinistas), render: conversao },
-  { id: 'campanhas', titulo: 'Campanhas (UTM)', grupo: 'Marketing', icone: 'megaphone', termos: 'utm trafego meta ads facebook instagram tiktok anuncios link resultado', pode: perfil(...vitrinistas), render: campanhasUtm },
+  { id: 'campanhas', titulo: 'Campanhas e anúncios', grupo: 'Marketing', icone: 'megaphone', termos: 'utm trafego meta ads facebook instagram tiktok ads anuncios link resultado roas investimento gasto cpc', pode: perfil(...vitrinistas), render: campanhasUtm },
+  { id: 'leads', titulo: 'Leads', grupo: 'Marketing', icone: 'users', termos: 'leads contatos newsletter email whatsapp cadastro ofertas clube captacao', pode: perfil(...vitrinistas, 'atendimento'), render: leads },
+  { id: 'leads-whatsapp', titulo: 'Leads WhatsApp', grupo: 'Marketing', icone: 'chat', termos: 'popup pop-up whatsapp cupom bemvindo15 desconto 15 leads contato', pode: perfil(...vitrinistas, 'atendimento'), render: leadsWhatsapp },
   { id: 'ferramentas', titulo: 'Ferramentas', grupo: 'Marketing', icone: 'tool', termos: 'link margem calculadora', pode: () => true, render: ferramentas },
 
-  { id: 'clientes', titulo: 'Clientes', grupo: 'Clientes', icone: 'users', pode: tem('clientes'), render: listaGestao('clientes') },
+  { id: 'clientes', titulo: 'Clientes', grupo: 'Clientes', icone: 'users', termos: 'clientes endereco telefone email whatsapp historico compras cep', pode: tem('clientes'), render: clientes },
   { id: 'entregas', titulo: 'Entregas', grupo: 'Clientes', icone: 'truck', termos: 'rastreio transportadora', pode: tem('entregas'), render: listaGestao('entregas') },
   { id: 'chamados', titulo: 'Atendimento', grupo: 'Clientes', icone: 'chat', termos: 'chamados suporte pos-venda', pode: tem('chamados'), render: listaGestao('chamados') },
 

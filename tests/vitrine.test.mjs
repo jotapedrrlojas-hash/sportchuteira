@@ -189,3 +189,30 @@ test('home: section texts, category order, card text and panel cover come from t
   assert.match(html, /<small>Quadra lisa<\/small><b>Futsal<\/b>/);
   assert.match(html, /class="cat-photo"[^>]*src="\/img\/\d+\/banners\/capa-campo\.webp"|src="\/img\/\d+\/banners\/capa-campo\.webp"[^>]*class="cat-photo"/);
 });
+
+test('vitrine v3: vantagens do painel, até 3 cards de coleção, categorias em bolinhas e preço em destaque', async (t) => {
+  const { db } = await setup(t);
+  const padrao = normalizeHome({ sections: [{ id: 'destaques', active: true }] });
+  assert.ok(padrao.perks.some((k) => k.text === 'Mais de 7.000 entregas realizadas'), 'lista padrão quando o painel ainda não salvou');
+  const h = normalizeHome({
+    perks: [{ icon: 'gift', text: ' Brinde acima de R$ 199 ' }, { icon: '<script>', text: 'Garantia de 90 dias' }, { icon: 'truck', text: '' }, { icon: 'swap', text: 'Trocas', href: 'javascript:alert(1)' }],
+    promo_banners: [1, 2, 3, 4].map((n) => ({ active: true, title: 'Coleção ' + n, href: '/catalogo' })),
+  });
+  assert.deepEqual(h.perks.map((k) => [k.icon, k.text]), [['gift', 'Brinde acima de R$ 199'], ['check', 'Garantia de 90 dias'], ['swap', 'Trocas']]);
+  assert.ok(!h.perks[2].href || h.perks[2].href.startsWith('/'), 'link externo/perigoso não passa');
+  assert.equal(h.promo_banners.length, 3);
+  await db.query('update sports.home_settings set published = $1::jsonb', [JSON.stringify(h)]);
+  const { default: express } = await import('express');
+  const { createStorefront } = await import('../server/storefront.mjs');
+  const server = express().use(createStorefront({ db, productMediaBaseUrl: 'https://midia.example.test/produtos/' })).listen(0);
+  t.after(() => server.close());
+  const get = async (p) => (await fetch(`http://127.0.0.1:${server.address().port}${p}`)).text();
+  const home = await get('/');
+  assert.match(home, /class="categories categories--circles/);
+  assert.match(home, /data-rail-step="1"/);
+  assert.equal((home.match(/class="promo"/g) ?? []).length, 3);
+  assert.match(home, /promos--3/);
+  const pdp = await get('/produto/chuteira-campo');
+  assert.match(pdp, /<ul class="pdp-trust"[^>]*><li><svg[^>]*>.*?<\/svg><span>Brinde acima de R\$ 199<\/span><\/li>/);
+  assert.match(pdp, /<span class="price-flag">Melhor preço<\/span><p class="big-price">R\$\s200,00<\/p>/);
+});

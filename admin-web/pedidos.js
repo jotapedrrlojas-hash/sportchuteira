@@ -1,6 +1,10 @@
 // Pedidos: lista com busca, filtro por situação e paginação; detalhes em painel lateral com itens, totais,
 // preparação e envio (sc_envio grava o histórico que o cliente vê no rastreio). Nada é inventado.
 import { esc, icon, brl, badge, badgePedido, pagamentoDoPedido, situacoesPedido, dataHora, cabecalho, tabelaViva, paginacao, painelLateral, carregando, confirmar, empty } from './ui.js';
+import { compradorDoPedido, contatoHtml } from './clientes.js';
+import { novoPedidoManual } from './pedido-manual.js';
+
+const PERFIS_MANUAL = ['superadmin', 'store_admin', 'gerente', 'atendimento'];
 
 let filtro = { busca: '', estado: '' }, pagina = 0;
 const ESTADOS = [['', 'Todos'], ['awaiting_payment', 'Aguardando pagamento'], ['confirmed', 'A preparar'], ['preparing', 'Em preparação'], ['shipped', 'Enviados'], ['in_transit', 'Em trânsito'], ['delivered', 'Entregues'], ['cancelled', 'Cancelados'], ['refunded', 'Reembolsados']];
@@ -10,7 +14,9 @@ export async function pedidos(box, ctx) {
   if (ctx.params.estado !== undefined && ctx.params.estado !== filtro._de) { filtro = { busca: '', estado: ctx.params.estado, _de: ctx.params.estado }; pagina = 0; }
   const dados = await ctx.operacao('pedidos', { busca: filtro.busca, estado: filtro.estado, pagina });
   if (!ctx.ativo()) return;
-  box.innerHTML = cabecalho('Pedidos', 'Pedidos gravados no banco da loja. Clique em um pedido para ver itens, totais, preparação e envio.') +
+  const podeManual = PERFIS_MANUAL.includes(ctx.role);
+  box.innerHTML = cabecalho('Pedidos', 'Pedidos gravados no banco da loja. Clique em um pedido para ver itens, totais, preparação e envio.',
+    podeManual ? `<button type="button" class="btn btn--primary" data-manual>${icon('plus', 16)} Novo pedido manual</button>` : '') +
     '<section class="card">' +
     `<form class="toolbar" data-filtro><label class="search">${icon('search', 18)}<input name="busca" type="search" maxlength="100" placeholder="Buscar por número, cliente ou código de rastreio" value="${esc(filtro.busca)}" aria-label="Buscar pedidos"></label>` +
     `<select class="select" name="estado" aria-label="Situação">${ESTADOS.map(([v, t]) => `<option value="${v}"${filtro.estado === v ? ' selected' : ''}>${t}</option>`).join('')}</select>` +
@@ -28,6 +34,8 @@ export async function pedidos(box, ctx) {
     { chave: 'abrir', titulo: '', sort: false, classe: 'actions-col', html: () => `<span class="btn btn--ghost btn--sm">Detalhes ${icon('chevron', 14)}</span>` },
   ], dados, { vazio: filtro.busca || filtro.estado ? 'Nenhum pedido com esses filtros.' : 'Nenhum pedido registrado ainda.', aoClicar: (p) => detalhe(p, ctx) });
   box.querySelector('[data-tabela] table')?.classList.add('table--cards');
+  const manual = box.querySelector('[data-manual]');
+  if (manual) manual.onclick = () => novoPedidoManual(ctx, { aoCriar: () => ctx.recarregar() });
   const f = box.querySelector('[data-filtro]');
   f.onsubmit = (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(f)); filtro = { busca: d.busca.trim(), estado: d.estado, _de: filtro._de }; pagina = 0; ctx.recarregar(); };
   f.estado.onchange = () => f.requestSubmit();
@@ -40,13 +48,17 @@ async function detalhe(p, ctx) {
   const d = painelLateral({ titulo: 'Pedido #' + p.numero, subtitulo: esc(dataHora(p.criado)) + ' · ' + badgePedido(p.status), largura: 'md' });
   d.corpo.innerHTML = '<div class="sk"></div><div class="sk"></div>';
   let info;
-  try { info = await ctx.rpc('detalhe_pedido', { numero: p.numero }); }
+  let comprador = null;
+  try { [info, comprador] = await Promise.all([ctx.rpc('detalhe_pedido', { numero: p.numero }), compradorDoPedido(ctx, p.numero)]); }
   catch (e) { d.corpo.innerHTML = empty({ icone: 'alert', titulo: 'Não foi possível carregar o pedido', texto: esc(e.message) }); return; }
   const [pagT, pagTom] = pagamentoDoPedido(p.status);
   const podeEnviar = ctx.pode('pedidos') && ['confirmed', 'preparing', 'shipped'].includes(p.status);
   d.corpo.innerHTML =
     `<section class="card"><div class="card-head"><h3>${icon('users', 18)} Cliente</h3></div><div class="card-body"><dl class="dl"><dt>Nome</dt><dd>${esc(p.cliente || 'Cliente sem cadastro')}</dd><dt>Pagamento</dt><dd>${badge(pagT, pagTom)}</dd><dt>Situação</dt><dd>${badgePedido(p.status)}</dd></dl>` +
-    '<p class="muted mt-1"><small>E-mail, telefone e endereço de entrega ficam protegidos no banco e não são expostos por esta consulta do painel.</small></p></div></section>' +
+    (comprador ? `<h4 class="mt-2">${icon('truck', 16)} Contato e endereço de entrega</h4>` + contatoHtml(comprador) +
+      `<div class="row mt-1"><button type="button" class="btn btn--ghost btn--sm" data-cpf>${icon('eye', 15)} Mostrar CPF</button><span class="mono" data-cpf-valor></span></div>` +
+      '<p class="muted mt-1"><small>Consulta registrada na Auditoria. O CPF fica criptografado e só aparece ao clicar.</small></p>'
+      : '<p class="muted mt-1"><small>E-mail, telefone e endereço aparecem aqui depois da migração 035 (perfis: administrador, gerente e atendimento).</small></p>') + '</div></section>' +
     `<section class="card"><div class="card-head"><h3>${icon('box', 18)} Produtos (${info.itens.length})</h3></div><div class="card-body"><div class="items">` +
     info.itens.map((v) => `<div class="item"><div><b>${esc(v.nome)}</b><small>BR ${esc(v.tamanho)} · ${esc(v.cor)} · <span class="mono">${esc(v.sku)}</span></small></div><div class="text-right"><b>${esc(brl(v.unitario * v.quantidade))}</b><small>${esc(v.quantidade)} × ${esc(brl(v.unitario))}</small></div></div>`).join('') +
     '</div></div></section>' +
@@ -62,6 +74,12 @@ async function detalhe(p, ctx) {
     (ctx.pode('pedidos') && ['shipped', 'in_transit'].includes(p.status) ? `<div class="row">${p.status === 'shipped' ? '<button type="button" class="btn btn--secondary" data-envio-acao="em_transito">Marcar em trânsito</button>' : ''}<button type="button" class="btn btn--success" data-envio-acao="entregue">${icon('check', 16)} Marcar entregue</button></div>` : '') +
     '<p class="muted"><small>Cada etapa vira histórico do pedido e aparece para o cliente no rastreio da loja.</small></p></div></section>';
   const pronto = (texto) => { d.fechar(); ctx.aviso(texto); ctx.recarregar(); };
+  const verCpf = d.corpo.querySelector('[data-cpf]');
+  if (verCpf) verCpf.onclick = () => carregando(verCpf, async () => {
+    const alvo = d.corpo.querySelector('[data-cpf-valor]');
+    try { const r = await ctx.chamarLoja('/api/painel/cpf', { acao: 'ver', numero: p.numero }); alvo.textContent = r.cpf ? 'CPF ' + r.cpf : r.mensagem; if (r.cpf) verCpf.hidden = true; }
+    catch (e) { alvo.textContent = ''; ctx.falha(e); }
+  });
   const prep = d.corpo.querySelector('[data-preparar]');
   if (prep) prep.onclick = () => carregando(prep, async () => {
     try { await ctx.rpc('preparar', { numero: p.numero }); pronto('Pedido #' + p.numero + ' em preparação.'); } catch (e) { ctx.falha(e); }

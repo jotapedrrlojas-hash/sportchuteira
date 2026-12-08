@@ -63,9 +63,43 @@ async function servidor(path, body) {
   return result;
 }
 
+// Chamada autenticada ao servidor da loja (ex.: atualizar métricas do TikTok Ads, CPF). O servidor confere a sessão e o perfil.
+async function chamarLoja(path, dados = null) {
+  let res;
+  const headers = { Authorization: 'Bearer ' + token, ...(dados ? { 'Content-Type': 'application/json' } : {}) };
+  try { res = await fetch(loja + path, { method: 'POST', headers, body: dados ? JSON.stringify(dados) : undefined, cache: 'no-store', signal: AbortSignal.timeout(30000) }); }
+  catch { throw Error('Sem conexão com a loja. Tente de novo.'); }
+  const r = await res.json().catch(() => null);
+  if (res.status === 404) throw Error('Integração ainda não ligada na loja (confira as variáveis na Vercel e faça o redeploy).');
+  if (!res.ok || !r?.ok) throw Error(r?.mensagem || 'A loja não conseguiu concluir a operação.');
+  return r;
+}
+
+// Galeria de clientes (migração 033): arquivos na pasta clientes/ (foto WebP já tratada no navegador, vídeo e capa).
+const TIPOS_CLIENTES = { 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/quicktime': 'mov' };
+async function enviarArquivoCliente(arquivo) {
+  const ext = TIPOS_CLIENTES[arquivo.type];
+  if (!ext) throw Error('Formato não aceito.');
+  if (arquivo.size > 50 * 1024 * 1024) throw Error('Arquivo acima de 50 MB.');
+  const nome = 'clientes/' + new Date().toISOString().slice(0, 10) + '-' + crypto.randomUUID().slice(0, 12) + '.' + ext;
+  const res = await fetch(endpoint + '/storage/v1/object/produtos/' + nome, { method: 'POST', headers: { apikey: key, Authorization: 'Bearer ' + token, 'Content-Type': arquivo.type, 'x-upsert': 'false' }, body: arquivo, signal: AbortSignal.timeout(240000) })
+    .catch(() => { throw Error('Sem conexão (ou envio lento demais). Tente de novo com uma conexão melhor.'); });
+  const texto = res.ok ? '' : await res.text().catch(() => '');
+  if (!res.ok) throw Error(res.status === 413 || /too large|exceeded|maximum allowed size/i.test(texto) ? 'O Storage recusou pelo tamanho. Envie um arquivo menor.'
+    : /mime|content type|not supported/i.test(texto) ? 'O bucket "produtos" não aceita este tipo de arquivo. Libere vídeo (mp4/mov) nas configurações do bucket no Supabase.'
+    : res.status === 403 || res.status === 401 || /"statusCode"\s*:\s*"40[13]"|row-level security/i.test(texto) ? 'Sem permissão para enviar (rode a migração 033 no SQL Editor do Supabase).'
+    : 'Não foi possível enviar o arquivo.');
+  return nome;
+}
+async function apagarArquivoCliente(nome) {
+  if (!/^clientes\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(nome)) return false;
+  const res = await fetch(endpoint + '/storage/v1/object/produtos/' + nome, { method: 'DELETE', headers: { apikey: key, Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(20000) }).catch(() => null);
+  return Boolean(res?.ok);
+}
+
 /** Contexto entregue a cada tela. */
 const ctx = {
-  request, enviarFoto, loja, servidor,
+  request, enviarFoto, enviarArquivoCliente, apagarArquivoCliente, loja, chamarLoja, servidor,
   rpc: (acao, dados = {}) => request('/rest/v1/rpc/sc_painel', { acao, dados }),
   operacao: (acao, dados = {}) => request('/rest/v1/rpc/sc_operacao', { acao, dados }),
   v2: (acao, dados = {}) => request('/rest/v1/rpc/sc_painel_v2', { acao, dados }),
@@ -201,6 +235,42 @@ function fecharMenuMovel() { app.classList.remove('is-open'); el('scrim').hidden
 el('sbAbrir').onclick = abrirMenuMovel;
 el('sbFechar').onclick = fecharMenuMovel;
 el('scrim').onclick = fecharMenuMovel;
+
+/* ------------------------------------------------------------ Tema (claro, escuro ou automático; aplicado por tema.js) */
+const TEMAS = { claro: ['sun', 'Claro'], escuro: ['moon', 'Escuro'], auto: ['monitor', 'Automático (sistema)'] };
+const temaMenu = el('temaMenu'), temaBotao = el('temaBotao');
+for (const b of temaMenu.querySelectorAll('[data-tema]')) b.innerHTML = icon(TEMAS[b.dataset.tema][0], 18) + '<span>' + TEMAS[b.dataset.tema][1] + '</span>' + icon('check', 16).replace('class="i"', 'class="i tema-ok"');
+function mostrarTema() {
+  const pref = window.scTema?.ler() || 'auto';
+  const tema = document.documentElement.dataset.tema === 'escuro' ? 'escuro' : 'claro';
+  temaBotao.innerHTML = icon(pref === 'auto' ? 'monitor' : TEMAS[tema][0]);
+  const rotulo = 'Tema: ' + TEMAS[pref][1].toLowerCase() + (pref === 'auto' ? ', agora ' + tema : '');
+  temaBotao.setAttribute('aria-label', rotulo + '. Alterar tema');
+  temaBotao.title = rotulo;
+  for (const b of temaMenu.querySelectorAll('[data-tema]')) b.setAttribute('aria-pressed', String(b.dataset.tema === pref));
+}
+function fecharTema(foco = false) { temaMenu.hidden = true; temaBotao.setAttribute('aria-expanded', 'false'); if (foco) temaBotao.focus(); }
+temaBotao.onclick = () => {
+  const abrir = temaMenu.hidden;
+  temaMenu.hidden = !abrir; temaBotao.setAttribute('aria-expanded', String(abrir));
+  if (abrir) (temaMenu.querySelector('[aria-pressed=true]') || temaMenu.querySelector('[data-tema]')).focus();
+};
+temaMenu.onclick = (e) => {
+  const b = e.target.closest('[data-tema]');
+  if (!b) return;
+  window.scTema?.definir(b.dataset.tema);
+  fecharTema(true);
+};
+temaMenu.addEventListener('keydown', (e) => {
+  const itens = [...temaMenu.querySelectorAll('[data-tema]')], i = itens.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); itens[(i + (e.key === 'ArrowDown' ? 1 : itens.length - 1)) % itens.length].focus(); }
+  if (e.key === 'Escape') { e.stopPropagation(); fecharTema(true); }
+});
+document.addEventListener('click', (e) => { if (!temaMenu.hidden && !e.target.closest('.tema')) fecharTema(); });
+document.addEventListener('focusin', (e) => { if (!temaMenu.hidden && !e.target.closest('.tema')) fecharTema(); });
+document.addEventListener('sc:tema', mostrarTema);
+mostrarTema();
+
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !app.hidden) {
     e.preventDefault();

@@ -151,7 +151,7 @@ export function dispatchRepository(db) {
     async list({ busca = '', situacao = '' } = {}) {
       const { rows } = await db.query(`
         SELECT o.order_number::text AS numero, o.status, o.created_at AS criado, o.total_cents AS centavos,
-               d.buyer_name AS cliente, d.city AS cidade, d.state AS uf,
+               d.buyer_name AS cliente, d.city AS cidade, d.state AS uf, (d.cpf_ciphertext IS NOT NULL) AS tem_cpf,
                s.tracking_code AS rastreio, s.carrier AS transportadora,
                COALESCE(x.state, 'nao_enviado') AS envio, x.attempts AS tentativas, x.last_error_code AS erro,
                x.accepted_at AS aceito_em, x.updated_at AS atualizado_em, x.provider_response AS resposta,

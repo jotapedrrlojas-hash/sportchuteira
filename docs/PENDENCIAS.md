@@ -8,9 +8,12 @@ Atualizado em 06/12/2026. Nada aqui foi preenchido com dados inventados: enquant
 - [ ] `db/migrations/016_visao_geral.sql` — bloco "Precisa de atenção agora" na visão geral.
 Todas são aditivas (só criam funções/tabelas). Mesmo assim, confira que o backup diário do Supabase está ativo antes de rodar.
 
+- [ ] `db/migrations/031_leads_tiktok_ads.sql` — leads do formulário "Receba ofertas" (rodapé da loja) e métricas do TikTok Ads no painel. Sem ela, o formulário responde "indisponível" e as telas pedem a migração.
+
 ## 2. Pagamentos
-- [ ] Fazer **um Pix real de valor baixo** (OmegaPay) e confirmar que o pedido muda sozinho para "Pagamento confirmado" e aparece na visão geral do painel.
-- [ ] Paradise (pedidos acima de R$ 200): aguarda o suporte (a API responde HTTP 400). **Hoje esses pedidos são criados, mas o Pix falha** ("Não foi possível gerar o Pix deste pedido"). Para avisar o limite antes de criar o pedido enquanto a Paradise não for liberada, remova as variáveis `PARADISE_*` da Vercel e faça redeploy — a finalização passa a dizer que o Pix vale até R$ 200.
+- [ ] **VizzionPay (gateway principal, qualquer valor):** cadastrar na Vercel `VIZZIONPAY_PUBLIC_KEY`, `VIZZIONPAY_SECRET_KEY` e `VIZZIONPAY_WEBHOOK_TOKEN` (32+ caracteres aleatórios) e fazer redeploy. A tela Integrações do painel passa a mostrar "Gateway principal: VizzionPay".
+- [ ] Fazer **um Pix real de valor baixo e um acima de R$ 200** (VizzionPay) e confirmar que o pedido muda sozinho para "Pagamento confirmado" e aparece na visão geral do painel.
+- [ ] Depois de confirmar a VizzionPay, remover da Vercel as variáveis `PARADISE_*` (a API dela responde HTTP 400) e, se quiser, as `OMEGAPAY_*`. Enquanto existirem, só são usadas se a VizzionPay não estiver configurada.
 - [ ] Revogar a Secret Key da Paradise que foi exposta em conversa e gerar uma nova (só na Vercel).
 
 ## 3. Dados da empresa (variáveis na Vercel → Settings → Environment Variables)
@@ -26,6 +29,12 @@ Todas são aditivas (só criam funções/tabelas). Mesmo assim, confira que o ba
 | Redes sociais | `SOCIAL_INSTAGRAM_URL`, `SOCIAL_TIKTOK_URL` | Não aparecem no rodapé |
 | Medição | `GA4_MEASUREMENT_ID`, `META_PIXEL_ID`, `TIKTOK_PIXEL_ID` | Nenhuma medição e nenhum aviso de cookies |
 - [ ] Remover `DELIVERY_ESTIMATE` da Vercel se ainda existir (o texto padrão já reflete frete grátis até 10 dias / expresso até 3 dias).
+
+## 3.1 TikTok Ads no painel (opcional, recomendado se anuncia no TikTok)
+- [ ] Em business-api.tiktok.com/portal, criar um app com acesso à Marketing API (leitura de relatórios e campanhas), autorizar a conta de anúncios e gerar o Access Token de longo prazo.
+- [ ] Na Vercel (projeto da loja): `TIKTOK_ADS_ACCESS_TOKEN`, `TIKTOK_ADS_ADVERTISER_ID` (só números) e `CRON_SECRET` (32+ caracteres aleatórios). Redeploy.
+- [ ] Painel → Marketing → Campanhas e anúncios → "Atualizar agora". Depois disso, atualiza sozinho todo dia às 6h (horário de Brasília).
+- [ ] Nos anúncios do TikTok, usar o link gerado em "Nova campanha" (plataforma TikTok Ads) para as vendas e leads entrarem na campanha certa.
 
 ## 4. Catálogo
 - [ ] Descrições e características (piso, material) dos produtos — hoje ausentes no cadastro; a página só mostra o que existe.

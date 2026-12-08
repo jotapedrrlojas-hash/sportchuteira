@@ -28,7 +28,7 @@ const CONFIG = {
     { chave: 'pedido', titulo: 'Pedido', classe: 'cell-first', valor: (r) => Number(r.pedido), html: (r) => `<b>#${esc(r.pedido)}</b>` }, { chave: 'status', titulo: 'Nova situação', valor: (r) => (situacoesPedido[r.status] || [r.status])[0], html: (r) => badgePedido(r.status) }, data('data')] },
   financeiro: { titulo: 'Pagamentos', desc: 'Cobranças registradas pelos gateways de pagamento (Pix).', cols: [
     { chave: 'pedido', titulo: 'Pedido', classe: 'cell-first', valor: (r) => Number(r.pedido), html: (r) => `<b>#${esc(r.pedido)}</b>` },
-    { chave: 'provedor', titulo: 'Gateway', html: (r) => esc(r.provedor === 'omegapay' ? 'OmegaPay' : r.provedor === 'paradise' ? 'Paradise' : r.provedor === 'mercado_pago' ? 'Mercado Pago' : r.provedor) },
+    { chave: 'provedor', titulo: 'Gateway', html: (r) => esc(r.provedor === 'vizzionpay' ? 'VizzionPay' : r.provedor === 'omegapay' ? 'OmegaPay' : r.provedor === 'paradise' ? 'Paradise' : r.provedor === 'mercado_pago' ? 'Mercado Pago' : r.provedor) },
     { chave: 'status', titulo: 'Situação', html: (r) => badge(...(PAGTO[r.status] || [r.status, 'neutral'])) },
     { chave: 'valor_centavos', titulo: 'Valor', classe: 'num', valor: (r) => Number(r.valor_centavos), html: (r) => `<b>${esc(brl(r.valor_centavos))}</b>` }, data('criado'), data('pago')] },
   arquivos: { titulo: 'Imagens do catálogo', desc: 'Fotos dos produtos no armazenamento da loja (importadas do catálogo).', cols: [

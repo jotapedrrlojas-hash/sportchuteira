@@ -62,6 +62,7 @@ const paths = {
   shield: '<path d="M12 3l7 2.5v6c0 4.2-3 7.4-7 9.5-4-2.1-7-5.3-7-9.5v-6L12 3Z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
   tag: '<path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7a1 1 0 0 1 .7.3l8 8a1 1 0 0 1 0 1.4l-7.3 7.3a1 1 0 0 1-1.4 0l-8-8a1 1 0 0 1-.3-.7Z"/><circle cx="8" cy="8" r="1.3"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
   menu: '<path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h11"/>',
   filter: '<path d="M4 6h16M7 12h10m-7 6h4"/>',
   expand: '<path d="M9 3.5H3.5V9M15 20.5h5.5V15M3.5 3.5 10 10m10.5 10.5L14 14"/>',
@@ -77,6 +78,9 @@ const paths = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   card: '<rect x="2.5" y="5.5" width="19" height="13" rx="2.2"/><path d="M2.5 10h19M6 14.8h4"/>',
   bolt: '<path d="M13 2.8 5.5 13.2h6l-1 8 7.5-10.4h-6l1-8Z"/>',
+  medal: '<circle cx="12" cy="14.5" r="5.5"/><path d="m8.5 10.2-3-6.7h4.2l2.3 5m3.5 1.7 3-6.7h-4.2l-2.3 5"/><path d="m12 12 .9 1.8 2 .3-1.5 1.4.4 2-1.8-1-1.8 1 .4-2-1.5-1.4 2-.3L12 12Z"/>',
+  gift: '<rect x="3.5" y="8.5" width="17" height="4" rx="1"/><path d="M5 12.5v8h14v-8M12 8.5v12M12 8.5c-1.5-3.5-5.5-4.5-5.5-1.8C6.5 8.5 9.5 8.5 12 8.5Zm0 0c1.5-3.5 5.5-4.5 5.5-1.8 0 1.8-3 1.8-5.5 1.8Z"/>',
+  whatsapp: '<path d="M20.5 11.6a8.5 8.5 0 0 1-12.6 7.4L3.5 20.5l1.5-4.3a8.5 8.5 0 1 1 15.5-4.6Z"/><path d="M9 8.2c.3-.6.8-.6 1-.2l.8 1.8c.1.3 0 .6-.2.8l-.5.6c.6 1.3 1.6 2.3 2.9 2.9l.6-.5c.2-.2.5-.3.8-.2l1.8.8c.4.2.4.7-.2 1-1 .8-2.3.8-3.6.2a8.6 8.6 0 0 1-4-4c-.6-1.3-.6-2.6.2-3.6Z"/>',
   heart: '<path d="M12 20.2s-7.6-4.6-8.9-9.6C2.3 7.4 4.3 4.6 7.4 4.6c2 0 3.5 1.1 4.6 2.7 1.1-1.6 2.6-2.7 4.6-2.7 3.1 0 5.1 2.8 4.3 6-1.3 5-8.9 9.6-8.9 9.6Z"/>',
 };
 export const icon = (name, size = 20) => `<svg aria-hidden="true" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">` + (paths[name] ?? '') + '</svg>';
@@ -174,6 +178,7 @@ const navItems = (menu) => {
   }
   if (cols.length) groups.push({ key: 'colecoes', label: 'Coleções', href: cols[0].href, columns: [{ title: 'Coleções da loja', links: cols.map((c) => [c.href, c.name, 'colecao-' + c.slug]) }] });
   if (offers) groups.push({ key: 'ofertas', label: 'Ofertas', href: offers.href, columns: [], hot: true });
+  groups.push({ key: 'clientes', label: 'Quem recebeu', href: '/clientes', columns: [] });
   groups.push({ key: 'guia', label: 'Guia', href: '/guia', columns: [] });
   for (const g of groups) g.links = g.columns.flatMap((c) => c.links);
   return groups;
@@ -277,6 +282,52 @@ const consentBanner = () => needsConsent ? `<div class="consent" role="dialog" a
   </form>
 </dialog>` : '';
 
+/** Cadastro sem login para receber lançamentos e ofertas (migração 031; POST /leads, funciona sem JavaScript). */
+export const leadForm = (origem = 'rodape') => `<section class="lead-band" id="receba-ofertas" aria-labelledby="lead-title"><div class="wrap lead-inner">
+    <div class="lead-copy"><p class="lead-kicker">Clube SportsChuteiras</p><h2 id="lead-title">Lançamentos e ofertas antes de todo mundo</h2>
+      <p>Cadastre seu e-mail ou WhatsApp e receba novidades, reposição de numerações e cupons exclusivos. Sem spam: saia quando quiser.</p></div>
+    <form class="lead-form" method="post" action="/leads" data-lead-form novalidate>
+      <input type="hidden" name="origem" value="${esc(origem)}"><input type="hidden" name="pagina" value="" data-lead-pagina>
+      <div class="lead-hp" aria-hidden="true"><label>Site <input name="site" tabindex="-1" autocomplete="off"></label></div>
+      <div class="lead-fields">
+        <label><span>Nome <small>(opcional)</small></span><input name="nome" autocomplete="given-name" maxlength="80" placeholder="Seu nome"></label>
+        <label><span>E-mail</span><input name="email" type="email" inputmode="email" autocomplete="email" maxlength="254" placeholder="voce@email.com"></label>
+        <label><span>WhatsApp</span><input name="whatsapp" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="20" placeholder="(11) 91234-5678"></label>
+      </div>
+      <label class="lead-consent"><input type="checkbox" name="consentimento" value="on" required> <span>Autorizo a SportsChuteiras a me enviar ofertas por e-mail ou WhatsApp. Veja a <a href="/privacidade">Política de Privacidade</a>.</span></label>
+      <button class="button lime" type="submit">Quero receber ${icon('arrow')}</button>
+      <p class="lead-msg" role="status" aria-live="polite" data-lead-msg></p>
+    </form>
+  </div></section>`;
+
+/**
+ * Pop-up "Ganhe 15% OFF" (migração 032; POST /leads/whatsapp). Só com JavaScript: ui.js abre depois de 8 s ou 60% de
+ * rolagem, nunca no carrinho/finalização, nem para quem já enviou, fechou há menos de 7 dias ou já tem cupom.
+ */
+export const whatsPopup = () => `<dialog class="wpop" data-wpop aria-labelledby="wpop-title" aria-describedby="wpop-text">
+  <div class="wpop-card">
+    <button type="button" class="wpop-close" data-wpop-close aria-label="Fechar">${icon('close', 26)}</button>
+    <div class="wpop-step" data-wpop-form-step>
+      <p class="wpop-kicker">Primeira compra</p>
+      <h2 id="wpop-title">Ganhe 15% OFF na sua primeira compra</h2>
+      <p id="wpop-text">Deixe seu WhatsApp e o desconto é aplicado automaticamente.</p>
+      <form class="wpop-form" method="post" action="/leads/whatsapp" data-wpop-form novalidate>
+        <div class="lead-hp" aria-hidden="true"><label>Site <input name="site" tabindex="-1" autocomplete="off"></label></div>
+        <label class="wpop-field"><span>Seu WhatsApp</span><input name="whatsapp" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="16" placeholder="(11) 91234-5678" required></label>
+        <p class="wpop-msg" role="alert" data-wpop-msg></p>
+        <button class="button button--buy button--lg" type="submit">Quero meu desconto</button>
+        <p class="wpop-legal">Ao enviar, você aceita receber o cupom e ofertas da SportsChuteiras no WhatsApp. Saia quando quiser. <a href="/privacidade">Privacidade</a></p>
+      </form>
+    </div>
+    <div class="wpop-step" data-wpop-ok-step hidden>
+      <p class="wpop-ok-icon" aria-hidden="true">${icon('check', 34)}</p>
+      <h2 data-wpop-ok-title tabindex="-1">Cupom BEMVINDO15 aplicado ✅</h2>
+      <p data-wpop-ok-text>O desconto entra sozinho no carrinho.</p>
+      <button type="button" class="button button--primary button--lg" data-wpop-close>Continuar comprando</button>
+    </div>
+  </div>
+</dialog>`;
+
 export function siteFooter({ preview = false, cart = true, menu = null } = {}) {
   const m = menu?.departments?.length ? menu : staticMenu();
   const boots = m.departments.find((d) => d.key === 'chuteiras');
@@ -286,6 +337,7 @@ export function siteFooter({ preview = false, cart = true, menu = null } = {}) {
   const company = [site.company.legalName, site.company.cnpj ? 'CNPJ ' + site.company.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : null, site.company.address].filter(Boolean);
   const social = [site.social.instagram && ['Instagram', site.social.instagram], site.social.tiktok && ['TikTok', site.social.tiktok]].filter(Boolean);
   return `<footer class="foot">
+  ${preview ? '' : leadForm()}
   <div class="foot-band"><div class="wrap foot-band-inner">
     <p class="foot-slogan">O FUTEBOL COMEÇA<br><span>NOS SEUS PÉS.</span></p>
     <ul class="foot-trust">
@@ -303,7 +355,7 @@ export function siteFooter({ preview = false, cart = true, menu = null } = {}) {
     </div>
     ${col('Chuteiras', shopCol)}
     ${others.length ? col('Bolas e acessórios', others.map((d) => [d.href, d.name])) : ''}
-    ${col('Atendimento', [['/contato', 'Fale conosco'], ['/faq', 'Perguntas frequentes'], ['/rastrear-pedido', 'Rastrear pedido'], ['/guia#tamanhos', 'Guia de tamanhos'], ...(cart ? [['/carrinho', 'Meu carrinho']] : [])])}
+    ${col('Atendimento', [['/contato', 'Fale conosco'], ['/faq', 'Perguntas frequentes'], ['/rastrear-pedido', 'Rastrear pedido'], ['/clientes', 'Quem comprou, recebeu'], ['/guia#tamanhos', 'Guia de tamanhos'], ...(cart ? [['/carrinho', 'Meu carrinho']] : [])])}
     ${col('Políticas', [['/trocas-e-devolucoes', 'Trocas e devoluções'], ['/reembolso', 'Reembolso'], ['/entrega', 'Entrega e envio'], ['/privacidade', 'Privacidade'], ['/termos', 'Termos de uso'], ['/cookies', 'Cookies']])}
     <div class="footer-info">
       <strong>Pagamento</strong>
@@ -348,6 +400,7 @@ ${minimal ? `<footer class="foot foot--minimal"><div class="wrap footnote"><span
 ${whatsappButton(whatsappContext)}
 ${cart?.drawer ? drawer : ''}
 <div class="toast" role="status" aria-live="polite" data-toast hidden></div>
+${minimal || preview ? '' : whatsPopup()}
 ${consentBanner()}
 ${scriptTags}</body></html>`;
 }
@@ -408,6 +461,8 @@ export function productCard(p, base, { local = false, eager = false, href = null
 }
 
 export function cardColor(p) {
+  // Migração 025: o card representa o modelo; as outras cores ficam na página do produto.
+  if (Number.isInteger(p.model_colors) && p.model_colors > 1) return `Disponível em ${p.model_colors} cores`;
   if (Number.isInteger(p.color_count) && p.color_count > 1) return p.color_count + ' cores';
   // A prévia local fornece a única cor aprovada como `color`.
   const label = p.color_count === 1 ? p.color_label : p.color_count == null ? p.color : null;

@@ -1,6 +1,6 @@
 // Rastreio (RastroCode): envia os pedidos pagos para a RastroCode, que gera o rastreio da entrega.
 // A chave da RastroCode fica só no servidor da loja; esta tela chama /api/painel/rastrocode com a sessão do painel.
-// O CPF/CNPJ é digitado aqui porque a loja não guarda CPF; ele vai direto para a RastroCode e não é gravado.
+// Documento: usa o CPF já gravado (criptografado) no pedido; se não houver, é digitado aqui e não é salvo.
 import { esc, icon, brl, badge, badgePedido, dataHora, cabecalho, tabelaViva, painelLateral, carregando, confirmar, empty } from './ui.js';
 
 const API = '/api/painel/rastrocode';
@@ -96,7 +96,7 @@ function detalhe(p, ctx, estado) {
     `</dl></div></section>` +
     (podeEnviar ? `<section class="card"><div class="card-head"><h3>${icon('truck', 18)} Enviar à RastroCode</h3></div><div class="card-body">` +
       (!estado.configurado ? `<div class="notice notice--warning">${icon('alert', 18)}<div>Configure <span class="mono">RASTROCODE_API_KEY</span> no servidor para enviar.</div></div>` :
-      `<form class="form" data-enviar><label class="field"><span class="field-label">CPF ou CNPJ do cliente</span><input class="input" name="documento" required inputmode="numeric" autocomplete="off" maxlength="18" placeholder="000.000.000-00"><small class="field-help">A loja não guarda CPF. Copie do comprovante do pagamento (gateway). Ele vai só para a RastroCode e não é salvo.</small></label>` +
+      `<form class="form" data-enviar><label class="field"><span class="field-label">CPF ou CNPJ do cliente</span><input class="input" name="documento"${p.tem_cpf ? '' : ' required'} inputmode="numeric" autocomplete="off" maxlength="18" placeholder="${p.tem_cpf ? 'Usar o CPF registrado no pedido' : '000.000.000-00'}"><small class="field-help">${p.tem_cpf ? 'Este pedido já tem CPF registrado (criptografado): deixe vazio para usá-lo, ou digite outro CPF/CNPJ.' : 'Pedido sem CPF registrado. Digite o CPF/CNPJ do comprador; ele vai só para a RastroCode e não é salvo.'}</small></label>` +
       `<div data-problemas></div><p class="muted"><small>Nome, e-mail, telefone, endereço e produtos são enviados a partir do pedido gravado. O total enviado é a soma dos produtos (sem frete), como exige a RastroCode. Identificador: <span class="mono">SC-${esc(p.numero)}</span>.</small></p>` +
       `<div class="row"><button class="btn btn--primary">${icon('truck', 16)} Enviar pedido</button></div></form>`) + '</div></section>' : '') +
     (p.envio === 'rejected' ? `<section class="card"><div class="card-body"><div class="notice notice--danger">${icon('alert', 18)}<div><b>A RastroCode recusou os dados.</b> Veja a resposta abaixo, corrija o que for preciso e libere um novo envio.</div></div>${json(p.resposta)}<div class="row"><button type="button" class="btn btn--secondary" data-liberar>Liberar novo envio</button></div></div></section>` : '') +

@@ -1,7 +1,7 @@
 /**
  * Carrinho, finalização e pagamento Pix da loja publicada.
- * Gateways: OmegaPay para pedidos de até R$ 200,00 (limite dela) e Paradise acima disso.
- * Se só um estiver configurado, ele atende o que conseguir.
+ * Gateways, em ordem de preferência: VizzionPay (principal, qualquer valor), OmegaPay (até R$ 200,00,
+ * limite dela) e Paradise. O primeiro configurado que aceita o valor do pedido gera o Pix.
  *
  * Princípios:
  * - Preço, frete e total são sempre recalculados no servidor; o navegador só envia SKU e quantidade.
@@ -10,7 +10,8 @@
  * - O pedido só vira "confirmado" com um snapshot do gateway obtido pela API (webhook ou
  *   consulta da página do pedido), decidido por decideVerifiedPixEvent. O corpo do webhook
  *   nunca é usado como prova.
- * - O CPF é enviado ao gateway e não é gravado no banco da loja.
+ * - O CPF é enviado ao gateway e gravado no banco só criptografado (CPF_ENCRYPTION_KEY, server/cpf-cripto.mjs).
+ *   Sem a chave, o CPF não é gravado e a compra segue normalmente.
  */
 import express from 'express';
 import { randomUUID } from 'node:crypto';
@@ -19,6 +20,8 @@ import { orderAssemblyRepository, OrderAssemblyError } from './order-assembly.mj
 import { decideVerifiedPixEvent } from './pix-state.mjs';
 import { createParadiseClient } from './paradise.mjs';
 import { createOmegaPayClient } from './omegapay.mjs';
+import { createVizzionPayClient } from './vizzionpay.mjs';
+import { encryptCpf } from './cpf-cripto.mjs';
 
 class CheckoutPixError extends Error {
   constructor(code) { super('Pix: ' + code); this.code = code; }
@@ -28,6 +31,7 @@ import { paymentBadges } from './pagamento-icones.mjs';
 import { shippingOptions } from './store-config.mjs';
 import { attributionRecorder } from './atribuicao.mjs';
 import { merchRepository, noBenefits } from './catalogo-comercial.mjs';
+import { savedCoupon, saveCoupon, forgetCoupon } from './cupom-salvo.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SKU = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -50,8 +54,14 @@ export function checkoutSettings(env = process.env, { fetchImpl } = {}) {
   const origin = new URL(env.APP_ORIGIN);
   if (origin.protocol !== 'https:') return { error: 'APP_ORIGIN precisa ser HTTPS para receber o aviso do gateway' };
   const groups = {
+    vizzionpay: ['VIZZIONPAY_PUBLIC_KEY', 'VIZZIONPAY_SECRET_KEY', 'VIZZIONPAY_WEBHOOK_TOKEN'],
     paradise: ['PARADISE_API_KEY', 'PARADISE_API_BASE_URL', 'PARADISE_STORE_ID', 'PARADISE_WEBHOOK_TOKEN'],
     omegapay: ['OMEGAPAY_PUBLIC_KEY', 'OMEGAPAY_SECRET_KEY', 'OMEGAPAY_WEBHOOK_TOKEN'],
+  };
+  const clients = {
+    vizzionpay: () => createVizzionPayClient({ publicKey: env.VIZZIONPAY_PUBLIC_KEY, secretKey: env.VIZZIONPAY_SECRET_KEY, fetchImpl }),
+    paradise: () => createParadiseClient({ apiKey: env.PARADISE_API_KEY, baseUrl: env.PARADISE_API_BASE_URL, storeId: env.PARADISE_STORE_ID, productHash: env.PARADISE_PRODUCT_HASH || '', fetchImpl }),
+    omegapay: () => createOmegaPayClient({ publicKey: env.OMEGAPAY_PUBLIC_KEY, secretKey: env.OMEGAPAY_SECRET_KEY, fetchImpl }),
   };
   const gateways = {};
   for (const [name, keys] of Object.entries(groups)) {
@@ -62,14 +72,12 @@ export function checkoutSettings(env = process.env, { fetchImpl } = {}) {
     if (env[tokenKey].length < 32) return { error: tokenKey + ' precisa de 32+ caracteres' };
     let client;
     try {
-      client = name === 'paradise'
-        ? createParadiseClient({ apiKey: env.PARADISE_API_KEY, baseUrl: env.PARADISE_API_BASE_URL, storeId: env.PARADISE_STORE_ID, productHash: env.PARADISE_PRODUCT_HASH || '', fetchImpl })
-        : createOmegaPayClient({ publicKey: env.OMEGAPAY_PUBLIC_KEY, secretKey: env.OMEGAPAY_SECRET_KEY, fetchImpl });
+      client = clients[name]();
     } catch (error) { return { error: 'configuração de ' + name + ' inválida (' + (error.code ?? 'erro') + ')' }; }
     if (!client) return { error: 'chaves de ' + name + ' inválidas' };
     gateways[name] = { client, webhookToken: env[tokenKey] };
   }
-  if (!Object.keys(gateways).length) return { error: 'faltam as variáveis de um gateway (PARADISE_* ou OMEGAPAY_*)' };
+  if (!Object.keys(gateways).length) return { error: 'faltam as variáveis de um gateway (VIZZIONPAY_*, PARADISE_* ou OMEGAPAY_*)' };
   return { gateways, origin: origin.origin };
 }
 
@@ -162,14 +170,14 @@ const carrierNote = `<div class="carrier-note">${correiosMark}<p><strong>Frete g
 /**
  * @param {object} o
  * @param o.db           pg.Pool (ou PGlite nos testes)
- * @param o.gateways     { paradise?: { client, webhookToken }, omegapay?: { client, webhookToken } }
+ * @param o.gateways     { vizzionpay?, paradise?, omegapay?: { client, webhookToken } }
  * @param o.client       (compatibilidade) cliente Paradise sozinho — equivale a gateways.paradise
  * @param o.shipping     opções de frete [{ id, name, cents, days }] (padrão: store-config)
  * @param o.origin       origem pública HTTPS da loja (APP_ORIGIN)
  * @param o.webhookToken (compatibilidade) token do webhook da Paradise
  * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
  */
-export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null }) {
+export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null, cpfKey = null, onPaid = null }) {
   // Campanhas de brinde/desconto (migração 020). Sem ela, nenhum benefício e o fluxo é o mesmo de antes.
   const promo = merch ?? merchRepository(db, { log });
   const recordAttribution = attributionRecorder(db, { log });
@@ -179,8 +187,12 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   }
   // Cartão (Stripe, server/stripe-checkout.mjs): só para consultar/confirmar; gatewayFor continua só com Pix.
   if (card) gw.stripe = { provider: 'stripe', client: card };
-  /** OmegaPay até o limite dela; acima disso, Paradise. null = nenhum gateway aceita este valor. */
-  const gatewayFor = (totalCents) => (gw.omegapay && totalCents <= gw.omegapay.client.maxCents ? gw.omegapay : gw.paradise) ?? null;
+  /** Ordem de preferência do Pix: VizzionPay (principal), OmegaPay (até o limite dela) e Paradise. */
+  const PIX_ORDER = ['vizzionpay', 'omegapay', 'paradise'];
+  const limitOf = (g) => g.client.maxCents ?? Number.POSITIVE_INFINITY;
+  /** Primeiro gateway configurado que aceita o valor. null = nenhum gateway aceita este valor. */
+  const gatewayFor = (totalCents) => PIX_ORDER.map((p) => gw[p]).find((g) => g && totalCents <= limitOf(g)) ?? null;
+  const pixMaxCents = () => Math.max(0, ...PIX_ORDER.map((p) => gw[p]).filter(Boolean).map(limitOf));
   const assembly = orderAssemblyRepository(db);
   const secure = origin.startsWith('https:');
   const cookie = (res, name, value, maxAge) => res.append('Set-Cookie',
@@ -215,6 +227,24 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     if (e.reason) return { code, error: couponMessages[e.reason] ?? couponMessages.invalido };
     return { code: e.code, discount: e.discount_cents };
   }
+  /**
+   * Cupom guardado no navegador (pop-up de WhatsApp ou aplicado antes): { coupon } quando vale para este subtotal,
+   * { hint } quando falta chegar ao mínimo (fica guardado e entra sozinho depois). Inválido/esgotado: esquece o cupom.
+   */
+  async function savedCouponFor(req, res, base) {
+    const code = savedCoupon(req);
+    if (!code || !(await couponsReady())) return {};
+    const q = await quoteCoupon(code, base);
+    if (q?.discount) return { coupon: q };
+    const { rows: [c] } = await db.query('SELECT kind, value, min_subtotal_cents FROM sports.coupons WHERE code = $1', [code]);
+    const { rows: [e] } = await db.query('SELECT reason FROM sports.coupon_evaluate($1, $2)', [code, base]);
+    if (c && e?.reason === 'minimo') {
+      const what = c.kind === 'percent' ? `de ${c.value}%` : `de ${brl(c.value)}`;
+      return { hint: `Seu cupom ${what} (${code}) será aplicado em compras acima de ${brl(c.min_subtotal_cents)}.` };
+    }
+    forgetCoupon(req, res);
+    return {};
+  }
 
   async function priced(lines) {
     if (!lines.size) return { items: [], subtotal: 0 };
@@ -231,7 +261,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
 
   /** Aplica um snapshot verificado do gateway (webhook ou consulta). */
   async function applyVerifiedCharge(charge, eventId) {
-    return inTransaction(db, async (tx) => {
+    let pago = null;
+    const result = await inTransaction(db, async (tx) => {
       const { rows: [row] } = await tx.query(
         `SELECT p.id AS payment_id, p.order_id, p.provider_charge_id, p.amount_cents, p.status AS payment_status, p.expires_at,
                 o.status AS order_status, o.total_cents
@@ -253,6 +284,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           [row.payment_id, decision.paymentStatus, decision.paidAt ?? null]);
         if (decision.orderStatus === 'confirmed') {
           await tx.query("UPDATE sports.orders SET status = 'confirmed' WHERE id = $1", [row.order_id]);
+          pago = row.order_id;
           await tx.query("INSERT INTO sports.order_history (order_id, status) VALUES ($1, 'confirmed')", [row.order_id]);
           // Estoque finito (se houver): a reserva vira baixa definitiva.
           const { rows: reservations } = await tx.query(
@@ -270,6 +302,9 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       if (decision.action === 'review') log('checkout.pix.revisao', decision.reason, row.order_id);
       return decision;
     });
+    // Confirmação pelo WhatsApp só depois de gravar: uma falha no envio nunca desfaz o pagamento.
+    if (pago && onPaid) await Promise.resolve().then(() => onPaid(pago)).catch(() => log('checkout.aviso_pago', 'SEM_CODIGO'));
+    return result;
   }
 
   /** Garante uma cobrança Pix pendente para o pedido (no máximo uma). */
@@ -412,10 +447,14 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   router.get('/carrinho', async (req, res, next) => {
     try {
       const { items, subtotal, missing, benefits } = await priced(parseCart(readCookie(req, CART)));
+      const saved = items.length ? await savedCouponFor(req, res, subtotal - (benefits.discount_cents ?? 0)) : {};
+      const savedNote = saved.coupon ? `<p class="coupon-saved is-ok">${icon('tag', 16)} <span>Cupom <b>${esc(saved.coupon.code)}</b> aplicado ✅</span></p>`
+        : saved.hint ? `<p class="coupon-saved">${icon('tag', 16)} <span>${esc(saved.hint)}</span></p>` : '';
       const giftCards = (benefits.gifts ?? []).map((g) =>
         `<article class="cart-line cart-line--gift"><span class="cart-thumb" aria-hidden="true">${thumb({ storage_key: g.storage_key, alt_text: '' })}</span><div><p class="gift-flag">${icon('box', 14)} Brinde da promoção ${esc(g.campaign)}</p><strong>${esc(g.product_name)}</strong>` +
         `<p class="muted">${g.size ? 'Tamanho ' + esc(g.size) + ' · ' : ''}${esc(g.color ?? '')} · 1 unidade</p><p class="price"><b>Grátis</b></p></div>` +
         '<div class="cart-line-actions"><small class="muted">Incluído automaticamente enquanto a compra cumprir a condição.</small></div></article>').join('');
+      const social = items.length ? await proof().catch(() => '') : '';
       const body = !items.length
         ? `<section class="wrap block"><div class="empty">${icon('bag', 40)}<h1 class="page-title">Seu carrinho está vazio</h1><p>Escolha sua chuteira por tipo de campo, marca ou numeração.</p><p><a class="button button--primary button--lg" href="/catalogo">Ver chuteiras ${icon('arrow')}</a></p></div></section>`
         : '<section class="wrap block checkout-page">' + steps(0) +
@@ -431,9 +470,11 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
             `<button type="button" class="icon-btn" data-step="1" aria-label="Aumentar quantidade">${icon('plus', 16)}</button></span>` +
             '<noscript><button class="button button--ghost">Atualizar</button></noscript></form>' +
             `<form method="post" action="/carrinho/atualizar" class="remove-form"><input type="hidden" name="sku" value="${esc(i.sku)}"><input type="hidden" name="quantidade" value="0"><button class="link-button">Remover</button></form></div></article>`).join('') +
-          giftCards + '</div>' + summary(items, subtotal, null, null,
-            `<p class="checkout-actions"><a class="button button--primary button--lg" href="/finalizar">Finalizar compra ${icon('arrow')}</a></p>` +
-            '', benefits) + '</div></section>';
+          giftCards + '</div>' + summary(items, subtotal, null, saved.coupon ?? null,
+            savedNote + `<p class="checkout-actions"><a class="button button--buy button--lg" href="/finalizar">Finalizar compra ${icon('arrow')}</a></p>` +
+            social, benefits) + '</div></section>' +
+          // Barra fixa do celular (ui.js mostra quando o botão do resumo sai da tela; sem JS fica oculta).
+          `<div class="buybar cartbar" data-cartbar hidden><div class="wrap"><span><small data-cartbar-label>Total</small><b data-cartbar-total></b></span><a class="button button--buy" href="/finalizar">Finalizar compra ${icon('arrow')}</a></div></div>`;
       render(res, { title: 'Carrinho', description: 'Seu carrinho na SportsChuteiras.', body, robots: 'noindex' });
     } catch (error) { next(error); }
   });
@@ -447,7 +488,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     return ms > Date.now() + 15_000 && ms <= Date.now() + 30 * 60_000 ? value : null;
   };
   const field = (name, label, b, extra = '') => `<label>${label}<input name="${name}" value="${esc(b?.[name] ?? '')}" ${extra}></label>`;
-  function checkoutForm(res, { items, subtotal, buyer = {}, errors = [], attempt, validity = freshValidity(), coupon = null, couponsOn = false, benefits = noBenefits() }) {
+  function checkoutForm(res, { items, subtotal, buyer = {}, errors = [], attempt, validity = freshValidity(), coupon = null, couponsOn = false, benefits = noBenefits(), couponHint = '', social = '' }) {
     const chosen = shipping.find((o) => o.id === buyer.frete) ?? shipping[0];
     const discount = (coupon?.discount ?? 0) + (benefits?.discount_cents ?? 0);
     render(res, {
@@ -477,7 +518,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `<label>Estado<select name="uf" required><option value="">Escolha</option>${UFS.map((u) => `<option${buyer.uf === u ? ' selected' : ''}>${u}</option>`).join('')}</select></label></fieldset>` +
         '<fieldset class="shipping-choice"><legend><span class="step-n">3</span>Entrega</legend>' + carrierNote + shipping.map((o) =>
           `<label class="check"><input type="radio" name="frete" value="${esc(o.id)}" data-cents="${o.cents}" data-name="${esc(o.name)}"${(buyer.frete ?? shipping[0].id) === o.id ? ' checked' : ''} required><span><strong>${esc(o.name)}</strong> — ${esc(price(o.cents))} · entrega em até ${o.days} dias<br><small>Total: ${esc(brl(subtotal - discount + o.cents))}</small></span></label>`).join('') + '</fieldset>' +
-        (couponsOn ? couponField(coupon) : '') +
+        (couponsOn ? couponField(coupon, couponHint) : '') +
         (card
           ? '<fieldset class="pay-choice"><legend><span class="step-n">4</span>Pagamento</legend>' +
             `<label class="check pay-option"><input type="radio" name="pagamento" value="pix"${buyer.pagamento !== 'cartao' ? ' checked' : ''} required>${icon('pix')}<span><strong>Pix</strong><br><small class="muted">O QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.</small></span></label>` +
@@ -486,11 +527,12 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `<label class="check"><input type="checkbox" name="aceite"${buyer.aceite ? ' checked' : ''} required><span>Li e aceito os <a href="/termos" target="_blank">Termos de Uso</a> e a <a href="/trocas-e-devolucoes" target="_blank">Política de Trocas</a>.</span></label>` +
         '<p class="muted">Seus dados são usados para entrega, emissão da cobrança e atendimento, conforme a <a href="/privacidade" target="_blank">Política de Privacidade</a>.</p>' +
         `<p class="pay-total">Total a pagar <strong data-checkout-total>${esc(brl(subtotal - discount + chosen.cents))}</strong></p>` +
-        `<button class="button button--primary button--lg">${icon('lock', 18)} ${card ? 'Finalizar pedido' : 'Gerar Pix e finalizar'}</button></form>` + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, '', benefits) + '</div></section>',
+        `<button class="button button--primary button--lg">${icon('lock', 18)} ${card ? 'Finalizar pedido' : 'Gerar Pix e finalizar'}</button></form>` + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, social, benefits) + '</div></section>',
     }, errors.length ? 422 : 200);
   }
   // "Aplicar" e "Remover" recarregam a tela sem criar pedido (formnovalidate: não exige o resto do formulário).
-  const couponField = (coupon) => '<fieldset class="coupon-field"><legend>Cupom de desconto</legend>' +
+  const couponField = (coupon, hint = '') => '<fieldset class="coupon-field"><legend>Cupom de desconto</legend>' +
+    (hint && !coupon?.discount ? `<p class="coupon-saved">${icon('tag', 16)} <span>${esc(hint)}</span></p>` : '') +
     (coupon?.discount
       ? `<p class="coupon-ok">Cupom <strong>${esc(coupon.code)}</strong> aplicado: − ${esc(brl(coupon.discount))} nos produtos.</p><input type="hidden" name="cupom" value="${esc(coupon.code)}">` +
         '<button class="link-button" name="acao" value="remover_cupom" formnovalidate>Remover cupom</button>'
@@ -520,7 +562,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       scopeOf(req, res);
       const { items, subtotal, benefits } = await priced(parseCart(readCookie(req, CART)));
       if (!items.length) return res.redirect(303, '/carrinho');
-      checkoutForm(res, { items, subtotal, benefits, attempt: randomUUID(), couponsOn: await couponsReady() });
+      const saved = await savedCouponFor(req, res, subtotal - (benefits.discount_cents ?? 0));
+      checkoutForm(res, { items, subtotal, benefits, attempt: randomUUID(), couponsOn: await couponsReady(), coupon: saved.coupon ?? null, couponHint: saved.hint ?? '', social: await proof().catch(() => '') });
     } catch (error) { next(error); }
   });
 
@@ -545,8 +588,16 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       const action = req.body.acao;
       // O cupom vale sobre o valor dos produtos já com o desconto da campanha (mesma regra do banco).
       const campaignCents = benefits.discount_cents ?? 0;
-      const coupon = couponsOn && action !== 'remover_cupom' ? await quoteCoupon(couponCode(req.body.cupom), subtotal - campaignCents) : null;
-      const again = (extra) => checkoutForm(res, { items, subtotal, benefits, buyer: { ...buyer, cpf: '' }, couponsOn, ...extra });
+      let coupon = couponsOn && action !== 'remover_cupom' ? await quoteCoupon(couponCode(req.body.cupom), subtotal - campaignCents) : null;
+      // Cupom guardado no navegador (pop-up): entra quando o campo veio vazio e ele vale para esta compra.
+      let couponHint = '';
+      if (couponsOn && !coupon && action !== 'remover_cupom' && action !== 'cupom') {
+        const saved = await savedCouponFor(req, res, subtotal - campaignCents);
+        coupon = saved.coupon ?? null; couponHint = saved.hint ?? '';
+      }
+      if (action === 'remover_cupom') forgetCoupon(req, res);
+      else if (action === 'cupom' && coupon?.discount) saveCoupon(req, res, coupon.code);
+      const again = (extra) => checkoutForm(res, { items, subtotal, benefits, buyer: { ...buyer, cpf: '' }, couponsOn, couponHint, ...extra });
       if (action === 'cupom' || action === 'remover_cupom') {
         // Só atualiza a tela; nova tentativa para o pedido refletir o cupom escolhido.
         return again({ attempt: randomUUID(), coupon });
@@ -554,7 +605,9 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       if (coupon?.error) errors.push(coupon.error + ' Remova o cupom ou use outro.');
       const discount = (coupon?.discount ?? 0) + campaignCents;
       if (!option) errors.push('Escolha o tipo de entrega.');
-      else if (!byCard && !gatewayFor(subtotal - discount + option.cents)) errors.push('No momento o Pix está disponível para pedidos de até ' + brl(gw.omegapay?.client.maxCents ?? 0) + '. Divida a compra em pedidos menores ou fale com o atendimento.');
+      else if (!byCard && !gatewayFor(subtotal - discount + option.cents)) errors.push(Number.isFinite(pixMaxCents()) && pixMaxCents() > 0
+        ? 'No momento o Pix está disponível para pedidos de até ' + brl(pixMaxCents()) + '. Divida a compra em pedidos menores ou fale com o atendimento.'
+        : 'O Pix está indisponível no momento. Fale com o atendimento.');
       if (errors.length) return again({ errors, attempt, validity, coupon: coupon?.error ? { code: coupon.code } : coupon });
       const quote = () => ({
         items: items.map((i) => ({ sku: i.sku, quantity: i.quantity, unitPriceCents: i.unit_price_cents })),
@@ -607,9 +660,11 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         }
       }
       await db.query(
-        `INSERT INTO sports.order_private_details (order_id, buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, complement, neighborhood, city, state)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,nullif($8,''),$9,$10,$11) ON CONFLICT (order_id) DO NOTHING`,
-        [order.order_id, buyer.nome, buyer.email, buyer.telefone, buyer.cep, buyer.rua, buyer.numero, buyer.complemento, buyer.bairro, buyer.cidade, buyer.uf]);
+        `INSERT INTO sports.order_private_details (order_id, buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, complement, neighborhood, city, state, cpf_ciphertext)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,nullif($8,''),$9,$10,$11,$12) ON CONFLICT (order_id) DO NOTHING`,
+        [order.order_id, buyer.nome, buyer.email, buyer.telefone, buyer.cep, buyer.rua, buyer.numero, buyer.complemento, buyer.bairro, buyer.cidade, buyer.uf,
+          cpfKey ? encryptCpf(buyer.cpf, cpfKey) : null]);
+      await saveCustomer(order.order_id);
       try {
         // Cartão: a sessão da Stripe é criada aqui, com o total final do pedido (itens, promoções, cupom e frete).
         if (byCard) await ensureCard(order, buyer.email);
@@ -620,14 +675,33 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       }
       await recordAttribution(order.order_id, req);
       cookie(res, CART, '', 0);
+      // Cupom usado neste pedido não volta sozinho na próxima compra.
+      if (coupon?.discount) forgetCoupon(req, res);
       res.redirect(303, '/pedido/' + order.order_id);
     } catch (error) { next(error); }
   });
 
-  // OmegaPay bloqueia consultas repetidas: só como reserva, se o aviso não chegou em 2 min, e no máximo a cada 2 min.
+  // Cliente do painel (migração 034): cria ou atualiza o cadastro pelo e-mail do pedido e liga o pedido a ele.
+  // Sem a migração, não faz nada; uma falha aqui nunca impede a compra.
+  let customerFn = null; let customerFnAt = 0;
+  async function saveCustomer(orderId) {
+    try {
+      if (customerFn === null || (!customerFn && Date.now() - customerFnAt > 60_000)) {
+        customerFnAt = Date.now();
+        const { rows: [r] } = await db.query("SELECT to_regprocedure('sports.salvar_cliente_do_pedido(uuid)') IS NOT NULL AS ok");
+        customerFn = Boolean(r?.ok);
+      }
+      if (customerFn) await db.query('SELECT sports.salvar_cliente_do_pedido($1)', [orderId]);
+    } catch (error) {
+      log('checkout.cliente', /^[A-Z0-9_]{1,40}$/.test(error?.code ?? '') ? error.code : 'SEM_CODIGO');
+    }
+  }
+
+  // VizzionPay e OmegaPay (mesma plataforma) bloqueiam consultas repetidas: só como reserva,
+  // se o aviso não chegou em 2 min, e no máximo a cada 2 min.
   const lastCheck = new Map();
   function shouldCheck(pay) {
-    if (pay.provider !== 'omegapay') return true;
+    if (pay.provider !== 'omegapay' && pay.provider !== 'vizzionpay') return true;
     const t = Date.now(); // relógio real: created_at vem do banco
     if (t - new Date(pay.created_at).getTime() < 2 * 60_000 || t - (lastCheck.get(pay.id) ?? 0) < 2 * 60_000) return false;
     if (lastCheck.size > 5000) lastCheck.clear();
@@ -663,7 +737,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       if (!o) return res.status(404).type('text').send('Pedido não encontrado neste navegador.');
       const g = gw[o.pay?.provider];
       if (o.status === 'awaiting_payment' && o.pay?.status === 'pending' && g && shouldCheck(o.pay)) {
-        // Não depende só do webhook: consulta o gateway ao abrir a página (OmegaPay: com intervalo, ela bloqueia polling).
+        // Não depende só do webhook: consulta o gateway ao abrir a página (VizzionPay/OmegaPay: com intervalo, bloqueiam polling).
         try {
           const charge = await g.client.findByReference(o.id, o.pay);
           if (charge) await applyVerifiedCharge(charge, `${g.provider}:${charge.chargeId}:${charge.providerStatus}`.slice(0, 200));

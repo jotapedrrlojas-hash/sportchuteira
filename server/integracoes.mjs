@@ -4,6 +4,7 @@
  * ligado/desligado, modo (teste/produção), motivo em texto e IDs públicos. Nenhuma chave ou token sai daqui.
  */
 import { site, rastrocode, analytics, consentMode, shippingOptions } from './store-config.mjs';
+import { tiktokAdsConfig } from './tiktok-ads.mjs';
 
 const item = (id, nome, grupo, estado, detalhe, extra = {}) => ({ id, nome, grupo, estado, detalhe, ...extra });
 
@@ -13,11 +14,13 @@ const item = (id, nome, grupo, estado, detalhe, extra = {}) => ({ id, nome, grup
  * @param o.stripe    resultado de stripeSettings(env) ({ publishableKey, webhookSecret } ou { error })
  * @param o.schemaOk  banco com as migrações do checkout
  */
-export function integrationStatus({ env = process.env, checkout = {}, stripe = {}, schemaOk = true } = {}) {
-  const gateways = Object.keys(checkout.gateways ?? {});
+export function integrationStatus({ env = process.env, checkout = {}, stripe = {}, schemaOk = true, cpf = null, whatsapp = null } = {}) {
+  // Mesma ordem de preferência do checkout (server/loja-checkout.mjs): o primeiro é o principal.
+  const nomes = { vizzionpay: 'VizzionPay', omegapay: 'OmegaPay (até R$ 200)', paradise: 'Paradise' };
+  const gateways = Object.keys(nomes).filter((g) => checkout.gateways?.[g]);
   const pix = checkout.error ? item('pix', 'Pix', 'Pagamentos', 'desligado', 'Checkout desligado: ' + checkout.error + '.')
     : !schemaOk ? item('pix', 'Pix', 'Pagamentos', 'atencao', 'Gateway configurado, mas o banco não tem as migrações do checkout (004, 006 e 013).')
-    : item('pix', 'Pix', 'Pagamentos', 'ligado', 'Gateway: ' + gateways.map((g) => (g === 'omegapay' ? 'OmegaPay' : 'Paradise')).join(' + ') + '. Confirmação automática pelo aviso (webhook) do gateway.');
+    : item('pix', 'Pix', 'Pagamentos', 'ligado', 'Gateway principal: ' + nomes[gateways[0]] + (gateways.length > 1 ? ' (reserva: ' + gateways.slice(1).map((g) => nomes[g]).join(', ') + ')' : '') + '. Confirmação automática pelo aviso (webhook) do gateway.');
   const mode = stripe.publishableKey?.startsWith('pk_live_') ? 'produção' : 'teste';
   const cartao = checkout.error ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'desligado', 'Depende do checkout Pix estar ligado.')
     : stripe.error ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'desligado', 'Desligado: ' + stripe.error + '.')
@@ -38,6 +41,8 @@ export function integrationStatus({ env = process.env, checkout = {}, stripe = {
       pixel('ga4', 'Google Analytics 4', analytics.ga4, 'Opcional. Cole o ID de medição (G-…) abaixo.'),
       item('cookies', 'Aviso de cookies (LGPD)', 'Anúncios e medição', 'ligado',
         consentMode === 'off' ? 'Desligado por configuração (COOKIE_CONSENT=off).' : 'Os pixels só carregam depois que o visitante aceita a medição.'),
+      tiktokAdsItem(env),
+      item('leads', 'Cadastro de leads (sem login)', 'Anúncios e medição', 'ligado', 'Formulário "Receba ofertas" no rodapé da loja. Os contatos aparecem em Marketing → Leads.'),
       item('utm', 'Campanhas (UTM)', 'Anúncios e medição', 'ligado', 'A loja guarda a campanha do link do anúncio por 30 dias e grava no pedido.'),
       env.PRODUCT_MEDIA_BASE_URL ? item('imagens', 'Imagens dos produtos (Supabase Storage)', 'Loja', 'ligado', 'Fotos servidas pela própria loja, redimensionadas.')
         : item('imagens', 'Imagens dos produtos (Supabase Storage)', 'Loja', 'desligado', 'Falta PRODUCT_MEDIA_BASE_URL no servidor: a loja mostra produtos sem foto.'),
@@ -45,9 +50,23 @@ export function integrationStatus({ env = process.env, checkout = {}, stripe = {
         : item('whatsapp', 'WhatsApp de atendimento', 'Loja', 'desligado', 'Falta WHATSAPP_NUMBER no servidor (DDI + DDD + número).'),
       site.company.email ? item('email', 'E-mail de atendimento', 'Loja', 'ligado', 'Mostrado nas páginas de contato e políticas.', { valor: site.company.email })
         : item('email', 'E-mail de atendimento', 'Loja', 'desligado', 'Falta COMPANY_EMAIL no servidor.'),
+      !whatsapp ? item('whatsapp_api', 'WhatsApp: confirmação de pagamento (API oficial da Meta)', 'Loja', 'desligado', 'Para enviar a confirmação automática, cadastre na Vercel WHATSAPP_CLOUD_TOKEN e WHATSAPP_PHONE_NUMBER_ID e publique a loja de novo.')
+        : whatsapp.error ? item('whatsapp_api', 'WhatsApp: confirmação de pagamento (API oficial da Meta)', 'Loja', 'atencao', 'Configuração incompleta: ' + whatsapp.error + '.')
+        : item('whatsapp_api', 'WhatsApp: confirmação de pagamento (API oficial da Meta)', 'Loja', 'ligado', 'Token e número configurados no servidor. Ligue a mensagem e informe o modelo aprovado abaixo.', { valor: 'Número ' + whatsapp.phoneNumberId }),
+      Buffer.isBuffer(cpf) ? item('cpf', 'CPF dos clientes (criptografado)', 'Loja', 'ligado', 'O CPF de cada pedido é gravado criptografado e aparece no pedido para administrador, gerente e atendimento.')
+        : cpf?.error ? item('cpf', 'CPF dos clientes (criptografado)', 'Loja', 'atencao', cpf.error + '. O CPF não está sendo gravado.')
+        : item('cpf', 'CPF dos clientes (criptografado)', 'Loja', 'desligado', 'Falta CPF_ENCRYPTION_KEY (32+ caracteres) no servidor: o CPF vai só para o gateway e não fica salvo.'),
       item('catalogo', 'Catálogo (Google Drive)', 'Loja', 'atencao', 'Sem sincronização automática: os produtos são cadastrados no painel ou importados por CSV.'),
     ],
   };
+}
+
+function tiktokAdsItem(env) {
+  const c = tiktokAdsConfig(env);
+  if (!c) return item('tiktok_ads', 'TikTok Ads (métricas das campanhas)', 'Anúncios e medição', 'desligado', 'Para ver gasto, cliques e conversões das campanhas no painel, cadastre na Vercel TIKTOK_ADS_ACCESS_TOKEN e TIKTOK_ADS_ADVERTISER_ID (e CRON_SECRET para a atualização diária).');
+  if (c.error) return item('tiktok_ads', 'TikTok Ads (métricas das campanhas)', 'Anúncios e medição', 'atencao', c.error);
+  return item('tiktok_ads', 'TikTok Ads (métricas das campanhas)', 'Anúncios e medição', 'ligado',
+    'Conta de anúncios ' + c.advertiserId + '. Atualização ' + (env.CRON_SECRET ? 'diária automática e' : 'pelo botão "Atualizar agora" (sem CRON_SECRET não há atualização diária)') + (env.CRON_SECRET ? ' pelo botão "Atualizar agora".' : '.'), { valor: c.advertiserId });
 }
 
 /** Grava o status no banco (tabela da migração 023). Sem a migração, não faz nada. */

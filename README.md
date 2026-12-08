@@ -8,10 +8,10 @@ Loja de chuteiras publicada em https://www.sportschuteiras.com, com painel admin
 - Auditoria técnica: [`docs/AUDITORIA.md`](docs/AUDITORIA.md)
 
 ## Arquitetura
-- **Loja**: Node.js ≥ 22, Express 5, HTML renderizado no servidor (pouco JavaScript no navegador: `server/assets/ui.js`). Na Vercel roda como função (`api/index.mjs`, região `gru1`); localmente, `server/start.mjs`.
+- **Loja**: Node.js ≥ 22, Express 5, HTML renderizado no servidor (pouco JavaScript no navegador: `server/assets/ui.js`). Na Vercel roda como função (`api/index.mjs`, região `pdx1`, a mesma do banco Supabase em us-west-2); localmente, `server/start.mjs`.
 - **Banco**: Supabase Postgres, esquema `sports`, migrações em `db/migrations/001…020` (aplicar em ordem; todas aditivas). `db/checkout-supabase.sql` junta as do checkout.
 - **Fotos**: Supabase Storage (bucket público `produtos`), servidas reduzidas e com cache pela rota `/img/<largura>/<arquivo>` (`server/imagens.mjs`).
-- **Painel**: `admin-web/` — site estático (projeto Vercel separado) que chama funções RPC do Supabase com checagem de perfil (`sc_painel`, `sc_operacao`, `sc_relatorio`, `sc_vitrine`, `sc_envio`, `sc_cupom`, `sc_pendencias`, `sc_catalogo_vitrine`, `sc_campanha`). Toda alteração fica em `sports.admin_audit`.
+- **Painel**: `admin-web/` — site estático (projeto Vercel separado) que chama funções RPC do Supabase com checagem de perfil (`sc_painel`, `sc_operacao`, `sc_relatorio`, `sc_vitrine`, `sc_envio`, `sc_cupom`, `sc_pendencias`, `sc_catalogo_vitrine`, `sc_campanha`, `sc_marketing`, `sc_leads`, `sc_ads`). Toda alteração fica em `sports.admin_audit`.
 
 ## Módulos principais (`server/`)
 | Arquivo | Função |
@@ -20,7 +20,8 @@ Loja de chuteiras publicada em https://www.sportschuteiras.com, com painel admin
 | `catalog-data.mjs` | Consultas do catálogo (filtros, paginação, página do produto) |
 | `catalogo-comercial.mjs` | Menu por departamento, coleções (Premium, Pronta entrega) e brindes/descontos do carrinho (migração 020; sem ela, a loja segue como antes) |
 | `loja-checkout.mjs` | Carrinho (cookie), finalização, cupons, pedido idempotente, página do pedido com Pix |
-| `omegapay.mjs`, `paradise.mjs`, `pix-state.mjs` | Gateways Pix (OmegaPay até R$ 200, Paradise acima) e regras de confirmação |
+| `vizzionpay.mjs`, `omegapay.mjs`, `paradise.mjs`, `pix-state.mjs` | Gateways Pix (VizzionPay principal, qualquer valor; OmegaPay até R$ 200 e Paradise como reserva) e regras de confirmação |
+| `leads.mjs`, `tiktok-ads.mjs` | Cadastro de leads sem login (POST `/leads`, migração 031) e métricas reais do TikTok Ads (Marketing API, sincronização diária + botão no painel) |
 | `rastreio-publico.mjs` | Rastreio por número do pedido + e-mail, só com etapas registradas |
 | `imagens.mjs` | Redimensionamento das fotos com cache de CDN |
 | `store-config.mjs` | Dados da loja, frete, contatos e medição (vindos das variáveis de ambiente) |

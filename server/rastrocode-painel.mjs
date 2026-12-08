@@ -11,18 +11,20 @@
  *   POST /api/painel/rastrocode/pedidos/:numero/enviar   { documento }  → cria o pedido na RastroCode
  *   POST /api/painel/rastrocode/pedidos/:numero/liberar  { conferido }  → devolve à fila um envio recusado/incerto
  *
+ * Documento: se o campo vier vazio, usa o CPF já gravado (criptografado) no pedido, lido com CPF_ENCRYPTION_KEY.
  * O CPF/CNPJ digitado é usado só nesta requisição: não é gravado nem registrado em log.
  */
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { dispatchRepository, createDispatcher, mapRastrocodeOrder } from './rastrocode.mjs';
+import { decryptCpf, chaveValida } from './cpf-cripto.mjs';
 
 /** Perfis que podem enviar pedidos à RastroCode (consome créditos da conta). */
 export const PERFIS_RASTROCODE = ['superadmin', 'store_admin', 'gerente'];
 const ENVIOS = ['nao_enviado', 'pending', 'sending', 'accepted', 'retry', 'needs_review', 'rejected'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function createRastrocodePainel({ db, client, verifyToken, allowedOrigins = [], now = () => new Date(), log = () => {} }) {
+export function createRastrocodePainel({ db, client, verifyToken, allowedOrigins = [], cpfKey = null, now = () => new Date(), log = () => {} }) {
   const router = express.Router();
   const repo = dispatchRepository(db);
   const dispatch = (documento) => createDispatcher({ repo, client, now, log, mapOrder: (o) => mapRastrocodeOrder(o, { document: documento }) });
@@ -94,7 +96,11 @@ export function createRastrocodePainel({ db, client, verifyToken, allowedOrigins
       if (!client) return semChave(res);
       const p = await pedido(req, res);
       if (!p) return;
-      const documento = typeof req.body?.documento === 'string' ? req.body.documento : '';
+      let documento = typeof req.body?.documento === 'string' ? req.body.documento : '';
+      if (!documento.replace(/\D/g, '') && chaveValida(cpfKey)) {
+        const { rows: [d] } = await db.query('SELECT cpf_ciphertext FROM sports.order_private_details WHERE order_id = $1', [p.id]);
+        if (d?.cpf_ciphertext) { try { documento = decryptCpf(d.cpf_ciphertext, cpfKey); } catch { /* chave trocada: pede o documento */ } }
+      }
       const atual = await repo.status(p.id);
       if (atual && !['pending', 'retry'].includes(atual.state)) {
         const msg = { accepted: 'Este pedido já foi aceito pela RastroCode.', sending: 'Envio em andamento. Aguarde alguns segundos.',

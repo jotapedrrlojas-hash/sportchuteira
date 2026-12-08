@@ -2,7 +2,7 @@
 // Banners ficam na tela Banners. Tudo vai para o mesmo rascunho (sc_home) e só muda a loja ao publicar.
 import { esc, icon, brl, cabecalho, carregando, empty, campo } from './ui.js';
 import { escolherProdutos, baseProdutos } from './seletor-produtos.js';
-import { carregarHome, barraPublicacao, ligarBarra, SECOES, CATS, TEXTOS } from './home-estado.js';
+import { carregarHome, barraPublicacao, ligarBarra, SECOES, CATS, TEXTOS, LIMITE, ICONES_VANTAGEM, vantagensPadrao } from './home-estado.js';
 
 export async function homepage(box, ctx) {
   const h = await carregarHome(ctx);
@@ -32,14 +32,21 @@ export async function homepage(box, ctx) {
       // Textos das seções
       `<section class="card"><div class="card-head"><div><h2>Textos das seções</h2><p>Troque o texto pequeno de cima, o título e o parágrafo de cada seção. Campo vazio usa o texto padrão (mostrado em cinza). Nos títulos grandes, as duas últimas palavras ficam em destaque.</p></div></div><div class="card-body stack">` +
       cfg.sections.filter((s) => TEXTOS[s.id]).map((s) => {
-        const t = TEXTOS[s.id], i = cfg.sections.indexOf(s), mudou = s.kicker || s.title || s.text;
+        const t = TEXTOS[s.id], i = cfg.sections.indexOf(s), mudou = s.kicker || s.title || s.text || s.checkout;
         return `<details class="fieldset secao-textos"${mudou ? ' open' : ''}><summary><b>${esc(nomeSecao(s.id))}</b>${mudou ? ' <small class="muted">· texto personalizado</small>' : ''}${s.active ? '' : ' <small class="muted">· seção oculta</small>'}</summary><div class="form">` +
           campo('Texto pequeno (acima do título)', `<input data-txt="${i}:kicker" maxlength="60" value="${esc(s.kicker || '')}" placeholder="${esc(t.kicker)}">`) +
           campo('Título', `<input data-txt="${i}:title" maxlength="80" value="${esc(s.title || '')}" placeholder="${esc(t.title)}">`) +
           campo('Parágrafo (opcional)', `<textarea data-txt="${i}:text" maxlength="280" rows="2" placeholder="${esc(t.text || 'Sem parágrafo por padrão')}">${esc(s.text || '')}</textarea>`) +
+          (s.id === 'clientes' ? campo('Frase no carrinho e na finalização', `<input data-txt="${i}:checkout" maxlength="120" value="${esc(s.checkout || '')}" placeholder="Automático: Mais de X pedidos entregues em todo o Brasil">`, 'Os mesmos textos acima valem para a página “Quem comprou, recebeu” (/clientes). Vazio = texto automático com o número real de pedidos entregues.') : '') +
           (mudou ? `<button type="button" class="btn btn--ghost btn--sm" data-txt-limpar="${i}">${icon('close', 14)} Voltar ao texto padrão</button>` : '') + '</div></details>';
       }).join('') + '</div></section>' +
       '</div><div class="stack">' +
+      // Vantagens da página do produto
+      `<section class="card"><div class="card-head"><div><h2>Vantagens na página do produto</h2><p>Lista com ícones logo abaixo do botão de compra. Escreva só o que a loja cumpre de verdade (frete, brinde, garantia, prazos).</p></div></div><div class="card-body form">` +
+      cfg.perks.map((k, i) => `<div class="row vantagem-edit"><select class="select" data-perk="${i}:icon" aria-label="Ícone da vantagem ${i + 1}">${ICONES_VANTAGEM.map(([v, t]) => `<option value="${v}"${v === k.icon ? ' selected' : ''}>${t}</option>`).join('')}</select>` +
+        `<input class="input" data-perk="${i}:text" maxlength="90" value="${esc(k.text)}" aria-label="Texto da vantagem ${i + 1}" placeholder="Ex.: Frete grátis para todo o Brasil">` +
+        `<button type="button" class="btn btn--ghost btn--icon btn--sm" data-perk-tirar="${i}" aria-label="Remover vantagem ${i + 1}">${icon('trash', 16)}</button></div>`).join('') +
+      `<div class="row">${cfg.perks.length < LIMITE.perks ? `<button type="button" class="btn btn--secondary btn--sm" data-perk-novo>${icon('plus', 16)} Adicionar vantagem</button>` : ''}<button type="button" class="btn btn--ghost btn--sm" data-perk-padrao>Voltar à lista padrão</button></div></div></section>` +
       // Topo
       `<section class="card"><div class="card-head"><h2>Barra do topo</h2></div><div class="card-body form">` +
       `<label class="switch"><input type="checkbox" data-top="active"${cfg.topbar.active ? ' checked' : ''}> Mostrar barra</label>` +
@@ -89,7 +96,7 @@ export async function homepage(box, ctx) {
     for (const inp of box.querySelectorAll('[data-top]')) inp.oninput = inp.onchange = () => { cfg.topbar[inp.dataset.top] = inp.type === 'checkbox' ? inp.checked : inp.value.trim(); marcar(); };
     for (const inp of box.querySelectorAll('[data-cat]')) inp.oninput = inp.onchange = () => { const [i, k] = inp.dataset.cat.split(':'); cfg.categories[Number(i)][k] = inp.type === 'checkbox' ? inp.checked : inp.value.trim(); marcar(); };
     for (const inp of box.querySelectorAll('[data-txt]')) inp.oninput = () => { const [i, k] = inp.dataset.txt.split(':'); const v = inp.value.replace(/\s+/g, ' ').trim(); if (v) cfg.sections[Number(i)][k] = v; else delete cfg.sections[Number(i)][k]; marcar(); };
-    for (const b of box.querySelectorAll('[data-txt-limpar]')) b.onclick = () => { const s = cfg.sections[Number(b.dataset.txtLimpar)]; delete s.kicker; delete s.title; delete s.text; desenhar(); };
+    for (const b of box.querySelectorAll('[data-txt-limpar]')) b.onclick = () => { const s = cfg.sections[Number(b.dataset.txtLimpar)]; delete s.kicker; delete s.title; delete s.text; delete s.checkout; desenhar(); };
     for (const b of box.querySelectorAll('[data-cmover]')) b.onclick = () => { const [i, dlt] = b.dataset.cmover.split(':').map(Number); const a = cfg.categories; [a[i], a[i + dlt]] = [a[i + dlt], a[i]]; desenhar(); };
     for (const b of box.querySelectorAll('[data-cat-limpar]')) b.onclick = () => { cfg.categories[Number(b.dataset.catLimpar)].image_key = ''; desenhar(); };
     for (const z of box.querySelectorAll('[data-cat-drop]')) {
@@ -125,6 +132,10 @@ export async function homepage(box, ctx) {
       if (!r?.length) return;
       info.set(r[0].slug, r[0]); cfg.categories[i].product_slug = r[0].slug; desenhar();
     };
+    for (const el of box.querySelectorAll('[data-perk]')) el.oninput = el.onchange = () => { const [i, k] = el.dataset.perk.split(':'); cfg.perks[Number(i)][k] = k === 'text' ? el.value.replace(/\s+/g, ' ').trimStart() : el.value; marcar(); };
+    for (const b of box.querySelectorAll('[data-perk-tirar]')) b.onclick = () => { cfg.perks.splice(Number(b.dataset.perkTirar), 1); desenhar(); marcar(); };
+    box.querySelector('[data-perk-novo]')?.addEventListener('click', () => { cfg.perks.push({ icon: 'check', text: '' }); desenhar(); box.querySelector(`[data-perk="${cfg.perks.length - 1}:text"]`)?.focus(); });
+    box.querySelector('[data-perk-padrao]').onclick = () => { cfg.perks = vantagensPadrao(); desenhar(); marcar(); };
     for (const b of box.querySelectorAll('[data-cat-produto-limpar]')) b.onclick = () => { cfg.categories[Number(b.dataset.catProdutoLimpar)].product_slug = ''; desenhar(); };
     const salvar = box.querySelector('[data-salvar]');
     salvar.onclick = () => carregando(salvar, async () => {
@@ -133,7 +144,7 @@ export async function homepage(box, ctx) {
       try {
         // Mescla com a versão mais recente dos banners (a tela Banners pode ter salvo antes).
         const atual = structuredClone(h.config);
-        await h.salvar({ ...atual, topbar: cfg.topbar, sections: cfg.sections, featured: cfg.featured, categories: cfg.categories });
+        await h.salvar({ ...atual, topbar: cfg.topbar, sections: cfg.sections, featured: cfg.featured, categories: cfg.categories, perks: cfg.perks.map((k) => ({ ...k, text: k.text.trim() })).filter((k) => k.text) });
         ctx.sujo = null; ctx.aviso('Rascunho salvo. Abra a prévia e publique quando estiver pronto.'); ctx.recarregar();
       } catch (e) { ctx.falha(e); }
     });

@@ -6,13 +6,16 @@ import { PGlite } from '@electric-sql/pglite';
 import { createStorefront } from '../server/storefront.mjs';
 import { createParadiseClient, createParadiseWebhook } from '../server/paradise.mjs';
 import { createOmegaPayClient, createOmegaPayWebhook } from '../server/omegapay.mjs';
+import { createVizzionPayClient, createVizzionPayWebhook } from '../server/vizzionpay.mjs';
 import Stripe from 'stripe';
 import { createStripeCardClient, createStripeWebhook } from '../server/stripe-checkout.mjs';
 import { createLojaCheckout, checkoutSchemaReady, checkoutSettings, validCpf, parseBuyer, parseCart } from '../server/loja-checkout.mjs';
+import { cpfKey as chaveCpf, decryptCpf } from '../server/cpf-cripto.mjs';
 
 const origin = 'https://loja.example.test';
 const token = 'w'.repeat(40);
 const omegaToken = 'o'.repeat(40);
+const vizzionToken = 'v'.repeat(40);
 const cpf = '529.982.247-25';
 
 /** Paradise simulada: guarda as cobranças criadas e responde às consultas. */
@@ -39,17 +42,17 @@ function fakeParadise() {
   return { charges, calls, fetchImpl };
 }
 
-/** OmegaPay simulada: valores em reais, consulta por id ou clientIdentifier. */
-function fakeOmega() {
+/** OmegaPay simulada (a VizzionPay usa a mesma API): valores em reais, consulta por id ou clientIdentifier. */
+function fakeOmega(prefix = 'omg') {
   const charges = new Map();
   const calls = [];
   let next = 1;
   const fetchImpl = async (url, options) => {
     const u = new URL(url);
-    calls.push({ path: u.pathname, method: options.method, headers: options.headers, body: options.body ? JSON.parse(options.body) : null, query: Object.fromEntries(u.searchParams) });
+    calls.push({ host: u.host, path: u.pathname, method: options.method, headers: options.headers, body: options.body ? JSON.parse(options.body) : null, query: Object.fromEntries(u.searchParams) });
     if (u.pathname === '/api/v1/gateway/pix/receive') {
       const body = JSON.parse(options.body);
-      const id = 'omg' + next++;
+      const id = prefix + next++;
       charges.set(body.identifier, { id, clientIdentifier: body.identifier, currency: 'BRL', amount: body.amount, chargeAmount: body.amount, status: 'PENDING', paymentMethod: 'PIX', payedAt: null });
       return { ok: true, status: 200, json: async () => ({ transactionId: id, status: 'OK', fee: 1, order: { id: 'x' }, pix: { code: '00020126OMEGA' + id, image: 'https://img.example/qr', base64: '', expiresAt: '2099-01-01T00:00:00.000Z' } }) };
     }
@@ -66,7 +69,7 @@ const viaCep = async (url) => url.endsWith('/01001000/json/')
   ? { ok: true, json: async () => ({ cep: '01001-000', logradouro: 'Praça da Sé', bairro: 'Sé', localidade: 'São Paulo', uf: 'SP' }) }
   : { ok: true, json: async () => ({ erro: 'true' }) };
 
-async function setup({ withParadise = true, withOmega = false, stripe = null } = {}) {
+async function setup({ withParadise = true, withOmega = false, withVizzion = false, stripe = null, cpfKey = null, onPaid = null } = {}) {
   const db = new PGlite();
   for (const n of ['001_base.sql', '002_catalogo.sql', '003_estoque_ilimitado.sql']) {
     await db.exec(await readFile(new URL('../db/migrations/' + n, import.meta.url), 'utf8'));
@@ -75,6 +78,7 @@ async function setup({ withParadise = true, withOmega = false, stripe = null } =
   await db.exec(combined);
   await db.exec(combined); // pode rodar duas vezes
   await db.exec(await readFile(new URL('../db/migrations/015_cupons.sql', import.meta.url), 'utf8'));
+  await db.exec(await readFile(new URL('../db/migrations/034_clientes_dos_pedidos.sql', import.meta.url), 'utf8'));
   await db.exec(`
     INSERT INTO sports.categories (slug, name) VALUES ('campo', 'Campo');
     INSERT INTO sports.products (category_id, slug, name, published_at) SELECT id, 'campo-teste', 'Chuteira Teste', now() - interval '1 day' FROM sports.categories;
@@ -84,6 +88,8 @@ async function setup({ withParadise = true, withOmega = false, stripe = null } =
   const client = createParadiseClient({ apiKey: 'k'.repeat(40), baseUrl: 'https://gateway.example.test', storeId: '8475', fetchImpl: paradise.fetchImpl });
   const omega = fakeOmega();
   const omegaClient = createOmegaPayClient({ publicKey: 'pk_' + 'p'.repeat(30), secretKey: 'sk_' + 's'.repeat(30), fetchImpl: omega.fetchImpl });
+  const vizzion = fakeOmega('vzp');
+  const vizzionClient = createVizzionPayClient({ publicKey: 'vk_' + 'p'.repeat(30), secretKey: 'vs_' + 's'.repeat(30), fetchImpl: vizzion.fetchImpl });
   let clock = new Date('2026-12-06T13:05:00.000Z');
   let loja;
   const logs = [];
@@ -97,10 +103,14 @@ async function setup({ withParadise = true, withOmega = false, stripe = null } =
     gateways.omegapay = { client: omegaClient, webhookToken: omegaToken };
     app.use(createOmegaPayWebhook({ client: omegaClient, token: omegaToken, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id) }));
   }
+  if (withVizzion) {
+    gateways.vizzionpay = { client: vizzionClient, webhookToken: vizzionToken };
+    app.use(createVizzionPayWebhook({ client: vizzionClient, token: vizzionToken, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id) }));
+  }
   const card = stripe ? createStripeCardClient({ stripe, publishableKey: 'pk_test_123', origin, now: () => clock }) : null;
   if (card) app.use(createStripeWebhook({ stripe, secret: 'whsec_test', client: card, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
   app.use(createStorefront({ db, checkout: ({ render }) => (loja = createLojaCheckout({
-    db, gateways, origin, render, card, fetchImpl: viaCep, now: () => clock, log: (...a) => logs.push(a) })) }));
+    db, gateways, origin, render, card, fetchImpl: viaCep, now: () => clock, log: (...a) => logs.push(a), cpfKey, onPaid })) }));
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const jar = new Map();
@@ -119,7 +129,7 @@ async function setup({ withParadise = true, withOmega = false, stripe = null } =
     }
     return { res, html: await res.text() };
   };
-  return { db, base, paradise, omega, request, jar, logs, setClock: (d) => { clock = d; }, close: async () => { server.close(); await db.close(); } };
+  return { db, base, paradise, omega, vizzion, request, jar, logs, setClock: (d) => { clock = d; }, close: async () => { server.close(); await db.close(); } };
 }
 
 test('helpers: CPF, buyer form and cart cookie are validated', () => {
@@ -129,7 +139,13 @@ test('helpers: CPF, buyer form and cart cookie are validated', () => {
   assert.equal(parseBuyer({}).errors.length, 11);
   assert.deepEqual([...parseCart('SC-a*2~bad sku*1~SC-b*99~SC-c*1')], [['SC-a', 2], ['SC-c', 1]]);
   assert.match(checkoutSettings({}).error, /CHECKOUT_ENABLED/);
-  assert.match(checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin }).error, /PARADISE_\* ou OMEGAPAY_\*/);
+  assert.match(checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin }).error, /VIZZIONPAY_\*, PARADISE_\* ou OMEGAPAY_\*/);
+  assert.match(checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin, VIZZIONPAY_PUBLIC_KEY: 'vk_' + 'p'.repeat(30) }).error, /VIZZIONPAY_SECRET_KEY, VIZZIONPAY_WEBHOOK_TOKEN/);
+  const withVizzion = checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin, VIZZIONPAY_PUBLIC_KEY: 'vk_' + 'p'.repeat(30), VIZZIONPAY_SECRET_KEY: 'vs_' + 's'.repeat(30), VIZZIONPAY_WEBHOOK_TOKEN: vizzionToken,
+    OMEGAPAY_PUBLIC_KEY: 'pk_' + 'p'.repeat(30), OMEGAPAY_SECRET_KEY: 'sk_' + 's'.repeat(30), OMEGAPAY_WEBHOOK_TOKEN: omegaToken });
+  assert.deepEqual(Object.keys(withVizzion.gateways).sort(), ['omegapay', 'vizzionpay']);
+  assert.equal(withVizzion.gateways.vizzionpay.client.provider, 'vizzionpay');
+  assert.equal(withVizzion.gateways.vizzionpay.client.maxCents, Number.POSITIVE_INFINITY);
   assert.match(checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin, OMEGAPAY_PUBLIC_KEY: 'pk_' + 'p'.repeat(30) }).error, /OMEGAPAY_SECRET_KEY, OMEGAPAY_WEBHOOK_TOKEN/);
   assert.match(checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin, OMEGAPAY_PUBLIC_KEY: 'pk_' + 'p'.repeat(30), OMEGAPAY_SECRET_KEY: 'sk_' + 's'.repeat(30), OMEGAPAY_WEBHOOK_TOKEN: 'curto' }).error, /32\+/);
   const onlyOmega = checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin, OMEGAPAY_PUBLIC_KEY: 'pk_' + 'p'.repeat(30), OMEGAPAY_SECRET_KEY: 'sk_' + 's'.repeat(30), OMEGAPAY_WEBHOOK_TOKEN: omegaToken });
@@ -144,7 +160,9 @@ test('helpers: CPF, buyer form and cart cookie are validated', () => {
 });
 
 test('cart → checkout → Pix → verified payment confirms the order once', async (t) => {
-  const s = await setup();
+  const key = chaveCpf({ CPF_ENCRYPTION_KEY: 'k'.repeat(48) });
+  const pagos = [];
+  const s = await setup({ cpfKey: key, onPaid: async (id) => { pagos.push(id); } });
   t.after(s.close);
   assert.equal(await checkoutSchemaReady(s.db), true);
 
@@ -199,7 +217,12 @@ test('cart → checkout → Pix → verified payment confirms the order once', a
 
   const { rows: [details] } = await s.db.query('SELECT * FROM sports.order_private_details WHERE order_id = $1', [orderId]);
   assert.equal(details.buyer_phone, '11900000000');
-  assert.equal(details.cpf_ciphertext, null, 'CPF is not stored');
+  assert.ok(details.cpf_ciphertext, 'CPF is stored');
+  assert.ok(!Buffer.from(details.cpf_ciphertext).toString('latin1').includes('52998224725'), 'only encrypted');
+  assert.equal(decryptCpf(details.cpf_ciphertext, key), '52998224725');
+  // Cliente do painel (migração 034): criado pelo e-mail do pedido e ligado a ele, sem duplicar no duplo clique.
+  const { rows: clientes } = await s.db.query('SELECT c.full_name, c.email, c.phone, (SELECT count(*)::int FROM sports.orders o WHERE o.customer_id = c.id) pedidos FROM sports.customers c');
+  assert.deepEqual(clientes, [{ full_name: 'Cliente Teste', email: 'cliente@example.test', phone: '11900000000', pedidos: 1 }]);
 
   const page = await s.request(orderPath);
   assert.match(page.html, /Pague com Pix/);
@@ -221,6 +244,7 @@ test('cart → checkout → Pix → verified payment confirms the order once', a
   assert.equal(new Date(order.paid_at).toISOString(), '2026-12-06T13:04:00.000Z');
   await s.request('/webhooks/paradise/' + token, { method: 'POST', json: { external_id: orderId } });
   assert.equal((await s.db.query("SELECT count(*)::int n FROM sports.order_history WHERE order_id = $1 AND status = 'confirmed'", [orderId])).rows[0].n, 1);
+  assert.deepEqual(pagos, [orderId], 'WhatsApp confirmation hook runs once, after the payment is saved');
 
   const paid = await s.request(orderPath);
   assert.match(paid.html, /Pagamento confirmado/);
@@ -343,6 +367,66 @@ test('with only OmegaPay, orders above R$ 200 are refused before creating anythi
   assert.match(res.html, /pedidos de até R\$\s?200,00/);
   assert.equal(s.omega.calls.length, 0);
   assert.equal((await s.db.query('SELECT count(*)::int n FROM sports.orders')).rows[0].n, 0);
+});
+
+test('VizzionPay is the primary Pix gateway, for any amount (also above R$ 200)', async (t) => {
+  const s = await setup({ withOmega: true, withVizzion: true });
+  t.after(s.close);
+  // R$ 298,00 (acima do limite da OmegaPay): vai para a VizzionPay, sem tocar OmegaPay nem Paradise.
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '41|Preta, branca', quantidade: '2' } });
+  const done = await s.request('/finalizar', { method: 'POST', form: buyerFor((await s.request('/finalizar')).html) });
+  const orderPath = done.res.headers.get('location');
+  const orderId = orderPath.split('/').pop();
+  assert.equal(s.paradise.calls.length, 0);
+  assert.equal(s.omega.calls.length, 0);
+  const create = s.vizzion.calls.find((c) => c.path === '/api/v1/gateway/pix/receive');
+  assert.equal(create.host, 'app.vizzionpay.com.br');
+  assert.equal(create.method, 'POST');
+  assert.equal(create.headers['x-public-key'], 'vk_' + 'p'.repeat(30));
+  assert.equal(create.headers['x-secret-key'], 'vs_' + 's'.repeat(30));
+  assert.equal(create.body.amount, 298, 'VizzionPay takes reais');
+  assert.equal(create.body.identifier, orderId);
+  assert.deepEqual(create.body.products.map((p) => [p.quantity, p.price]), [[2, 149]]);
+  assert.equal(create.body.callbackUrl, `${origin}/webhooks/vizzionpay/${vizzionToken}`);
+  const { rows: [pay] } = await s.db.query('SELECT provider, provider_charge_id, amount_cents FROM sports.payments WHERE order_id = $1', [orderId]);
+  assert.deepEqual([pay.provider, pay.provider_charge_id, pay.amount_cents], ['vizzionpay', 'vzp1', 29800]);
+  assert.match((await s.request(orderPath)).html, /00020126OMEGAvzp1/);
+  assert.equal(s.vizzion.calls.filter((c) => c.path === '/api/v1/gateway/transactions').length, 0, 'no polling right after the charge is created');
+
+  // Webhook com token errado: 404. Webhook forjado (a consulta diz pendente): nada muda.
+  assert.equal((await s.request('/webhooks/vizzionpay/errado', { method: 'POST', json: {} })).res.status, 404);
+  assert.equal((await s.request('/webhooks/omegapay/' + vizzionToken, { method: 'POST', json: {} })).res.status, 404, 'tokens are per gateway');
+  await s.request('/webhooks/vizzionpay/' + vizzionToken, { method: 'POST', json: { event: 'TRANSACTION_PAID', transaction: { id: 'vzp1', status: 'COMPLETED' } } });
+  assert.equal((await s.db.query('SELECT status FROM sports.orders WHERE id = $1', [orderId])).rows[0].status, 'awaiting_payment');
+
+  // Pago de verdade: o webhook dispara a consulta autenticada e o pedido é confirmado.
+  Object.assign(s.vizzion.charges.get(orderId), { status: 'COMPLETED', payedAt: '2026-12-06T13:04:00.000Z' });
+  const hook = await s.request('/webhooks/vizzionpay/' + vizzionToken, { method: 'POST', json: { event: 'TRANSACTION_PAID', transaction: { id: 'vzp1' } } });
+  assert.equal(hook.res.status, 200);
+  const { rows: [o] } = await s.db.query('SELECT o.status, p.status AS pay FROM sports.orders o JOIN sports.payments p ON p.order_id = o.id WHERE o.id = $1', [orderId]);
+  assert.deepEqual([o.status, o.pay], ['confirmed', 'paid']);
+  assert.deepEqual(s.vizzion.calls.filter((c) => c.path === '/api/v1/gateway/transactions').map((c) => c.query), [{ id: 'vzp1' }, { id: 'vzp1' }]);
+
+  // Pedido pequeno também vai para a VizzionPay (principal), não para a OmegaPay.
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '39|Preta, branca' } });
+  await s.request('/finalizar', { method: 'POST', form: buyerFor((await s.request('/finalizar')).html) });
+  assert.equal(s.vizzion.calls.filter((c) => c.path === '/api/v1/gateway/pix/receive').length, 2);
+  assert.equal(s.omega.calls.length, 0);
+});
+
+test('VizzionPay is only re-queried as a fallback when the webhook is late', async (t) => {
+  const s = await setup({ withParadise: false, withVizzion: true });
+  t.after(s.close);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '39|Preta, branca' } });
+  const orderPath = (await s.request('/finalizar', { method: 'POST', form: buyerFor((await s.request('/finalizar')).html) })).res.headers.get('location');
+  const orderId = orderPath.split('/').pop();
+  await s.request(orderPath);
+  assert.equal(s.vizzion.calls.filter((c) => c.path === '/api/v1/gateway/transactions').length, 0, 'no query in the first 2 minutes');
+  await s.db.query("UPDATE sports.payments SET created_at = created_at - interval '3 minutes' WHERE order_id = $1", [orderId]);
+  Object.assign(s.vizzion.charges.get(orderId), { status: 'COMPLETED', payedAt: new Date(Date.now() - 60_000).toISOString().replace(/\.\d{3}Z$/, '.000Z') });
+  s.setClock(new Date(Date.now()));
+  assert.match((await s.request(orderPath)).html, /Pagamento confirmado/);
+  assert.deepEqual(s.vizzion.calls.filter((c) => c.path === '/api/v1/gateway/transactions').map((c) => c.query), [{ clientIdentifier: orderId }]);
 });
 
 test('product page: size buttons, buy now and related products', async (t) => {
@@ -554,4 +638,51 @@ test('card (Stripe): the order page confirms without the webhook; an amount mism
   assert.equal(rows.length, 0);
   assert.ok(s.logs.some((l) => l[0] === 'checkout.cartao.erro' && l[1] === 'AMOUNT_MISMATCH'));
   assert.match((await s.request(second)).html, /Refazer pedido/);
+});
+
+test('saved coupon (pop-up): applied by itself at the minimum, hint below it, removable, used once', async (t) => {
+  const s = await setup();
+  t.after(s.close);
+  await s.db.exec("INSERT INTO sports.coupons (code, kind, value, min_subtotal_cents) VALUES ('BEMVINDO15', 'percent', 15, 20000), ('DEZ', 'percent', 10, 0)");
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca' } });
+  s.jar.set('sc_cupom', 'BEMVINDO15');
+
+  let cart = await s.request('/carrinho');
+  assert.match(cart.html, /Seu cupom de 15% \(BEMVINDO15\) será aplicado em compras acima de R\$\s?200,00/);
+  assert.doesNotMatch(cart.html, /Cupom BEMVINDO15<\/dt>/);
+  assert.equal(s.jar.get('sc_cupom'), 'BEMVINDO15', 'stays saved below the minimum');
+  let page = await s.request('/finalizar');
+  assert.match(page.html, /será aplicado em compras acima de R\$\s?200,00/);
+  assert.doesNotMatch(page.html, /field-error/, 'no error shown for the saved coupon');
+
+  await s.request('/carrinho/atualizar', { method: 'POST', form: { sku: 'SC-campo-teste-40', quantidade: '2' } });
+  cart = await s.request('/carrinho');
+  assert.match(cart.html, /Cupom <b>BEMVINDO15<\/b> aplicado ✅/);
+  assert.match(cart.html, /Cupom BEMVINDO15<\/dt><dd>− R\$\s?44,70/);
+  page = await s.request('/finalizar');
+  assert.match(page.html, /Cupom <strong>BEMVINDO15<\/strong> aplicado: − R\$\s?44,70/);
+
+  // Manual coupon still works and replaces the saved one; removing forgets it.
+  const manual = await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(page.html), cupom: 'DEZ', acao: 'cupom' } });
+  assert.match(manual.html, /Cupom <strong>DEZ<\/strong> aplicado/);
+  assert.equal(s.jar.get('sc_cupom'), 'DEZ');
+  const removed = await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(manual.html), acao: 'remover_cupom' } });
+  assert.doesNotMatch(removed.html, /aplicado:/);
+  assert.equal(s.jar.has('sc_cupom'), false);
+
+  // Order with the saved coupon: discount recorded and the cookie is cleared.
+  s.jar.set('sc_cupom', 'BEMVINDO15');
+  page = await s.request('/finalizar');
+  const done = await s.request('/finalizar', { method: 'POST', form: buyerFor(page.html) });
+  assert.equal(done.res.status, 303);
+  const { rows: [o] } = await s.db.query('SELECT discount_cents FROM sports.orders ORDER BY created_at DESC LIMIT 1');
+  assert.equal(o.discount_cents, 4470);
+  assert.equal(s.jar.has('sc_cupom'), false, 'used coupon is not reapplied next time');
+
+  // Unknown code in the cookie is dropped silently.
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca' } });
+  s.jar.set('sc_cupom', 'NAOEXISTE');
+  cart = await s.request('/carrinho');
+  assert.doesNotMatch(cart.html, /NAOEXISTE/);
+  assert.equal(s.jar.has('sc_cupom'), false);
 });

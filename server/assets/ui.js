@@ -236,7 +236,11 @@
       buy.classList.remove('needs-size');
       if (sizePrice) sizePrice.textContent = 'Numeração ' + input.value.split('|')[0] + ' selecionada · ' + brl(Number(input.getAttribute('data-cents')) || 0);
       var go = $('[data-buybar-go]');
-      if (go) go.textContent = 'Comprar · nº ' + input.value.split('|')[0];
+      if (go) {
+        go.textContent = 'Comprar · nº ' + input.value.split('|')[0];
+        go.classList.remove('button--primary');
+        go.classList.add('button--buy');
+      }
       /* "Últimas unidades": texto montado no servidor com o saldo real desta numeração. */
       var low = $('[data-low-stock]', buy);
       if (low) { var t = input.getAttribute('data-low'); low.hidden = !t; $('span', low).textContent = t || ''; }
@@ -265,20 +269,45 @@
       if (btn) { btn.setAttribute('aria-busy', 'true'); setTimeout(function () { btn.disabled = true; }, 0); }
     });
 
-    /* Barra de compra fixa no celular, quando o botão principal sai da tela. */
+    /* Barra de compra fixa no celular: visível sempre que a numeração e os botões de compra
+       estão fora da tela (antes de chegar a eles ou depois de passar), para o próximo passo
+       ficar sempre ao alcance do polegar. */
     var bar = $('[data-buybar]');
     var actions = $('.buy-actions', buy);
+    var picker = $('.size-picker', buy);
     if (bar && actions && 'IntersectionObserver' in window) {
       bar.hidden = false;
-      new IntersectionObserver(function (entries) {
-        var e = entries[0];
-        bar.classList.toggle('is-on', mobile.matches && !e.isIntersecting && e.boundingClientRect.top < window.innerHeight);
-      }).observe(actions);
+      var seen = new Map();
+      var watch = [actions].concat(picker ? [picker] : []);
+      var sync = function () {
+        var anyVisible = watch.some(function (el) { return seen.get(el); });
+        bar.classList.toggle('is-on', mobile.matches && !anyVisible);
+      };
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) { seen.set(e.target, e.isIntersecting); });
+        sync();
+      });
+      watch.forEach(function (el) { io.observe(el); });
+      if (mobile.addEventListener) mobile.addEventListener('change', sync);
       var goBtn = $('[data-buybar-go]', bar);
       if (goBtn) goBtn.addEventListener('click', function (e) {
-        if (buy.querySelector('input[name="variante"]:checked')) { e.preventDefault(); buy.requestSubmit ? buy.requestSubmit($('button[value="carrinho"]', buy)) : buy.submit(); }
+        if (buy.querySelector('input[name="variante"]:checked')) { e.preventDefault(); buy.requestSubmit ? buy.requestSubmit($('button[value="finalizar"]', buy)) : buy.submit(); }
       });
     }
+  }
+
+  /* Carrinho no celular: "Finalizar compra" fixo no rodapé enquanto o botão do resumo está fora da tela. */
+  var cartbar = $('[data-cartbar]');
+  var cartGo = $('.checkout-summary .checkout-actions');
+  if (cartbar && cartGo && 'IntersectionObserver' in window) {
+    var total = $('.checkout-summary .total dd');
+    var label = $('.checkout-summary .total dt');
+    if (total) $('[data-cartbar-total]', cartbar).textContent = total.textContent;
+    if (label) $('[data-cartbar-label]', cartbar).textContent = label.textContent;
+    cartbar.hidden = false;
+    new IntersectionObserver(function (entries) {
+      cartbar.classList.toggle('is-on', mobile.matches && !entries[0].isIntersecting);
+    }).observe(cartGo);
   }
 
   /* Contagem regressiva somente quando a campanha tem data real de término. */
@@ -708,5 +737,225 @@
       if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(field.value).then(function () { done(true); }, fallback);
       else fallback();
     });
+  });
+  /* Cadastro de leads (rodapé): envia sem recarregar; sem JavaScript, o formulário faz POST normal. */
+  $$('[data-lead-form]').forEach(function (form) {
+    var msg = $('[data-lead-msg]', form);
+    var pagina = $('[data-lead-pagina]', form);
+    if (pagina) pagina.value = location.pathname;
+    var show = function (text, ok) { if (!msg) return; msg.textContent = text; msg.className = 'lead-msg ' + (ok ? 'is-ok' : 'is-erro'); };
+    var params = new URLSearchParams(location.search);
+    if (params.get('lead') === 'ok') { show('Pronto! Você vai receber lançamentos e ofertas em primeira mão.', true); form.classList.add('is-done'); }
+    else if (params.get('lead') === 'erro') show('Não foi possível cadastrar. Confira os dados e tente de novo.', false);
+    form.addEventListener('submit', function (event) {
+      if (!window.fetch || !window.FormData) return;
+      event.preventDefault();
+      var email = form.elements.email, whats = form.elements.whatsapp, aceite = form.elements.consentimento;
+      var invalid = function (field, text) { if (field !== aceite) field.setAttribute('aria-invalid', 'true'); field.focus(); show(text, false); };
+      email.removeAttribute('aria-invalid'); whats.removeAttribute('aria-invalid');
+      var e = email.value.trim(), w = whats.value.replace(/\D/g, '');
+      if (!e && !w) return invalid(email, 'Informe seu e-mail ou WhatsApp.');
+      if (e && !/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(e)) return invalid(email, 'Confira o e-mail informado.');
+      if (w && !/^(55)?[1-9][0-9]9?[0-9]{8}$/.test(w)) return invalid(whats, 'Confira o WhatsApp: DDD + número.');
+      if (!aceite.checked) return invalid(aceite, 'Marque a autorização de contato para receber as ofertas.');
+      var button = $('button[type=submit]', form);
+      button.disabled = true;
+      fetch(form.action, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body: new URLSearchParams(new FormData(form)).toString() })
+        .then(function (res) { return res.json().catch(function () { return {}; }).then(function (data) { return { ok: res.ok && data.ok, data: data }; }); })
+        .then(function (r) {
+          button.disabled = false;
+          if (r.ok) {
+            show(r.data.mensagem || 'Cadastro feito!', true);
+            form.classList.add('is-done');
+            if (window.sportsTrack) window.sportsTrack('generate_lead', { currency: 'BRL', value: 0 });
+          } else show(r.data.mensagem || 'Não foi possível cadastrar agora. Tente de novo.', false);
+        })
+        .catch(function () { button.disabled = false; show('Sem conexão. Tente de novo.', false); });
+    });
+  });
+
+  /* Primeira visita: guarda UTM e ttclid do primeiro acesso (vão junto com o WhatsApp do pop-up). */
+  var FIRST = 'sc_first';
+  var store = { get: function (k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* modo privado */ } } };
+  (function () {
+    var q = new URLSearchParams(location.search);
+    var first = store.get(FIRST);
+    var utm = {}; var has = false;
+    ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'ttclid'].forEach(function (k) { var v = q.get(k); if (v) { utm[k] = v.slice(0, 200); has = true; } });
+    // Primeiro acesso, ou primeiro acesso com campanha depois de visitas sem campanha.
+    if (!first || (has && !first.has)) store.set(FIRST, { has: has, utm: utm, pagina: location.pathname, em: Date.now() });
+  })();
+
+  /* Pop-up "Ganhe 15% OFF" (WhatsApp). */
+  (function () {
+    var dialog = $('[data-wpop]');
+    if (!dialog || typeof dialog.showModal !== 'function') return;
+    var KEY = 'sc_wpop';
+    var WEEK = 7 * 24 * 60 * 60 * 1000;
+    var state = store.get(KEY) || {};
+    var hasCoupon = /(?:^|;\s*)sc_cupom=[A-Z0-9]{3,}/.test(document.cookie);
+    var blocked = /^\/(carrinho|finalizar|pedido|checkout|admin|rastreio)(\/|$)/.test(location.pathname);
+    if (state.enviado || hasCoupon || blocked || (state.fechado && Date.now() - state.fechado < WEEK)) return;
+    var opened = false;
+    var open = function () {
+      if (opened) return;
+      // Não interrompe quem está com outro diálogo aberto (fotos, consentimento, menu); tenta de novo em seguida.
+      if (document.querySelector('dialog[open]') || document.querySelector('.consent:not([hidden])')) { setTimeout(open, 4000); return; }
+      opened = true;
+      window.removeEventListener('scroll', onScroll);
+      dialog.showModal();
+    };
+    var onScroll = function () {
+      var max = document.documentElement.scrollHeight - innerHeight;
+      if (max > 0 && scrollY / max >= 0.6) open();
+    };
+    setTimeout(open, 8000);
+    window.addEventListener('scroll', onScroll, { passive: true });
+
+    var done = false;
+    var close = function () { if (dialog.open) dialog.close(); };
+    dialog.addEventListener('close', function () { if (!done) store.set(KEY, { fechado: Date.now() }); });
+    // Toque fora do cartão fecha.
+    dialog.addEventListener('click', function (e) { if (e.target === dialog) close(); });
+    $$('[data-wpop-close]', dialog).forEach(function (b) { b.addEventListener('click', close); });
+
+    var form = $('[data-wpop-form]', dialog);
+    var input = form.elements.whatsapp;
+    var msg = $('[data-wpop-msg]', dialog);
+    // Máscara (11) 91234-5678 / (11) 3456-7890.
+    input.addEventListener('input', function () {
+      var d = input.value.replace(/\D/g, '');
+      if (d.length > 11 && d.indexOf('55') === 0) d = d.slice(2);
+      d = d.slice(0, 11);
+      var out = d;
+      if (d.length > 2) out = '(' + d.slice(0, 2) + ') ' + d.slice(2);
+      if (d.length > 6) out = '(' + d.slice(0, 2) + ') ' + (d.length === 11 ? d.slice(2, 7) + '-' + d.slice(7) : d.slice(2, 6) + '-' + d.slice(6));
+      input.value = out;
+      input.removeAttribute('aria-invalid'); msg.textContent = '';
+    });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var d = input.value.replace(/\D/g, '');
+      if (!/^[1-9][0-9]9?[0-9]{8}$/.test(d)) {
+        input.setAttribute('aria-invalid', 'true'); input.focus();
+        msg.textContent = 'Digite o WhatsApp com DDD (10 ou 11 números).';
+        return;
+      }
+      var first = store.get(FIRST) || {};
+      var body = new URLSearchParams({ whatsapp: d, pagina: location.pathname, site: form.elements.site.value });
+      Object.keys(first.utm || {}).forEach(function (k) { body.set(k, first.utm[k]); });
+      var button = $('button[type=submit]', form);
+      button.disabled = true;
+      fetch(form.action, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, body: body.toString() })
+        .then(function (res) { return res.json().catch(function () { return {}; }).then(function (data) { return { ok: res.ok && data.ok, data: data }; }); })
+        .then(function (r) {
+          button.disabled = false;
+          if (!r.ok) { msg.textContent = r.data.mensagem || 'Não foi possível enviar agora. Tente de novo.'; return; }
+          done = true;
+          store.set(KEY, { enviado: Date.now() });
+          var c = r.data;
+          $('[data-wpop-form-step]', dialog).hidden = true;
+          $('[data-wpop-ok-step]', dialog).hidden = false;
+          var title = $('[data-wpop-ok-title]', dialog), text = $('[data-wpop-ok-text]', dialog);
+          if (c.cupom) {
+            title.textContent = 'Cupom ' + c.cupom + ' aplicado ✅';
+            text.textContent = 'O desconto' + (c.percentual ? ' de ' + c.percentual + '%' : '') + ' entra sozinho no carrinho' +
+              (c.minimo_centavos ? ' em compras acima de ' + (c.minimo_centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 0 }) : '') + '.';
+          } else {
+            title.textContent = 'Cadastro feito ✅';
+            text.textContent = 'Em breve você recebe nossas ofertas no WhatsApp.';
+          }
+          title.focus();
+          if (window.sportsTrack) window.sportsTrack('generate_lead', { currency: 'BRL', value: 0, content_name: 'popup_whatsapp' });
+        })
+        .catch(function () { button.disabled = false; msg.textContent = 'Sem conexão. Tente de novo.'; });
+    });
+  })();
+
+  /* Galeria "Quem comprou, recebeu": vídeos sem som tocam só enquanto aparecem; lightbox com arrastar. */
+  (function () {
+    var autos = $$('video[data-cv-auto]');
+    var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (autos.length && 'IntersectionObserver' in window && !still) {
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) {
+          var v = e.target;
+          if (e.isIntersecting && e.intersectionRatio >= 0.6) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
+          else if (!v.paused) v.pause();
+        });
+      }, { threshold: [0, 0.6] });
+      autos.forEach(function (v) { io.observe(v); });
+    }
+    $$('[data-cv-gallery]').forEach(function (root) {
+      var box = $('[data-cv-lightbox]', root);
+      if (!box || typeof box.showModal !== 'function') return;
+      var track = $('[data-cv-track]', box);
+      var slides = $$('[data-cv-slide]', box);
+      var current = function () { return Math.round(track.scrollLeft / Math.max(1, track.clientWidth)); };
+      var pauseAll = function () { $$('video', box).forEach(function (v) { if (!v.paused) v.pause(); }); };
+      var go = function (i, smooth) {
+        i = Math.max(0, Math.min(slides.length - 1, i));
+        track.scrollTo({ left: i * track.clientWidth, behavior: smooth ? 'smooth' : 'auto' });
+      };
+      $$('[data-cv-open]', root).forEach(function (b) {
+        b.addEventListener('click', function () {
+          var i = Number(b.getAttribute('data-cv-open')) || 0;
+          box.showModal();
+          go(i, false);
+        });
+      });
+      var t = null;
+      track.addEventListener('scroll', function () { clearTimeout(t); t = setTimeout(pauseAll, 120); }, { passive: true });
+      $$('[data-cv-step]', box).forEach(function (b) { b.addEventListener('click', function () { go(current() + Number(b.getAttribute('data-cv-step')), true); }); });
+      box.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowRight') { e.preventDefault(); go(current() + 1, true); }
+        if (e.key === 'ArrowLeft') { e.preventDefault(); go(current() - 1, true); }
+      });
+      $('[data-cv-close]', box).addEventListener('click', function () { box.close(); });
+      // Toque no fundo (fora da foto/legenda) fecha.
+      box.addEventListener('click', function (e) { if (e.target === box || e.target.classList.contains('cv-slide-media') || e.target.classList.contains('cv-slide')) box.close(); });
+      box.addEventListener('close', pauseAll);
+    });
+  })();
+
+  /* Faixas com setas (categorias em bolinhas): setas só quando há mais itens do que cabem. */
+  $$('[data-rail]').forEach(function (rail) {
+    var track = $('[data-rail-track]', rail);
+    var prev = $('[data-rail-step="-1"]', rail), next = $('[data-rail-step="1"]', rail);
+    if (!track || !prev || !next) return;
+    var update = function () {
+      var max = track.scrollWidth - track.clientWidth;
+      var show = max > 4;
+      prev.hidden = next.hidden = !show;
+      prev.disabled = track.scrollLeft <= 4;
+      next.disabled = track.scrollLeft >= max - 4;
+    };
+    [prev, next].forEach(function (b) {
+      b.addEventListener('click', function () { track.scrollBy({ left: Number(b.getAttribute('data-rail-step')) * Math.max(160, track.clientWidth * 0.8), behavior: 'smooth' }); });
+    });
+    track.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    update();
+  });
+
+  /* Comprar pelo WhatsApp: a mensagem leva o produto, a numeração escolhida, a quantidade e o link. */
+  $$('[data-whats-buy]').forEach(function (link) {
+    var form = link.closest('form');
+    if (!form) return;
+    var update = function () {
+      var picked = $('input[name="variante"]:checked', form);
+      var qty = form.elements.quantidade ? Number(form.elements.quantidade.value) || 1 : 1;
+      var size = picked ? picked.value.split('|') : null;
+      var text = 'Olá! Quero comprar o produto ' + link.getAttribute('data-whats-product') +
+        (size ? ', numeração ' + size[0] + (size[1] ? ' (' + size[1] + ')' : '') : '') + (qty > 1 ? ', ' + qty + ' unidades' : '') + '. ' + location.origin + link.getAttribute('data-whats-link');
+      try { var url = new URL(link.href); url.searchParams.set('text', text); link.href = url.toString(); } catch (e) { /* link inválido: mantém */ }
+    };
+    form.addEventListener('change', update);
+    form.addEventListener('input', update);
+    form.addEventListener('click', function (e) { if (e.target.closest('[data-step]')) setTimeout(update, 0); });
+    link.addEventListener('click', function () { update(); if (window.sportsTrack) window.sportsTrack('contact', { content_name: 'comprar_whatsapp' }); });
+    update();
   });
 })();

@@ -68,6 +68,9 @@ export async function dashboard(box, ctx) {
     ctx.v2('contagens').catch(() => null),
     ctx.pode('pedidos') ? ctx.v2('atividade').catch(() => null) : null,
   ]);
+  // Leads do site no mesmo período (migração 031); perfis sem acesso ou banco sem a migração não mostram o card.
+  const podeLeads = ['superadmin', 'store_admin', 'gerente', 'marketing', 'atendimento'].includes(ctx.role);
+  const leads = podeLeads ? await ctx.request('/rest/v1/rpc/sc_leads', { acao: 'resumo', dados: { inicio: ini, fim } }).catch(() => null) : null;
   if (!ctx.ativo()) return;
   const variacao = rel && rel.anterior > 0 ? Math.round(((resumo.recebido - rel.anterior) / rel.anterior) * 100) : null;
   const delta = variacao == null ? (rel ? 'Período anterior: ' + brl(rel.anterior) : '') :
@@ -82,6 +85,7 @@ export async function dashboard(box, ctx) {
   const operacao = [
     pend && kpi({ titulo: 'Aguardando processamento', valor: esc(num(pend.a_preparar)), ico: 'box', tom: pend.a_preparar ? 'amber' : '', alerta: pend.a_preparar > 0, nota: pend.em_preparacao + ' em preparação', ir: ctx.pode('pedidos') ? 'pedidos?estado=confirmed' : '' }),
     pend && kpi({ titulo: 'Pix aguardando pagamento', valor: esc(num(pend.aguardando_pix)), ico: 'clock', nota: 'cobranças ainda válidas', ir: ctx.pode('pedidos') ? 'pedidos?estado=awaiting_payment' : '' }),
+    leads && kpi({ titulo: 'Leads do site', valor: esc(num(leads.periodo)), ico: 'users', tom: leads.periodo ? 'green' : '', nota: num(leads.hoje) + ' hoje · ' + num(leads.novos) + ' aguardando contato', ir: 'leads' }),
     cont && kpi({ titulo: 'Produtos publicados', valor: esc(num(cont.produtos_publicados)), ico: 'tag', nota: num(cont.produtos_rascunho) + ' em rascunho', ir: ctx.pode('catalogo') ? 'produtos' : '' }),
     cont && kpi({ titulo: 'Estoque baixo', valor: esc(num(cont.skus_estoque_baixo)), ico: 'layers', tom: cont.skus_estoque_baixo ? 'amber' : '', nota: (pend ? num(pend.skus_esgotados) + ' SKU(s) esgotado(s)' : 'SKUs com 2 ou menos'), ir: ctx.pode('catalogo') ? 'produtos?estoque=baixo' : '' }),
     cont?.avaliacoes_pendentes != null && kpi({ titulo: 'Avaliações pendentes', valor: esc(num(cont.avaliacoes_pendentes)), ico: 'star', tom: cont.avaliacoes_pendentes ? 'amber' : '', alerta: cont.avaliacoes_pendentes > 0, nota: 'aguardando moderação', ir: ['superadmin', 'store_admin', 'gerente', 'marketing', 'atendimento'].includes(ctx.role) ? 'avaliacoes?status=pending' : '' }),
@@ -109,7 +113,7 @@ export async function dashboard(box, ctx) {
       { chave: 'numero', titulo: 'Pedido', html: (r) => `<b>#${esc(r.numero)}</b>`, sort: false },
       { chave: 'pago', titulo: 'Pago em', html: (r) => esc(dataHora(r.pago)), sort: false },
       { chave: 'status', titulo: 'Situação', html: (r) => badgePedido(r.status), sort: false },
-      { chave: 'gateway', titulo: 'Gateway', html: (r) => esc(r.gateway === 'omegapay' ? 'OmegaPay' : r.gateway === 'paradise' ? 'Paradise' : r.gateway), sort: false },
+      { chave: 'gateway', titulo: 'Gateway', html: (r) => esc(r.gateway === 'vizzionpay' ? 'VizzionPay' : r.gateway === 'omegapay' ? 'OmegaPay' : r.gateway === 'paradise' ? 'Paradise' : r.gateway), sort: false },
       { chave: 'centavos', titulo: 'Valor', classe: 'num', html: (r) => `<b>${esc(brl(r.centavos))}</b>${r.desconto ? `<small class="muted"> (−${esc(brl(r.desconto))} cupom)</small>` : ''}`, sort: false },
     ], pend.ultimos_pagos, { vazio: 'Nenhum pagamento confirmado ainda.' }) : '<div class="card-body">' + empty({ icone: 'card', titulo: 'Sem acesso aos pagamentos' }) + '</div>'}</div></section>` +
     `<section class="card"><div class="card-head"><h2>Atividade recente</h2></div><div class="card-body">${ativ ? (feed ? `<ul class="feed">${feed}</ul>` : empty({ icone: 'clock', titulo: 'Nenhum evento ainda', texto: 'Mudanças de situação dos pedidos e avaliações enviadas pelo site aparecem aqui.' })) :

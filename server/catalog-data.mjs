@@ -44,6 +44,8 @@ export function parseCatalogQuery(query = {}) {
     // Migração 020: departamento (chuteiras, bolas…) e coleção manual (premium, pronta-entrega).
     department: slugged(query.departamento), collection: slugged(query.colecao),
     soldOnly: query.vendidos === '1', newest: query.novidades === '1',
+    // Migração 025: todas as cores de um modelo (sem agrupar).
+    model: cleaned(query.modelo, 160) && slugPattern.test(cleaned(query.modelo, 160)) ? cleaned(query.modelo, 160) : '',
     order: sortOrders.has(order) ? order : 'relevancia',
     page: Math.max(1, Math.min(page, maxPage)),
   };
@@ -58,9 +60,32 @@ const CARD_EXTRAS = (t) => `(SELECT coalesce(json_agg(g.storage_key ORDER BY g.p
   (SELECT coalesce(json_agg(z.size_label ORDER BY length(z.size_label), z.size_label), '[]'::json) FROM (
     SELECT DISTINCT size_label FROM sports.catalog_items zi WHERE zi.product_id = ${t}.product_id AND zi.available) z) AS sizes`;
 
+/** Cores do mesmo modelo (migração 025): sem a migração, a loja funciona como antes (um card por cor). */
+const MODEL_COLORS = (t) => `(SELECT count(*)::int FROM sports.catalog_models ma JOIN sports.catalog_models mb ON mb.model_key = ma.model_key
+    WHERE ma.product_id = ${t}.product_id) AS model_colors`;
+
 export function catalogRepository(db) {
+  // Sem a migração, confere de novo a cada minuto. Consultas simultâneas esperam a mesma conferência.
+  let modelsOk = false, modelsAt = 0, checking = null;
+  const models = async () => {
+    if (modelsOk) return true;
+    if (!checking && Date.now() - modelsAt > 60_000) {
+      modelsAt = Date.now();
+      checking = db.query("SELECT to_regclass('sports.catalog_models') IS NOT NULL AS ok")
+        .then((r) => { modelsOk = Boolean(r.rows[0]?.ok); }, () => { modelsOk = false; })
+        .finally(() => { checking = null; });
+    }
+    if (checking) await checking;
+    return modelsOk;
+  };
   return {
+    /**
+     * Listagem. Com a migração 025 mostra um card por modelo: a cor que melhor atende à ordenação e aos filtros
+     * (com o filtro "Cor: azul", aparece a versão azul). `ungrouped` (mapa do site) e `model` listam todas as cores.
+     */
     async list(filters) {
+      const hasModels = await models();
+      const collapse = hasModels && !filters.model && !filters.ungrouped;
       const args = [filters.q, filters.category, filters.brand, filters.size, filters.pitch,
         filters.min, filters.max, filters.available, filters.sale, pageSize, (filters.page - 1) * pageSize];
       // Filtros da migração 020 entram só quando usados (o SQL base funciona sem ela).
@@ -68,6 +93,9 @@ export function catalogRepository(db) {
       if (filters.department) { args.push(filters.department); extra.push(`AND category_slug IN (SELECT slug FROM sports.categories WHERE department = $${args.length})`); }
       if (filters.collection) { args.push(filters.collection); extra.push(`AND product_id IN (SELECT product_id FROM sports.public_collection_products WHERE collection_slug = $${args.length})`); }
       if (filters.color) { args.push(colorStem(filters.color)); extra.push(`AND position($${args.length} in lower(coalesce(color_label, ''))) > 0`); }
+      if (filters.model && hasModels) { args.push(filters.model); extra.push(`AND product_id IN (SELECT product_id FROM sports.catalog_models WHERE model_key = $${args.length})`); }
+      const modelJoin = hasModels ? 'LEFT JOIN (SELECT product_id AS model_product, model_key FROM sports.catalog_models) cm ON cm.model_product = catalog_items.product_id' : '';
+      const modelCol = hasModels ? `, coalesce(cm.model_key, 'produto-' || catalog_items.slug)` : '';
       // Ordenação por avaliação: junta a média só quando pedida (a view é da migração 017).
       const rated = filters.order === 'melhor-avaliados';
       const ratingJoin = rated ? 'LEFT JOIN LATERAL (SELECT avg(r.rating) AS rating_avg, count(*) AS rating_count FROM sports.public_reviews r WHERE r.slug = m0.slug) rv ON true' : '';
@@ -77,12 +105,12 @@ export function catalogRepository(db) {
       const ordering = sortOrders.get(filters.order) ?? sortOrders.get('relevancia');
       const { rows } = await db.query(`
         WITH grouped AS (
-          SELECT product_id, slug, product_name, category_name, brand_name, category_slug,
+          SELECT product_id, slug, product_name, category_name, brand_name, category_slug${modelCol ? modelCol + ' AS model_key' : ''},
             published_at, min(current_price_cents) AS price, min(price_cents) FILTER (WHERE sale_price_cents IS NOT NULL) AS list_price, bool_or(available) AS available,
             bool_or(sale_price_cents IS NOT NULL) AS has_sale, sum(units_sold) AS sold,
             CASE WHEN $1 <> '' AND position(lower($1) in lower(product_name)) = 1 THEN 2
                  WHEN $1 <> '' AND position(lower($1) in lower(product_name)) > 0 THEN 1 ELSE 0 END AS rank
-          FROM sports.catalog_items
+          FROM sports.catalog_items ${modelJoin}
           WHERE ($1 = '' OR position(lower($1) in lower(concat_ws(' ',product_name,brand_name,category_name,pitch,description))) > 0)
             AND ($2 = '' OR category_slug = $2) AND ($3 = '' OR brand_slug = $3)
             AND ($4 = '' OR size_label = $4) AND ($5 = '' OR pitch = $5)
@@ -90,17 +118,20 @@ export function catalogRepository(db) {
             AND ($7::int IS NULL OR current_price_cents <= $7)
             AND (NOT $8::boolean OR available) AND (NOT $9::boolean OR sale_price_cents IS NOT NULL)
             ${extra.join(' ')}
-          GROUP BY product_id, slug, product_name, category_name, brand_name, category_slug, published_at
+          GROUP BY product_id, slug, product_name, category_name, brand_name, category_slug, published_at${modelCol}
           ${having}
         ), matches AS (
-          SELECT m0.*${rated ? ', rv.rating_avg, rv.rating_count' : ''} FROM grouped m0 ${ratingJoin}
+          ${collapse
+            ? `SELECT * FROM (SELECT m0.*${rated ? ', rv.rating_avg, rv.rating_count' : ''}, row_number() OVER (PARTITION BY m0.model_key ORDER BY ${ordering}) AS model_rank
+                 FROM grouped m0 ${ratingJoin}) mx WHERE model_rank = 1`
+            : `SELECT m0.*${rated ? ', rv.rating_avg, rv.rating_count' : ''} FROM grouped m0 ${ratingJoin}`}
         ), page AS (
           SELECT * FROM matches ORDER BY ${ordering} LIMIT $10 OFFSET $11
         )
         SELECT (SELECT count(*)::int FROM matches) AS total,
         coalesce((SELECT json_agg(card ORDER BY ${ordering}) FROM (
           SELECT page.*, i.storage_key, i.alt_text, colors.color_count,
-            CASE WHEN colors.color_count = 1 THEN colors.first_label END AS color_label, ${CARD_EXTRAS('page')}
+            CASE WHEN colors.color_count = 1 THEN colors.first_label END AS color_label, ${CARD_EXTRAS('page')}${hasModels ? ', ' + MODEL_COLORS('page') : ''}
           FROM page LEFT JOIN LATERAL (
             SELECT storage_key, alt_text FROM sports.catalog_images ci
             WHERE ci.product_id = page.product_id ORDER BY position LIMIT 1
@@ -117,9 +148,10 @@ export function catalogRepository(db) {
     async cards(slugs) {
       const list = [...new Set(slugs)].filter((s) => slugPattern.test(s)).slice(0, 24);
       if (!list.length) return [];
+      const hasModels = await models();
       const { rows } = await db.query(`
         SELECT m.*, i.storage_key, i.alt_text, colors.color_count,
-          CASE WHEN colors.color_count = 1 THEN colors.first_label END AS color_label, ${CARD_EXTRAS('m')}
+          CASE WHEN colors.color_count = 1 THEN colors.first_label END AS color_label, ${CARD_EXTRAS('m')}${hasModels ? ', ' + MODEL_COLORS('m') : ''}
         FROM (
           SELECT product_id, slug, product_name, category_name, brand_name, category_slug, published_at,
             min(current_price_cents) AS price, min(price_cents) FILTER (WHERE sale_price_cents IS NOT NULL) AS list_price,
@@ -154,6 +186,30 @@ export function catalogRepository(db) {
       `, args);
       const { color_text: text = '', ...meta } = rows[0];
       return { ...meta, colors: COLOR_FILTERS.filter(([, , stem]) => text.includes(stem)).map(([key, name]) => ({ key, name })) };
+    },
+    /**
+     * Outras cores do mesmo modelo (migração 025), para a página do produto. Só publicadas; as com estoque primeiro.
+     * Retorna { model, total, items: [{ slug, product_name, color, storage_key, alt_text, available }] } ou null.
+     */
+    async colors(slug, limit = 60) {
+      if (!slugPattern.test(slug) || !(await models())) return null;
+      const { rows } = await db.query(`
+        WITH me AS (SELECT model_key FROM sports.catalog_models WHERE slug = $1),
+        cores AS (
+          SELECT cm.slug, cm.product_id, min(ci.product_name) AS product_name,
+            min(nullif(btrim(ci.color_label), '')) AS color, bool_or(ci.available) AS available
+          FROM sports.catalog_models cm JOIN me ON me.model_key = cm.model_key
+          JOIN sports.catalog_items ci ON ci.product_id = cm.product_id
+          GROUP BY cm.slug, cm.product_id
+        )
+        SELECT (SELECT model_key FROM me) AS model, (SELECT count(*)::int FROM cores) AS total,
+          coalesce((SELECT json_agg(c ORDER BY c.current DESC, c.available DESC, c.slug) FROM (
+            SELECT cores.slug, cores.product_name, cores.color, cores.available, (cores.slug = $1) AS current, i.storage_key, i.alt_text
+            FROM cores LEFT JOIN LATERAL (SELECT storage_key, alt_text FROM sports.catalog_images ci
+              WHERE ci.product_id = cores.product_id ORDER BY position LIMIT 1) i ON true
+            ORDER BY (cores.slug = $1) DESC, cores.available DESC, cores.slug LIMIT $2) c), '[]'::json) AS items`, [slug, limit]);
+      const r = rows[0];
+      return r?.model && r.total > 1 ? r : null;
     },
     async product(slug) {
       const { rows } = await db.query(`

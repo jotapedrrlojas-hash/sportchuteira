@@ -24,6 +24,8 @@ import { IMAGE_WIDTHS, imageKey } from '../server/imagens.mjs';
 import { integrationStatus, reportIntegrations } from '../server/integracoes.mjs';
 import { createRastrocodeClient } from '../server/rastrocode.mjs';
 import { createRastrocodePainel } from '../server/rastrocode-painel.mjs';
+import { cpfKey } from '../server/cpf-cripto.mjs';
+import { createPainelRoutes } from '../server/painel-api.mjs';
 
 const root = new URL('../', import.meta.url);
 const PORT = Number(process.env.PORT) || 3030;
@@ -59,6 +61,13 @@ if (withSamples) {
   await db.query(`INSERT INTO sports.promotions (name, percent, starts_at, ends_at, category_slug, product_slugs, show_countdown)
     VALUES ('Exemplo local: semana do society', 15, now() - interval '1 hour', now() + interval '3 days', 'society', '{}', true)`);
   await db.query('SELECT sports.sync_promotions()');
+  // Migração 035 (exemplo local): cliente fictício com dois pedidos, para ver a tela Clientes e o endereço no pedido.
+  for (const [status, dias, cidade] of [['delivered', 12, 'Campinas'], ['confirmed', 1, 'Santos']]) {
+    const { rows: [o] } = await db.query(`INSERT INTO sports.orders (status, subtotal_cents, shipping_cents, created_at) VALUES ($1, 29990, 0, now() - make_interval(days => $2)) RETURNING id`, [status, dias]);
+    await db.query(`INSERT INTO sports.order_private_details (order_id, buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, complement, neighborhood, city, state)
+      VALUES ($1, 'Cliente Exemplo Local', 'cliente@example.test', '11912345678', '11010000', 'Rua de Exemplo', '100', 'Apto 1', 'Centro', $2, 'SP')`, [o.id, cidade]);
+    await db.query('SELECT sports.salvar_cliente_do_pedido($1)', [o.id]);
+  }
   // Migração 020 (exemplo local): 4 chuteiras na coleção Premium e uma regra "chuteira + brinde" com um brinde
   // fictício em rascunho (fora da vitrine), só para ver menu, faixa Premium, carrinho e pedido com brinde.
   await db.exec(`
@@ -72,6 +81,18 @@ if (withSamples) {
     INSERT INTO sports.campaigns (name, headline, benefit, gift_variant_id, scope, scope_value, starts_at, ends_at)
       SELECT 'Exemplo local: chuteira + garrafa', 'Exemplo local: compre uma chuteira e ganhe uma garrafa', 'gift', id, 'department', 'chuteiras', now() - interval '1 hour', now() + interval '7 days'
       FROM sports.variants WHERE sku = 'EXEMPLO-GARRAFA';`);
+  // Migração 031 (exemplo local): números fictícios de duas campanhas do TikTok, só para ver a tela de Campanhas.
+  // Em produção estes dados vêm exclusivamente da API do TikTok (server/tiktok-ads.mjs).
+  await db.exec(`
+    INSERT INTO sports.ads_campanhas_dia (plataforma, campanha_id, dia, campanha_nome, status, gasto_centavos, impressoes, cliques, conversoes, compras)
+    SELECT 'tiktok', '100000000000001', d::date, 'Exemplo local society', 'ENABLE', 4500 + (extract(day from d)::int * 37) % 2500, 12000, 240, 3, 1
+      FROM generate_series(current_date - 13, current_date, interval '1 day') d;
+    INSERT INTO sports.ads_campanhas_dia (plataforma, campanha_id, dia, campanha_nome, status, gasto_centavos, impressoes, cliques, conversoes, compras)
+    SELECT 'tiktok', '100000000000002', d::date, 'Exemplo local remarketing', 'DISABLE', 1800, 5000, 90, 1, 0
+      FROM generate_series(current_date - 6, current_date, interval '1 day') d;
+    INSERT INTO sports.ads_sincronizacao (plataforma, ok, mensagem, campanhas) VALUES ('tiktok', true, 'Exemplo do ambiente local (não são dados do TikTok).', 2);
+    INSERT INTO sports.campanhas (nome, origem, meio, plataforma, utm_campaign, destino)
+      VALUES ('Exemplo local society', 'tiktok', 'cpc', 'tiktok', 'exemplo-local-society', '/');`);
 }
 
 const app = express();
@@ -81,6 +102,24 @@ app.disable('x-powered-by');
 const fotos = new URL('catalogo-supabase/fotos/', root);
 const cache = new Map();
 const enviados = new Map(); // uploads do painel local (somem ao reiniciar)
+if (withSamples) {
+  // Galeria de clientes (migração 033), SOMENTE exemplo local: fotos do catálogo no lugar de fotos de clientes.
+  const { rows } = await db.query("SELECT p.slug, p.storage_key FROM (SELECT DISTINCT ON (pr.id) pr.slug, i.storage_key FROM sports.products pr JOIN sports.product_images i ON i.product_id = pr.id WHERE pr.published_at IS NOT NULL ORDER BY pr.id, i.position) p ORDER BY p.slug LIMIT 6");
+  const lugares = [['Exemplo', 'Recife', 'PE'], ['Exemplo', 'Curitiba', 'PR'], ['Exemplo', 'Belém', 'PA'], ['Exemplo', 'Goiânia', 'GO'], ['Exemplo', 'Natal', 'RN'], ['Exemplo', 'Campinas', 'SP']];
+  for (const [n, r] of rows.entries()) {
+    try {
+      const buf = await readFile(new URL(r.storage_key, fotos));
+      const meta = await sharp(buf).metadata();
+      const key = `clientes/exemplo-local-${n}.webp`;
+      enviados.set(key, buf);
+      const [nome, cidade, uf] = lugares[n];
+      const { rows: [g] } = await db.query(`INSERT INTO sports.clientes_galeria (nome, cidade, uf, mes, tipo, arquivo, largura, altura, legenda, status, destaque, posicao)
+        VALUES ($1, $2, $3, date_trunc('month', now())::date, 'foto', $4, $5, $6, 'Exemplo do ambiente local (não é cliente real).', 'publicado', $7, $8) RETURNING id`,
+      [nome, cidade, uf, key, meta.width, meta.height, n < 2, n]);
+      await db.query('INSERT INTO sports.clientes_galeria_produtos (item_id, product_id) SELECT $1, id FROM sports.products WHERE slug = $2', [g.id, r.slug]);
+    } catch { /* foto local ausente: segue sem o exemplo */ }
+  }
+}
 app.get('/img/:w/*key', async (req, res) => {
   const width = Number(req.params.w);
   const key = imageKey(req.params.key);
@@ -112,8 +151,9 @@ const localOrigin = (req) => (req.get('host') === `localhost:${PORT}` ? `http://
 app.get('/admin/conexao.js', (req, res) => res.type('application/javascript').send(
   `export const endpoint=${JSON.stringify(localOrigin(req) + '/local-supabase')};\nexport const loja=${JSON.stringify(localOrigin(req))};\nexport const key="local";\n`));
 app.get('/admin/:file', async (req, res) => {
-  if (!/^[a-z-]+\.(js|css)$/.test(req.params.file)) return res.status(404).end();
-  try { res.type(req.params.file.endsWith('.css') ? 'text/css' : 'application/javascript').send(await readFile(new URL(req.params.file, adminDir), 'utf8')); }
+  if (!/^[a-z-]+\.(js|css|ico)$/.test(req.params.file)) return res.status(404).end();
+  const ext = req.params.file.split('.').pop();
+  try { res.type({ css: 'text/css', ico: 'image/x-icon' }[ext] || 'application/javascript').send(await readFile(new URL(req.params.file, adminDir), ext === 'ico' ? undefined : 'utf8')); }
   catch { res.status(404).end(); }
 });
 const api = express.Router();
@@ -149,31 +189,52 @@ api.post('/storage/v1/object/list/produtos', (req, res) => {
   const prefix = String(req.body?.prefix ?? '').replace(/\/+$/, '') + '/';
   res.json([...enviados.keys()].filter((k) => k.startsWith(prefix)).reverse().map((k) => ({ name: k.slice(prefix.length) })));
 });
-app.post('/local-supabase/storage/v1/object/produtos/*name', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '5mb' }), (req, res) => {
+const tiposEnviados = new Map();
+app.post('/local-supabase/storage/v1/object/produtos/*name', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/quicktime'], limit: '50mb' }), (req, res) => {
   const key = imageKey(req.params.name);
   if (!autorizado(req)) return res.status(401).end();
-  if (!key || !/^(banners|avaliacoes|fotos\/[a-z0-9-]+)\/[^/]+\.(jpg|png|webp)$/.test(key) || !Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ message: 'Arquivo inválido.' });
+  const video = /^clientes\/[^/]+\.(mp4|mov)$/.test(key ?? '');
+  if (!key || !(video || /^(banners|avaliacoes|clientes|fotos\/[a-z0-9-]+)\/[^/]+\.(jpg|png|webp)$/.test(key)) || !Buffer.isBuffer(req.body) || !req.body.length
+    || (!video && req.body.length > 5 * 1024 * 1024)) return res.status(400).json({ message: 'Arquivo inválido.' });
+  tiposEnviados.set(key, req.get('content-type'));
   if (enviados.has(key)) return res.status(409).json({ message: 'Já existe.' });
   enviados.set(key, req.body);
   res.json({ Key: 'produtos/' + key });
 });
+// Galeria de clientes (migração 033): remover arquivo e servir vídeo enviado (no Supabase, o bucket público serve direto).
+app.delete('/local-supabase/storage/v1/object/produtos/*name', (req, res) => {
+  const key = imageKey(req.params.name);
+  if (!autorizado(req)) return res.status(401).end();
+  if (!key?.startsWith('clientes/')) return res.status(403).end();
+  enviados.delete(key);
+  res.json({ message: 'ok' });
+});
+app.get('/local-media/*key', (req, res) => {
+  const key = imageKey(req.params.key);
+  if (!key || !enviados.has(key)) return res.status(404).end();
+  res.type(tiposEnviados.get(key) || 'application/octet-stream').set('Cache-Control', 'no-store').send(enviados.get(key));
+});
 app.use('/local-supabase', api);
+// CPF (rota do painel) com chave aleatória deste processo: os CPFs locais somem ao reiniciar.
+const chaveCpfLocal = cpfKey({ CPF_ENCRYPTION_KEY: randomUUID() + randomUUID() });
+app.use(createPainelRoutes({ db, express, cpfKey: chaveCpfLocal,
+  auth: { getUser: async (tk) => (tk === 'local-' + adminId ? { data: { user: { id: adminId } } } : { error: new Error('sessão local inválida') }) } }));
 
 // Aba Rastreio (RastroCode): sem RASTROCODE_API_KEY no ambiente, a tela mostra "Sem chave" e nada é enviado.
 app.use(createRastrocodePainel({
-  db, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`],
+  db, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`], cpfKey: chaveCpfLocal,
   client: createRastrocodeClient({ apiKey: process.env.RASTROCODE_API_KEY?.trim(), baseUrl: process.env.RASTROCODE_API_BASE_URL || 'https://app.rastrocode.site' }),
   verifyToken: async (token) => (token === 'local-' + adminId ? adminId : null),
 }));
 
 let loja;
 app.use(createStorefront({
-  db, productMediaBaseUrl: 'https://fotos.local.invalid/produtos/',
-  checkout: ({ render, thumb }) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, render, thumb })),
+  db, productMediaBaseUrl: 'https://fotos.local.invalid/produtos/', videoBaseUrl: ORIGIN + '/local-media/',
+  checkout: ({ render, thumb, proof }) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, render, thumb, proof, cpfKey: chaveCpfLocal })),
 }));
 
 // Status das integrações (tela Integrações do painel): ambiente local, sem gateway nem chaves.
-await reportIntegrations(db, integrationStatus({ env: { PRODUCT_MEDIA_BASE_URL: 'local' }, checkout: { error: 'ambiente local sem gateway de pagamento' }, stripe: {} }));
+await reportIntegrations(db, integrationStatus({ env: { PRODUCT_MEDIA_BASE_URL: 'local' }, checkout: { error: 'ambiente local sem gateway de pagamento' }, stripe: {}, cpf: chaveCpfLocal }));
 
 app.listen(PORT, '127.0.0.1', () => {
   console.log(`Loja local: ${ORIGIN}  ·  Painel local: ${ORIGIN}/admin (e-mail ${ADMIN_EMAIL})`);

@@ -6,11 +6,13 @@ import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
 import { createRastrocodeClient, mapRastrocodeOrder, validDocument, brasiliaIso, RastrocodeValidationError } from '../server/rastrocode.mjs';
 import { createRastrocodePainel } from '../server/rastrocode-painel.mjs';
+import { cpfKey, encryptCpf } from '../server/cpf-cripto.mjs';
 
 const db = new PGlite();
 const key = 'rc-test-' + 'k'.repeat(24);
 const admin = randomUUID(), marketing = randomUUID();
 const CPF = '529.982.247-25'; // CPF de teste com dígitos válidos
+const chave = cpfKey({ CPF_ENCRYPTION_KEY: 'k'.repeat(40) });
 let server, base, calls = [], replies = [];
 
 const fakeFetch = async (url, options) => {
@@ -38,7 +40,7 @@ before(async () => {
       VALUES ($1, 'teste', 'c1', gen_random_uuid(), 32980, 'paid', now() + interval '1 day', '2026-11-16T13:30:00Z')`, [o]);
   }
   const app = express();
-  app.use(createRastrocodePainel({ db, allowedOrigins: ['https://painel.example.test'],
+  app.use(createRastrocodePainel({ db, allowedOrigins: ['https://painel.example.test'], cpfKey: chave,
     client: createRastrocodeClient({ apiKey: key, fetchImpl: fakeFetch }),
     verifyToken: async (t) => ({ 'tok-admin': admin, 'tok-mkt': marketing })[t] ?? null }));
   await new Promise((ok) => { server = app.listen(0, '127.0.0.1', ok); });
@@ -130,4 +132,16 @@ test('rejected and uncertain sends need an explicit release before resending', a
   assert.equal((await (await call(`/pedidos/${n}/enviar`, { body: { documento: CPF } })).json()).envio, 'rejected');
   assert.equal((await call(`/pedidos/${n}/liberar`, { body: {} })).status, 200, 'recusado libera sem checkbox');
   assert.equal((await call(`/pedidos/${n}/liberar`, { body: {} })).status, 409, 'só libera recusado/incerto');
+});
+
+test('uses the encrypted CPF already stored in the order when the field is left empty', async () => {
+  const n = await numeroPago();
+  await db.query("UPDATE sports.shipping_dispatches SET state = 'pending', next_attempt_at = now()");
+  await db.query('UPDATE sports.order_private_details d SET cpf_ciphertext = $1 FROM sports.orders o WHERE o.id = d.order_id AND o.order_number::text = $2', [encryptCpf('52998224725', chave), n]);
+  const [linha] = await (await call('/pedidos?busca=' + n)).json();
+  assert.equal(linha.tem_cpf, true);
+  calls = []; replies = [{ status: 201, body: { ok: true } }];
+  const r = await (await call(`/pedidos/${n}/enviar`, { body: { documento: '' } })).json();
+  assert.equal(r.envio, 'accepted');
+  assert.equal(JSON.parse(calls[0].options.body).customer.document, '52998224725');
 });

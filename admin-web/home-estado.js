@@ -4,7 +4,7 @@
 import { esc, icon, carregando, confirmar } from './ui.js';
 
 // Mesma ordem de server/vitrine-data.mjs → HOME_SECTIONS. Seções vazias não aparecem na loja.
-export const SECOES = [['beneficios', 'Barra de benefícios'], ['categorias', 'Compre por modalidade (categorias)'], ['destaques', 'Chuteiras em destaque (seleção da loja)'], ['premium', 'Chuteiras Premium (coleção)'], ['ofertas', 'Ofertas'], ['promocoes-especiais', 'Promoções especiais (brindes e descontos)'], ['mais-vendidos', 'Mais vendidos'], ['novidades', 'Novidades'], ['bolas-acessorios', 'Bolas e acessórios'], ['promo', 'Banners promocionais'], ['editorial', 'Para cada jogo, uma escolha'], ['avaliacoes', 'Avaliações de clientes'], ['confianca', 'Compra segura e políticas'], ['chamada', 'Chamada final para compra']];
+export const SECOES = [['beneficios', 'Barra de benefícios'], ['categorias', 'Compre por modalidade (categorias)'], ['destaques', 'Chuteiras em destaque (seleção da loja)'], ['premium', 'Chuteiras Premium (coleção)'], ['clientes', 'Quem comprou, recebeu (fotos de clientes)'], ['ofertas', 'Ofertas'], ['promocoes-especiais', 'Promoções especiais (brindes e descontos)'], ['mais-vendidos', 'Mais vendidos'], ['novidades', 'Novidades'], ['bolas-acessorios', 'Bolas e acessórios'], ['promo', 'Banners promocionais'], ['editorial', 'Para cada jogo, uma escolha'], ['avaliacoes', 'Avaliações de clientes'], ['confianca', 'Compra segura e políticas'], ['chamada', 'Chamada final para compra']];
 // As 4 modalidades + atalhos de coleção/departamento (só aparecem na loja quando têm produto publicado).
 export const CATS = [['campo', 'Campo', 'Gramado natural'], ['society', 'Society', 'Grama sintética'], ['futsal', 'Futsal', 'Quadra'], ['trava-mista', 'Trava mista', 'Gramado macio'],
   ['premium', 'Linha Premium', 'Alto desempenho'], ['bolas', 'Bolas', 'Campo, society e futsal'], ['bolsas', 'Bolsas e mochilas', 'Leve tudo pro jogo'], ['garrafas', 'Garrafas', 'Hidratação'], ['acessorios', 'Acessórios', 'Caneleiras, meias e mais']];
@@ -13,6 +13,7 @@ export const CATS = [['campo', 'Campo', 'Gramado natural'], ['society', 'Society
 export const TEXTOS = {
   categorias: { kicker: 'Compre por modalidade', title: 'ESCOLHA SEU CAMPO.', text: '' },
   destaques: { kicker: 'Chuteiras em destaque', title: 'Chuteiras que merecem entrar em campo', text: '' },
+  clientes: { kicker: 'Clientes SportsChuteiras', title: 'Quem comprou, recebeu 📦', text: 'Na página /clientes: Fotos e vídeos enviados por clientes com a compra em mãos, de vários cantos do Brasil.' },
   premium: { kicker: 'Coleção', title: 'CHUTEIRAS PREMIUM.', text: 'Seleção de alto desempenho escolhida pela SportsChuteiras. Cada modelo mantém sua modalidade, numeração e estoque reais.' },
   ofertas: { kicker: 'Preço especial', title: 'Ofertas', text: '' },
   'promocoes-especiais': { kicker: 'Promoções especiais', title: 'Vantagens em vigor', text: '' },
@@ -24,14 +25,25 @@ export const TEXTOS = {
   confianca: { kicker: 'Compre com tranquilidade', title: 'Do clique ao gramado', text: '' },
   chamada: { kicker: 'Pronto para jogar?', title: 'ESCOLHA A SUA E ENTRE EM CAMPO.', text: 'O futebol começa nos seus pés. Numeração do 32 ao 46, pagamento via Pix ou cartão de crédito e 7 dias para arrependimento.' },
 };
-export const LIMITE = { banners: 4, promo_banners: 2 };
+export const LIMITE = { banners: 4, promo_banners: 3, perks: 8 };
+/** Vantagens da página do produto (mesmos ícones aceitos pela loja). */
+export const ICONES_VANTAGEM = [['medal', 'Medalha'], ['box', 'Caixa'], ['truck', 'Caminhão'], ['gift', 'Presente'], ['bolt', 'Raio'], ['shield', 'Escudo'], ['swap', 'Troca'], ['check', 'Visto'], ['pix', 'Pix'], ['tag', 'Etiqueta'], ['star', 'Estrela'], ['clock', 'Relógio'], ['heart', 'Coração']];
+export const vantagensPadrao = () => [
+  { icon: 'medal', text: 'Melhor preço do Brasil' },
+  { icon: 'box', text: 'Mais de 7.000 entregas realizadas' },
+  { icon: 'truck', text: 'Frete grátis para todo o Brasil' },
+  { icon: 'gift', text: 'Brinde em compras acima de R$ 199' },
+  { icon: 'bolt', text: 'Postagem imediata em itens de Pronta Entrega' },
+  { icon: 'shield', text: 'Garantia de 90 dias para defeitos de fabricação' },
+  { icon: 'swap', text: 'Devolução em até 7 dias', href: '/trocas-e-devolucoes' },
+];
 
 const padrao = () => ({
   topbar: { active: true, text: 'Frete grátis para todo o Brasil · Pagamento via Pix', href: '/entrega' },
   banners: [{ active: true, name: 'Banner padrão', eyebrow: 'Coleção de campo, society e futsal', title: 'SEU PRÓXIMO JOGO COMEÇA AQUI.', subtitle: 'Encontre a chuteira ideal para seu estilo de jogo.', cta1: { label: 'Explorar chuteiras', href: '/catalogo' }, cta2: { label: 'Encontre seu modelo', href: '/guia' }, image_desktop: '', image_mobile: '', product_slug: '', text_visible: true, starts_at: '', ends_at: '' }],
   categories: CATS.map(([slug]) => ({ slug, active: true, image_key: '', product_slug: '', text: '' })),
   sections: SECOES.map(([id]) => ({ id, active: true })),
-  featured: [], promo_banners: [],
+  featured: [], promo_banners: [], perks: vantagensPadrao(),
 });
 export const novoBanner = () => ({ active: true, name: '', eyebrow: '', title: '', subtitle: '', cta1: { label: 'Ver chuteiras', href: '/catalogo' }, cta2: { label: '', href: '' }, image_desktop: '', image_mobile: '', product_slug: '', text_visible: true, starts_at: '', ends_at: '' });
 export const novoPromo = () => ({ active: true, name: '', title: '', text: '', label: 'Ver produtos', href: '/catalogo?promocao=1', image_key: '', starts_at: '', ends_at: '' });
@@ -56,6 +68,7 @@ export function completar(c) {
   c.sections = sec;
   c.featured = Array.isArray(c.featured) ? c.featured : [];
   c.promo_banners = (Array.isArray(c.promo_banners) ? c.promo_banners : []).map((p) => ({ ...novoPromo(), ...p }));
+  c.perks = Array.isArray(c.perks) ? c.perks.map((p) => ({ icon: p.icon || 'check', text: p.text || '', ...(p.href ? { href: p.href } : {}) })) : vantagensPadrao();
   return c;
 }
 
