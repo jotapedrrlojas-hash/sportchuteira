@@ -606,6 +606,11 @@ ol.pick-list { list-style: none; padding: 0; margin-inline: 0; }
 [data-painel].is-busy { opacity: .6; pointer-events: none; }
 .small { font-size: 13px; }
 
+/* ------------------------------------------------------------ Rastreio (RastroCode) */
+.rc-status { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+.rc-status > div { display: flex; align-items: center; gap: 8px; }
+.rc-json { margin: 10px 0 0; padding: 12px; max-height: 260px; overflow: auto; background: var(--surface-2, #F5F7FA); border: 1px solid var(--border); border-radius: 10px; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; word-break: break-word; color: inherit; }
+
 /* Cores do mesmo modelo (migração 025) */
 .cores-grade { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .cor-item { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }

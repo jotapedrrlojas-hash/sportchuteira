@@ -23,6 +23,7 @@ import { leadsWhatsapp } from './leads-whatsapp.js';
 import { whatsapp } from './whatsapp.js';
 import { conversao } from './conversao.js';
 import { atributos } from './atributos.js';
+import { rastreio } from './rastreio.js';
 
 export const GRUPOS = ['Visão geral', 'Vendas', 'Produtos e estoque', 'Aparência da loja', 'Marketing', 'Clientes', 'Avaliações', 'Configurações'];
 const vitrinistas = ['superadmin', 'store_admin', 'gerente', 'marketing'];
@@ -35,6 +36,7 @@ export const VIEWS = [
 
   { id: 'pedidos', titulo: 'Pedidos', grupo: 'Vendas', icone: 'bag', termos: 'envio rastreio preparar', pode: tem('pedidos'), render: pedidos },
   { id: 'historico', titulo: 'Histórico dos pedidos', grupo: 'Vendas', icone: 'history', pode: tem('historico'), render: listaGestao('historico') },
+  { id: 'rastreio', titulo: 'Rastreio (RastroCode)', grupo: 'Vendas', icone: 'truck', termos: 'rastrocode rastreio enviar pedido codigo entrega logistica', pode: perfil('superadmin', 'store_admin', 'gerente'), render: rastreio },
   { id: 'financeiro', titulo: 'Pagamentos', grupo: 'Vendas', icone: 'card', termos: 'pix financeiro', pode: tem('financeiro'), render: listaGestao('financeiro') },
   { id: 'cupons', titulo: 'Cupons de desconto', grupo: 'Vendas', icone: 'ticket', termos: 'desconto codigo', pode: perfil(...vitrinistas), render: cupons },
 

@@ -104,7 +104,7 @@ export const usuarios = listaGestao('usuarios');
 export async function integracoes(box, ctx) {
   const d = await ctx.rpc('integracoes');
   if (!ctx.ativo()) return;
-  const extra = [['Catálogo de produtos', 'Google Drive → importação para o banco e o armazenamento'], ['Rastreamento externo', 'Rastrocode: aguardando documentação e credencial de servidor'], ['Funil e conversão', 'Contador anônimo próprio da loja (migração 019)']];
+  const extra = [['Catálogo de produtos', 'Google Drive → importação para o banco e o armazenamento'], ['Rastreamento externo', 'RastroCode: envio dos pedidos pagos em Vendas → Rastreio (chave só no servidor)'], ['Funil e conversão', 'Contador anônimo próprio da loja (migração 019)']];
   box.innerHTML = cabecalho('Integrações', 'Serviços conectados à loja. Credenciais ficam apenas no servidor e nunca aparecem no painel.') +
     `<section class="card"><div class="card-body card-body--flush">${tabelaFixa([...Object.entries(d).map(([k, v]) => [k, v]), ...extra])}</div></section>` +
     `<div class="notice mt-2">${icon('info', 18)}<div>Formas de pagamento, frete e dados da loja são configurados por variáveis de ambiente no servidor da loja (veja <span class="mono">.env.example</span>). Alterá-los pelo painel exigiria guardar credenciais no banco, o que não é feito por segurança.</div></div>`;

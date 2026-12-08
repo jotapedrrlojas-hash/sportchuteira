@@ -153,7 +153,6 @@ export function pendingConfiguration() {
   if (!site.company.dpo) missing.push('DPO_EMAIL (responsável pelo tratamento de dados / LGPD)');
   if (!rastrocode.apiKey) missing.push('RASTROCODE_API_KEY (nova chave, após revogar a comprometida)');
   if (!hasAnalytics) missing.push('META_PIXEL_ID / TIKTOK_PIXEL_ID / GA4_MEASUREMENT_ID (medição)');
-  missing.push('Contrato do JSON de criação de pedidos da Rastrocode (documentação retornou HTTP 403)');
   missing.push('Provedor de e-mail transacional e provedor oficial de WhatsApp Business');
   missing.push('Dados fiscais para emissão de nota');
   return missing;

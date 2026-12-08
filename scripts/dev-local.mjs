@@ -22,6 +22,8 @@ import { createStorefront } from '../server/storefront.mjs';
 import { createLojaCheckout } from '../server/loja-checkout.mjs';
 import { IMAGE_WIDTHS, imageKey } from '../server/imagens.mjs';
 import { integrationStatus, reportIntegrations } from '../server/integracoes.mjs';
+import { createRastrocodeClient } from '../server/rastrocode.mjs';
+import { createRastrocodePainel } from '../server/rastrocode-painel.mjs';
 import { cpfKey } from '../server/cpf-cripto.mjs';
 import { createPainelRoutes } from '../server/painel-api.mjs';
 
@@ -144,8 +146,10 @@ app.get(['/admin', '/admin/'], async (_req, res) => {
     .replaceAll('https://www.sportschuteiras.com/', ORIGIN + '/');
   res.type('html').send(html);
 });
-app.get('/admin/conexao.js', (_req, res) => res.type('application/javascript').send(
-  `export const endpoint=${JSON.stringify(ORIGIN + '/local-supabase')};\nexport const loja=${JSON.stringify(ORIGIN)};\nexport const key="local";\n`));
+// Mesmo host em que o painel foi aberto (127.0.0.1 ou localhost), para o CSP connect-src 'self' aceitar.
+const localOrigin = (req) => (req.get('host') === `localhost:${PORT}` ? `http://localhost:${PORT}` : ORIGIN);
+app.get('/admin/conexao.js', (req, res) => res.type('application/javascript').send(
+  `export const endpoint=${JSON.stringify(localOrigin(req) + '/local-supabase')};\nexport const loja=${JSON.stringify(localOrigin(req))};\nexport const key="local";\n`));
 app.get('/admin/:file', async (req, res) => {
   if (!/^[a-z-]+\.(js|css|ico)$/.test(req.params.file)) return res.status(404).end();
   const ext = req.params.file.split('.').pop();
@@ -215,6 +219,13 @@ app.use('/local-supabase', api);
 const chaveCpfLocal = cpfKey({ CPF_ENCRYPTION_KEY: randomUUID() + randomUUID() });
 app.use(createPainelRoutes({ db, express, cpfKey: chaveCpfLocal,
   auth: { getUser: async (tk) => (tk === 'local-' + adminId ? { data: { user: { id: adminId } } } : { error: new Error('sessão local inválida') }) } }));
+
+// Aba Rastreio (RastroCode): sem RASTROCODE_API_KEY no ambiente, a tela mostra "Sem chave" e nada é enviado.
+app.use(createRastrocodePainel({
+  db, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`], cpfKey: chaveCpfLocal,
+  client: createRastrocodeClient({ apiKey: process.env.RASTROCODE_API_KEY?.trim(), baseUrl: process.env.RASTROCODE_API_BASE_URL || 'https://app.rastrocode.site' }),
+  verifyToken: async (token) => (token === 'local-' + adminId ? adminId : null),
+}));
 
 let loja;
 app.use(createStorefront({

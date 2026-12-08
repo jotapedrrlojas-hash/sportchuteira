@@ -45,6 +45,24 @@ async function enviarFoto(pasta, arquivo, produto = '') {
   return nome;
 }
 
+// Servidor da loja (rotas /api/painel/*): integrações cujas chaves ficam só no servidor, como a RastroCode.
+// Usa o mesmo token da sessão; o servidor confere o token e o perfil no banco.
+async function servidor(path, body) {
+  const headers = { Authorization: 'Bearer ' + token };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  let res;
+  try { res = await fetch(loja + path, { method: body === undefined ? 'GET' : 'POST', headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(25000) }); }
+  catch { throw Error('Sem conexão com o servidor da loja.'); }
+  const result = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (res.status === 401 && token) clearSession();
+    const err = Error(result?.erro || 'Não foi possível realizar a operação. Tente novamente.');
+    err.status = res.status; err.dados = result;
+    throw err;
+  }
+  return result;
+}
+
 // Chamada autenticada ao servidor da loja (ex.: atualizar métricas do TikTok Ads, CPF). O servidor confere a sessão e o perfil.
 async function chamarLoja(path, dados = null) {
   let res;
@@ -81,7 +99,7 @@ async function apagarArquivoCliente(nome) {
 
 /** Contexto entregue a cada tela. */
 const ctx = {
-  request, enviarFoto, enviarArquivoCliente, apagarArquivoCliente, loja, chamarLoja,
+  request, enviarFoto, enviarArquivoCliente, apagarArquivoCliente, loja, chamarLoja, servidor,
   rpc: (acao, dados = {}) => request('/rest/v1/rpc/sc_painel', { acao, dados }),
   operacao: (acao, dados = {}) => request('/rest/v1/rpc/sc_operacao', { acao, dados }),
   v2: (acao, dados = {}) => request('/rest/v1/rpc/sc_painel_v2', { acao, dados }),

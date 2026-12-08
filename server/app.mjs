@@ -10,6 +10,8 @@ import { createOmegaPayWebhook } from './omegapay.mjs';
 import { createVizzionPayWebhook } from './vizzionpay.mjs';
 import { stripeSettings, createStripeCardClient, createStripeWebhook } from './stripe-checkout.mjs';
 import { integrationStatus, reportIntegrations } from './integracoes.mjs';
+import { createRastrocodeClient } from './rastrocode.mjs';
+import { createRastrocodePainel } from './rastrocode-painel.mjs';
 import { tiktokAdsConfig, createTikTokAdsClient, createTikTokAdsRoutes } from './tiktok-ads.mjs';
 import { cpfKey as lerChaveCpf } from './cpf-cripto.mjs';
 import { whatsappCloudConfig, createWhatsAppCloudClient, createPaymentWhatsApp } from './whatsapp-cloud.mjs';
@@ -113,6 +115,20 @@ export async function createServerApp(env = process.env) {
   // Status das integrações para o painel (só ligado/desligado e IDs públicos; nenhuma credencial).
   reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), schemaOk, cpf: chaveCpf, whatsapp: whats }))
     .catch(() => console.error('Não foi possível registrar o status das integrações.'));
+  // Aba "Rastreio (RastroCode)" do painel: a chave fica só aqui; o painel chama com o token da sessão.
+  let rastrocodeClient = null;
+  try {
+    rastrocodeClient = createRastrocodeClient({ apiKey: env.RASTROCODE_API_KEY?.trim(), baseUrl: env.RASTROCODE_API_BASE_URL || 'https://app.rastrocode.site' });
+  } catch (error) { console.error('RastroCode desligada:', error.message); }
+  app.use(createRastrocodePainel({
+    db, client: rastrocodeClient, allowedOrigins: [APP_ORIGIN, ...panelOrigins], cpfKey,
+    verifyToken: async (token) => {
+      const { data, error } = await auth.getUser(token);
+      if (error) { if ([400, 401, 403].includes(error.status)) return null; throw new Error('Serviço de autenticação indisponível.'); }
+      return data?.user?.id ?? null;
+    },
+    log: (event, data) => console.log(event, JSON.stringify(data)),
+  }));
   // TikTok Ads (migração 031): métricas reais por campanha, buscadas com o token guardado só na Vercel.
   const tiktokAds = tiktokAdsConfig(env);
   if (tiktokAds && !tiktokAds.error) {
