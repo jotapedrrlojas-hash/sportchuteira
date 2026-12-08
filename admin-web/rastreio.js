@@ -8,6 +8,7 @@ const ENVIOS = {
   nao_enviado: ['Não enviado', 'neutral'], pending: ['Na fila', 'info'], sending: ['Enviando', 'info'], retry: ['Aguardando nova tentativa', 'warning'],
   accepted: ['Aceito pela RastroCode', 'success'], rejected: ['Recusado', 'danger'], needs_review: ['Conferir na RastroCode', 'warning'],
 };
+const codigoDaResposta = (r) => { const d = r?.data ?? r; const c = typeof d?.tracking_code === 'string' ? d.tracking_code.trim() : ''; return d?.awaiting_credit === true ? '' : c; };
 const badgeEnvio = (s) => { const [t, tom] = ENVIOS[s] || [s, 'neutral']; return badge(t, tom); };
 let filtro = { busca: '', envio: '' };
 
@@ -53,7 +54,7 @@ export async function rastreio(box, ctx) {
       `<button class="btn btn--primary">${icon('filter', 16)} Filtrar</button></form>` +
       (erroLista ? empty({ icone: 'alert', titulo: 'Não foi possível carregar os pedidos', texto: esc(erroLista.message) }) : '<div data-tabela></div>') +
       '</section>' : '') +
-    `<p class="muted mt-2"><small>Só aparecem pedidos com pagamento confirmado (últimos 100). Depois que a RastroCode gerar o código, registre-o em <a href="#/pedidos">Pedidos → Registrar envio</a> para o cliente vê-lo no rastreio da loja.</small></p>`;
+    `<p class="muted mt-2"><small>Só aparecem pedidos com pagamento confirmado (últimos 100). Quando a RastroCode aceita o pedido, o código de rastreio é gravado no pedido automaticamente (pedido passa a Enviado e o cliente vê o código no rastreio da loja).</small></p>`;
 
   const saldo = box.querySelector('[data-saldo]');
   saldo.onclick = () => carregando(saldo, async () => {
@@ -102,7 +103,9 @@ function detalhe(p, ctx, estado) {
     (p.envio === 'rejected' ? `<section class="card"><div class="card-body"><div class="notice notice--danger">${icon('alert', 18)}<div><b>A RastroCode recusou os dados.</b> Veja a resposta abaixo, corrija o que for preciso e libere um novo envio.</div></div>${json(p.resposta)}<div class="row"><button type="button" class="btn btn--secondary" data-liberar>Liberar novo envio</button></div></div></section>` : '') +
     (p.envio === 'needs_review' ? `<section class="card"><div class="card-body"><div class="notice notice--warning">${icon('alert', 18)}<div><b>Resultado incerto</b> (tempo esgotado ou erro na RastroCode). O pedido pode ter sido criado. Procure <span class="mono">SC-${esc(p.numero)}</span> no painel da RastroCode antes de reenviar.</div></div>` +
       `<label class="check mt-1"><input type="checkbox" data-conferido> Conferi: o pedido NÃO está na RastroCode</label><div class="row"><button type="button" class="btn btn--secondary" data-liberar disabled>Liberar novo envio</button></div></div></section>` : '') +
-    (p.envio === 'accepted' ? `<section class="card"><div class="card-head"><h3>${icon('check', 18)} Resposta da RastroCode</h3></div><div class="card-body">${json(p.resposta) || '<p class="muted">Sem conteúdo na resposta.</p>'}<p class="muted"><small>Quando o código de rastreio estiver disponível, registre-o em <a href="#/pedidos">Pedidos</a> (Registrar envio).</small></p></div></section>` : '');
+    (p.envio === 'accepted' ? `<section class="card"><div class="card-head"><h3>${icon('check', 18)} Resposta da RastroCode</h3></div><div class="card-body">${json(p.resposta) || '<p class="muted">Sem conteúdo na resposta.</p>'}${p.rastreio ? `<p class="muted"><small>Código <span class="mono">${esc(p.rastreio)}</span> registrado no pedido.</small></p>`
+      : codigoDaResposta(p.resposta) ? `<div class="notice mt-1">${icon('info', 18)}<div>Código <b class="mono">${esc(codigoDaResposta(p.resposta))}</b> ainda não está no pedido.<div class="row"><button type="button" class="btn btn--primary btn--sm" data-registrar>${icon('truck', 15)} Registrar código no pedido</button></div></div></div>`
+      : `<p class="muted"><small>${p.resposta?.data?.awaiting_credit === true ? 'A RastroCode aguarda crédito na conta para liberar o código.' : 'A resposta não trouxe código de rastreio.'}</small></p>`}</div></section>` : '');
 
   const form = d.corpo.querySelector('form[data-enviar]');
   if (form) {
@@ -115,7 +118,7 @@ function detalhe(p, ctx, estado) {
         try {
           const r = await ctx.servidor(`${API}/pedidos/${encodeURIComponent(p.numero)}/enviar`, { documento: form.documento.value });
           form.documento.value = '';
-          if (r.envio === 'accepted') { d.fechar(); ctx.aviso('Pedido #' + p.numero + ' enviado à RastroCode.'); }
+          if (r.envio === 'accepted') { d.fechar(); ctx.aviso('Pedido #' + p.numero + ' enviado à RastroCode' + (r.rastreio ? ' · código ' + r.rastreio + ' registrado no pedido.' : '.')); }
           else { d.fechar(); ctx.aviso('Pedido #' + p.numero + ': ' + (ENVIOS[r.envio] || [r.envio])[0] + '.', r.envio === 'retry' ? 'info' : 'error'); }
           ctx.recarregar();
         } catch (err) {
@@ -128,6 +131,13 @@ function detalhe(p, ctx, estado) {
     };
   }
   const conferido = d.corpo.querySelector('[data-conferido]');
+  const registrar = d.corpo.querySelector('[data-registrar]');
+  if (registrar) registrar.onclick = () => carregando(registrar, async () => {
+    try {
+      const r = await ctx.servidor(`${API}/pedidos/${encodeURIComponent(p.numero)}/registrar-codigo`, {});
+      d.fechar(); ctx.aviso('Código ' + r.rastreio + ' registrado no pedido #' + p.numero + '.'); ctx.recarregar();
+    } catch (err) { ctx.falha(err); }
+  });
   const liberar = d.corpo.querySelector('[data-liberar]');
   if (conferido) conferido.onchange = () => { liberar.disabled = !conferido.checked; };
   if (liberar) liberar.onclick = async () => {
