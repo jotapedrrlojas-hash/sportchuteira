@@ -11,6 +11,9 @@ import { createVizzionPayWebhook } from './vizzionpay.mjs';
 import { stripeSettings, createStripeCardClient, createStripeWebhook } from './stripe-checkout.mjs';
 import { integrationStatus, reportIntegrations } from './integracoes.mjs';
 import { tiktokAdsConfig, createTikTokAdsClient, createTikTokAdsRoutes } from './tiktok-ads.mjs';
+import { cpfKey as lerChaveCpf } from './cpf-cripto.mjs';
+import { whatsappCloudConfig, createWhatsAppCloudClient, createPaymentWhatsApp } from './whatsapp-cloud.mjs';
+import { createPainelRoutes } from './painel-api.mjs';
 
 /**
  * Proxy confiável para req.ip (limites de tentativas).
@@ -63,6 +66,15 @@ export async function createServerApp(env = process.env) {
   };
   const app = express();
   app.disable('x-powered-by');
+  // CPF criptografado (CPF_ENCRYPTION_KEY) e confirmação de pagamento pelo WhatsApp (API oficial da Meta).
+  const chaveCpf = lerChaveCpf(env);
+  if (chaveCpf?.error) console.error('CPF não será gravado:', chaveCpf.error);
+  const cpfKey = Buffer.isBuffer(chaveCpf) ? chaveCpf : null;
+  const whats = whatsappCloudConfig(env);
+  if (whats?.error) console.error('WhatsApp (confirmação) desligado:', whats.error);
+  const avisoPago = createPaymentWhatsApp({ db, client: whats && !whats.error ? createWhatsAppCloudClient(whats) : null });
+  const panelOrigins = (env.ADMIN_PANEL_ORIGIN || 'https://www.sportschuteiras.org,https://sportschuteiras.org').split(',').map((v) => v.trim()).filter(Boolean);
+  app.use(createPainelRoutes({ db, auth: api, express, panelOrigins, cpfKey }));
   const ingressCidrs = proxyTrust(env);
   app.set('trust proxy', ingressCidrs);
   const checkoutQuote = await configureCheckoutQuote({ db, enabled: env.CHECKOUT_QUOTE_ENABLED });
@@ -89,7 +101,7 @@ export async function createServerApp(env = process.env) {
     else if (!stripe.webhookSecret) console.error('Stripe sem STRIPE_WEBHOOK_SECRET: pagamentos só serão confirmados quando o cliente abrir a página do pedido.');
     else app.use(createStripeWebhook({ stripe: stripe.stripe, secret: stripe.webhookSecret, client: card,
       onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId) }));
-    checkout = ({ render, thumb, proof }) => (loja = createLojaCheckout({ db, ...settings, render, thumb, proof, card }));
+    checkout = ({ render, thumb, proof }) => (loja = createLojaCheckout({ db, ...settings, render, thumb, proof, card, cpfKey, onPaid: avisoPago }));
     const hooks = { vizzionpay: createVizzionPayWebhook, paradise: createParadiseWebhook, omegapay: createOmegaPayWebhook };
     for (const [name, g] of Object.entries(settings.gateways)) {
       app.use(hooks[name]({ client: g.client, token: g.webhookToken,
@@ -99,12 +111,11 @@ export async function createServerApp(env = process.env) {
     console.log('Checkout Pix ligado:', Object.keys(settings.gateways).join(' + '));
   }
   // Status das integrações para o painel (só ligado/desligado e IDs públicos; nenhuma credencial).
-  reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), schemaOk }))
+  reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), schemaOk, cpf: chaveCpf, whatsapp: whats }))
     .catch(() => console.error('Não foi possível registrar o status das integrações.'));
   // TikTok Ads (migração 031): métricas reais por campanha, buscadas com o token guardado só na Vercel.
   const tiktokAds = tiktokAdsConfig(env);
   if (tiktokAds && !tiktokAds.error) {
-    const panelOrigins = (env.ADMIN_PANEL_ORIGIN || 'https://www.sportschuteiras.org,https://sportschuteiras.org').split(',').map((v) => v.trim()).filter(Boolean);
     app.use(createTikTokAdsRoutes({ db, express, auth: api, panelOrigins, cronSecret: env.CRON_SECRET || '',
       client: createTikTokAdsClient({ token: tiktokAds.token, advertiserId: tiktokAds.advertiserId }) }));
   } else if (tiktokAds?.error) console.error(tiktokAds.error);

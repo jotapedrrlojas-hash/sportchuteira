@@ -729,3 +729,10 @@ ol.pick-list { list-style: none; padding: 0; margin-inline: 0; }
 .vantagem-edit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; align-items: center; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
 .vantagem-edit .input { grid-column: 1 / -1; grid-row: 2; }
 .vantagem-edit .select { width: 100%; }
+
+/* Pedido manual (vendas no WhatsApp) e confirmação pelo WhatsApp (migração 036). */
+.pm-item { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.pm-item-nome { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pm-item-campos { display: grid; grid-template-columns: minmax(0, 2fr) minmax(64px, .7fr) minmax(0, 1.2fr); gap: 10px; }
+@media (max-width: 560px) { .pm-item-campos { grid-template-columns: 1fr 1fr; } .pm-item-campos > :first-child { grid-column: 1 / -1; } }
+.pre-wrap { white-space: pre-wrap; word-break: break-word; padding: 12px; border-radius: 10px; background: var(--surface-2, rgb(127 127 127 / 8%)); font-size: 13px; line-height: 1.5; }

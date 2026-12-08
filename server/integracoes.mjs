@@ -14,7 +14,7 @@ const item = (id, nome, grupo, estado, detalhe, extra = {}) => ({ id, nome, grup
  * @param o.stripe    resultado de stripeSettings(env) ({ publishableKey, webhookSecret } ou { error })
  * @param o.schemaOk  banco com as migrações do checkout
  */
-export function integrationStatus({ env = process.env, checkout = {}, stripe = {}, schemaOk = true } = {}) {
+export function integrationStatus({ env = process.env, checkout = {}, stripe = {}, schemaOk = true, cpf = null, whatsapp = null } = {}) {
   // Mesma ordem de preferência do checkout (server/loja-checkout.mjs): o primeiro é o principal.
   const nomes = { vizzionpay: 'VizzionPay', omegapay: 'OmegaPay (até R$ 200)', paradise: 'Paradise' };
   const gateways = Object.keys(nomes).filter((g) => checkout.gateways?.[g]);
@@ -50,6 +50,12 @@ export function integrationStatus({ env = process.env, checkout = {}, stripe = {
         : item('whatsapp', 'WhatsApp de atendimento', 'Loja', 'desligado', 'Falta WHATSAPP_NUMBER no servidor (DDI + DDD + número).'),
       site.company.email ? item('email', 'E-mail de atendimento', 'Loja', 'ligado', 'Mostrado nas páginas de contato e políticas.', { valor: site.company.email })
         : item('email', 'E-mail de atendimento', 'Loja', 'desligado', 'Falta COMPANY_EMAIL no servidor.'),
+      !whatsapp ? item('whatsapp_api', 'WhatsApp: confirmação de pagamento (API oficial da Meta)', 'Loja', 'desligado', 'Para enviar a confirmação automática, cadastre na Vercel WHATSAPP_CLOUD_TOKEN e WHATSAPP_PHONE_NUMBER_ID e publique a loja de novo.')
+        : whatsapp.error ? item('whatsapp_api', 'WhatsApp: confirmação de pagamento (API oficial da Meta)', 'Loja', 'atencao', 'Configuração incompleta: ' + whatsapp.error + '.')
+        : item('whatsapp_api', 'WhatsApp: confirmação de pagamento (API oficial da Meta)', 'Loja', 'ligado', 'Token e número configurados no servidor. Ligue a mensagem e informe o modelo aprovado abaixo.', { valor: 'Número ' + whatsapp.phoneNumberId }),
+      Buffer.isBuffer(cpf) ? item('cpf', 'CPF dos clientes (criptografado)', 'Loja', 'ligado', 'O CPF de cada pedido é gravado criptografado e aparece no pedido para administrador, gerente e atendimento.')
+        : cpf?.error ? item('cpf', 'CPF dos clientes (criptografado)', 'Loja', 'atencao', cpf.error + '. O CPF não está sendo gravado.')
+        : item('cpf', 'CPF dos clientes (criptografado)', 'Loja', 'desligado', 'Falta CPF_ENCRYPTION_KEY (32+ caracteres) no servidor: o CPF vai só para o gateway e não fica salvo.'),
       item('catalogo', 'Catálogo (Google Drive)', 'Loja', 'atencao', 'Sem sincronização automática: os produtos são cadastrados no painel ou importados por CSV.'),
     ],
   };
