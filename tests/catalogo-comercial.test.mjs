@@ -150,7 +150,10 @@ test('gift needs stock, leaves when the condition fails, and is reserved and con
   assert.equal(withShoe.gifts[0].sku, 'SC-garrafa');
   assert.equal((await merch.cartBenefits(new Map([['SC-garrafa', 1]]))).gifts.length, 0, 'buying only the bottle gives nothing');
 
-  assert.match((await s.request('/produto/chuteira-campo')).html, /Promoções aplicáveis/);
+  const pdp = (await s.request('/produto/chuteira-campo')).html;
+  assert.match(pdp, /offer-card--gift/);
+  assert.match(pdp, /Ganhe um brinde/, 'department-only gift is not called "toda compra"');
+  assert.match(pdp, /Compre uma chuteira e ganhe uma garrafa/);
   assert.match((await s.request('/')).html, /Compre uma chuteira e ganhe uma garrafa/);
 
   // Carrinho: brinde aparece; tirando a chuteira, some.
@@ -299,4 +302,27 @@ test('migration 020 still runs after 021', async (t) => {
   const s = await setup(t);
   await s.db.exec(await readFile(new URL('020_catalogo_comercial.sql', mig), 'utf8'));
   await s.db.exec(await readFile(new URL('021_experiencia_comercial.sql', mig), 'utf8'));
+});
+
+test('"Leve mais, pague menos": opções clicáveis com os preços das campanhas reais, iguais ao carrinho', async (t) => {
+  const s = await setup(t);
+  const { volumeTotal } = await import('../server/storefront.mjs');
+  // R$ 200 cada: 2 pares com R$ 50 off; 3 pares com 25% off (o carrinho usa a maior, nunca soma).
+  await s.campanha('criar', { nome: 'Leve 2', beneficio: 'fixed', valor: '5000', minimo: '5001', qtd_minima: '2', escopo: 'all', ...periodo() });
+  await s.campanha('criar', { nome: 'Leve 3', beneficio: 'percent', valor: '25', qtd_minima: '3', escopo: 'all', ...periodo() });
+  const rules = [{ q: 2, s: 5001, b: 'fixed', v: 5000 }, { q: 3, s: 0, b: 'percent', v: 25 }];
+  assert.deepEqual([1, 2, 3, 4].map((n) => volumeTotal(rules, n, 20000)), [20000, 35000, 45000, 60000]);
+
+  const pdp = (await s.request('/produto/chuteira-campo')).html;
+  assert.match(pdp, /Leve mais, pague menos/);
+  assert.match(pdp, /data-vol-qty="1" aria-pressed="true"><span class="vol-q">1 par<\/span><b data-vol-total>R\$\s200,00<\/b>/);
+  assert.match(pdp, /data-vol-qty="2"[^>]*><span class="vol-q">2 pares<\/span><b data-vol-total>R\$\s350,00<\/b><small data-vol-each>R\$\s175,00 cada/);
+  assert.match(pdp, /data-vol-qty="3"[^>]*><span class="vol-q">3 pares<\/span><b data-vol-total>R\$\s450,00<\/b><small data-vol-each>R\$\s150,00 cada/);
+  assert.match(pdp, /Vale para qualquer combinação de modelos, cores e tamanhos\. O desconto aparece no carrinho\./);
+  assert.doesNotMatch(pdp, /Promoções aplicáveis/, 'old long list is gone');
+
+  // O carrinho cobra exatamente o que a opção de 3 pares mostrou.
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'chuteira-campo', variante: '40|Preta', quantidade: '3' } });
+  const benefits = await merchRepository(s.db, { log: () => {}, ttl: 0 }).cartBenefits(new Map([['SC-chuteira-campo-40', 3]]));
+  assert.equal(60000 - benefits.discount_cents, 45000);
 });

@@ -741,3 +741,7 @@ ol.pick-list { list-style: none; padding: 0; margin-inline: 0; }
 .pm-item-campos { display: grid; grid-template-columns: minmax(0, 2fr) minmax(64px, .7fr) minmax(0, 1.2fr); gap: 10px; }
 @media (max-width: 560px) { .pm-item-campos { grid-template-columns: 1fr 1fr; } .pm-item-campos > :first-child { grid-column: 1 / -1; } }
 .pre-wrap { white-space: pre-wrap; word-break: break-word; padding: 12px; border-radius: 10px; background: var(--surface-2, rgb(127 127 127 / 8%)); font-size: 13px; line-height: 1.5; }
+
+/* Barra do topo com vários avisos (ícone, texto e link). */
+.topo-edit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; }
+.topo-edit > .input { grid-column: 1 / -1; }

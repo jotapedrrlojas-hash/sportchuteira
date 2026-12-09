@@ -940,6 +940,55 @@
     update();
   });
 
+  /* "Leve mais, pague menos": tocar numa opção define a quantidade; o preço acompanha a numeração escolhida.
+     Mesmas regras do carrinho (a maior campanha de desconto atingida; nunca soma). O servidor recalcula tudo. */
+  $$('[data-volume]').forEach(function (box) {
+    var rules = [];
+    try { rules = JSON.parse(box.getAttribute('data-volume')) || []; } catch (e) { return; }
+    var form = document.getElementById('comprar');
+    var qty = form && form.elements.quantidade;
+    var opts = $$('[data-vol-qty]', box);
+    var money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+    var totalFor = function (n, unit) {
+      var total = n * unit, d = 0;
+      rules.forEach(function (r) {
+        if (n < r.q || total < r.s) return;
+        var x = r.b === 'percent' ? Math.floor(total * r.v / 100) : Math.min(r.v, total);
+        if (x > d) d = x;
+      });
+      return total - Math.min(d, Math.max(total - 1, 0));
+    };
+    var paint = function (unit) {
+      opts.forEach(function (o) {
+        var n = Number(o.getAttribute('data-vol-qty')), t = totalFor(n, unit);
+        o.querySelector('[data-vol-total]').textContent = money.format(t / 100);
+        o.querySelector('[data-vol-each]').textContent = n > 1 && t < n * unit ? money.format(Math.floor(t / n) / 100) + ' cada' : '';
+      });
+    };
+    var mark = function () {
+      var n = qty ? Number(qty.value) || 1 : 1;
+      opts.forEach(function (o) { o.setAttribute('aria-pressed', String(Number(o.getAttribute('data-vol-qty')) === n)); });
+    };
+    opts.forEach(function (o) {
+      o.addEventListener('click', function () {
+        if (!qty) return;
+        qty.value = o.getAttribute('data-vol-qty');
+        qty.dispatchEvent(new Event('input', { bubbles: true }));
+        qty.dispatchEvent(new Event('change', { bubbles: true }));
+        mark();
+      });
+    });
+    if (form) {
+      form.addEventListener('change', function (e) {
+        if (e.target.name === 'variante') { var c = Number(e.target.getAttribute('data-cents')); if (c) paint(c); }
+        mark();
+      });
+      form.addEventListener('input', mark);
+      form.addEventListener('click', function (e) { if (e.target.closest('[data-step]')) setTimeout(mark, 0); });
+    }
+    mark();
+  });
+
   /* Comprar pelo WhatsApp: a mensagem leva o produto, a numeração escolhida, a quantidade e o link. */
   $$('[data-whats-buy]').forEach(function (link) {
     var form = link.closest('form');

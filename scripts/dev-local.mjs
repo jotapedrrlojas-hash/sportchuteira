@@ -80,7 +80,11 @@ if (withSamples) {
     INSERT INTO sports.inventory (variant_id, on_hand) SELECT id, 5 FROM sports.variants WHERE sku = 'EXEMPLO-GARRAFA';
     INSERT INTO sports.campaigns (name, headline, benefit, gift_variant_id, scope, scope_value, starts_at, ends_at)
       SELECT 'Exemplo local: chuteira + garrafa', 'Exemplo local: compre uma chuteira e ganhe uma garrafa', 'gift', id, 'department', 'chuteiras', now() - interval '1 hour', now() + interval '7 days'
-      FROM sports.variants WHERE sku = 'EXEMPLO-GARRAFA';`);
+      FROM sports.variants WHERE sku = 'EXEMPLO-GARRAFA';
+    -- Exemplo local do "Leve mais, pague menos" (página do produto): 2 itens com 15% e 3 itens com 25% no carrinho.
+    INSERT INTO sports.campaigns (name, benefit, value, scope, min_quantity, starts_at, ends_at) VALUES
+      ('Exemplo local: leve 2', 'percent', 15, 'all', 2, now() - interval '1 hour', now() + interval '7 days'),
+      ('Exemplo local: leve 3', 'percent', 25, 'all', 3, now() - interval '1 hour', now() + interval '7 days');`);
   // Migração 031 (exemplo local): números fictícios de duas campanhas do TikTok, só para ver a tela de Campanhas.
   // Em produção estes dados vêm exclusivamente da API do TikTok (server/tiktok-ads.mjs).
   await db.exec(`

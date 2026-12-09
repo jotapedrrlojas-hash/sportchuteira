@@ -133,8 +133,22 @@ p { margin: 0 0 .75em; }
 
 /* ---------------------------------------------------------------- topo */
 .topbar { background: var(--blue); color: var(--white); text-align: center; font: 700 .82rem/1.3 var(--font); letter-spacing: .02em; }
-.topbar a, .topbar p { display: block; padding: 9px 16px; margin: 0; text-decoration: none; }
-.topbar span { display: inline-flex; align-items: center; gap: 6px; }
+.topbar { overflow: hidden; }
+.topbar-list { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; }
+.topbar-list li { flex: none; display: flex; align-items: center; padding: 8px 0; }
+.topbar-list li::after { content: '/'; margin: 0 22px; opacity: .4; font-weight: 400; }
+.topbar-list--single { justify-content: center; padding: 0 16px; }
+.topbar-list--single li::after { content: none; }
+.topbar-item { display: inline-flex; align-items: center; gap: 8px; color: inherit; text-decoration: none; white-space: nowrap; }
+a.topbar-item:hover span:last-child { text-decoration: underline; text-underline-offset: 3px; }
+.topbar-ico { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgb(255 255 255 / 18%); flex: none; }
+.topbar--roll .topbar-track { display: flex; width: max-content; animation: topbar-roll var(--topbar-dur, 40s) linear infinite; }
+.topbar--roll:hover .topbar-track, .topbar--roll:focus-within .topbar-track { animation-play-state: paused; }
+@keyframes topbar-roll { to { transform: translateX(-50%); } }
+@media (prefers-reduced-motion: reduce) {
+  .topbar--roll .topbar-track { animation: none; width: auto; overflow-x: auto; scrollbar-width: none; }
+  .topbar--roll .topbar-list[aria-hidden] { display: none; }
+}
 .site-head { position: sticky; top: 0; z-index: 40; background: rgb(5 7 13 / 96%); color: var(--white); backdrop-filter: saturate(140%) blur(12px); -webkit-backdrop-filter: saturate(140%) blur(12px); border-bottom: 1px solid rgb(255 255 255 / 8%); }
 .head { display: flex; align-items: center; gap: 28px; min-height: var(--head-h); }
 .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; flex: none; }
@@ -1238,6 +1252,14 @@ body:has(.card-box) .whatsapp { display: none; }
   .site-head .brand-text { font-size: .9rem; }
   .site-head .brand-mark { width: 34px; height: 34px; }
 }
+/* Celular: o nome da loja não pode passar por baixo da lupa. Favoritos fica no menu (☰); o nome encolhe com a tela
+   e, no limite, é cortado dentro do próprio espaço (nunca sobrepõe os ícones). */
+@media (max-width: 520px) {
+  .head-actions .head-fav { display: none; }
+  .site-head .head > .brand { gap: 7px; overflow: hidden; }
+  .site-head .head > .brand .brand-text { font-size: clamp(.74rem, 3.5vw, 1rem); white-space: nowrap; overflow: hidden; min-width: 0; }
+  .site-head .head > .brand .brand-mark { width: 32px; height: 32px; flex: none; }
+}
 /* "Comparar" fica no rodapé do card: reserva o espaço para não cobrir as numerações. */
 .card:has(.card-compare:not([hidden])) .card-body { padding-bottom: 46px; }
 /* Menu mobile aberto: o backdrop-filter do cabeçalho prendia o painel fixo à altura do cabeçalho (60px). */
@@ -1540,3 +1562,52 @@ body:has(.card-box) .whatsapp { display: none; }
 /* Correção: a galeria de clientes dentro da página do produto não pode alargar a coluna (estourava a largura no celular). */
 .product > *, .product-info > * { min-width: 0; }
 .product-info > .cv-strip { width: auto; max-width: 100%; margin-inline: 0; }
+
+/* Barra do topo girando: velocidade constante (cerca de 5 s por aviso). */
+.topbar--n2 { --topbar-dur: 10s; }
+.topbar--n3 { --topbar-dur: 15s; }
+.topbar--n4 { --topbar-dur: 20s; }
+.topbar--n5 { --topbar-dur: 25s; }
+.topbar--n6 { --topbar-dur: 30s; }
+.topbar--n7 { --topbar-dur: 35s; }
+.topbar--n8 { --topbar-dur: 40s; }
+.topbar--n9 { --topbar-dur: 45s; }
+.topbar--n10 { --topbar-dur: 50s; }
+.topbar--n11 { --topbar-dur: 55s; }
+.topbar--n12 { --topbar-dur: 60s; }
+.topbar--n13 { --topbar-dur: 65s; }
+.topbar--n14 { --topbar-dur: 70s; }
+.topbar--n15 { --topbar-dur: 75s; }
+.topbar--n16 { --topbar-dur: 80s; }
+
+/* ================================================================ Promoções do produto (compactas) */
+.pdp-offers { display: grid; gap: 12px; margin: 16px 0 6px; }
+.offer-card { border: 1px solid var(--line); border-radius: 14px; background: var(--paper); padding: 16px; }
+.offer-title { margin: 0 0 4px; font: 800 .95rem/1.25 var(--display); text-transform: uppercase; letter-spacing: .03em; color: var(--ink); display: flex; align-items: center; gap: 8px; }
+.offer-card--gift { display: flex; gap: 14px; align-items: flex-start; }
+.offer-card--gift > svg { flex: none; color: var(--blue); margin-top: 2px; }
+.offer-card--gift p { margin: 0; color: var(--ink-soft); line-height: 1.45; }
+.offer-card--gift p.offer-title { color: var(--ink); }
+.offer-card--gift small { display: block; margin-top: 4px; font-size: .74rem; color: var(--ink-soft); opacity: .85; }
+.offer-card--volume .offer-title svg { color: var(--go-2, #16a34a); }
+.vol-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 10px; }
+.vol-options--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.vol-options--4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 900px) { .vol-options--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.vol-option { display: grid; justify-items: center; align-content: center; gap: 2px; min-height: 92px; padding: 12px 6px; border: 2px solid transparent; border-radius: 12px; background: var(--white); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); cursor: pointer; font: inherit; text-align: center; transition: border-color .15s, box-shadow .15s, transform .15s; }
+.vol-option:hover { transform: translateY(-1px); box-shadow: inset 0 0 0 1px var(--ink-soft); }
+.vol-option[aria-pressed="true"] { border-color: var(--go, #22c55e); box-shadow: 0 6px 16px -10px rgb(22 163 74 / 60%); }
+.vol-option:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.vol-q { font: 700 .78rem/1.2 var(--font); text-transform: uppercase; letter-spacing: .06em; color: var(--ink-soft); }
+.vol-option b { font: 800 clamp(1rem, 4.4vw, 1.2rem)/1.15 var(--display); white-space: nowrap; }
+.vol-option small { min-height: 1.1em; font-size: .74rem; font-weight: 700; color: var(--go-2, #16a34a); white-space: nowrap; }
+.vol-note { margin: 0; font-size: .8rem; line-height: 1.45; color: var(--ink-soft); }
+.offer-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.offer-list li { display: flex; gap: 8px; align-items: flex-start; font-size: .86rem; line-height: 1.4; }
+.offer-list svg { flex: none; margin-top: 2px; color: var(--blue); }
+.offer-list small { color: var(--ink-soft); }
+
+/* Botão flutuante do WhatsApp: só o logo, em círculo (o nome vai no aria-label). */
+.whatsapp { width: 58px; height: 58px; padding: 0; gap: 0; justify-content: center; }
+.whatsapp svg { stroke-width: 2; }
+@media (max-width: 760px) { .whatsapp { width: 54px; height: 54px; } }

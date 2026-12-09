@@ -45,7 +45,7 @@ export async function banners(box, ctx) {
     return `<section class="banner-zone mt-3"><div class="banner-zone-head"><div><h2>${ZONAS[z].titulo} <span class="muted">(${lista.length}/${LIMITE[z]})</span></h2><p>${ZONAS[z].desc} Imagem recomendada: ${ZONAS[z].tam}.</p></div>` +
       `<button type="button" class="btn btn--secondary" data-novo="${z}"${cheio ? ' disabled title="Limite atingido: exclua ou edite um banner"' : ''}>${icon('plus', 16)} Adicionar</button></div>` +
       (lista.length ? `<div class="banner-list">${lista.map((b, i) => card(b, i, z)).join('')}</div>` :
-        `<div class="card">${empty({ icone: 'banner', titulo: z === 'banners' ? 'Nenhum banner no carrossel' : 'Nenhum banner promocional', texto: z === 'banners' ? 'Sem banners, a loja mostra o destaque padrão com a foto de um produto.' : 'A seção de banners promocionais fica oculta até haver um banner ativo.', acao: `<button type="button" class="btn btn--primary" data-novo="${z}">${icon('plus', 16)} Criar banner</button>` })}</div>`) + '</section>';
+        `<div class="card">${empty({ icone: 'banner', titulo: z === 'banners' ? 'Nenhum banner no carrossel' : 'Nenhum banner promocional', texto: z === 'banners' ? 'Sem banner ativo, a página inicial começa direto nas seções (sem o banner principal).' : 'A seção de banners promocionais fica oculta até haver um banner ativo.', acao: `<button type="button" class="btn btn--primary" data-novo="${z}">${icon('plus', 16)} Criar banner</button>` })}</div>`) + '</section>';
   };
   const promoOculta = !cfg.sections.find((s) => s.id === 'promo')?.active;
   box.innerHTML = cabecalho('Banners', 'Cadastre, agende e organize os banners que aparecem na página inicial da loja. Arraste os cartões para mudar a ordem.',
@@ -66,7 +66,7 @@ export async function banners(box, ctx) {
     el.querySelector('[data-ativo]').onchange = (e) => { const c = copia(); c[z][i].active = e.target.checked; salvar(c, e.target.checked ? 'Banner ativado.' : 'Banner desativado.'); };
     for (const m of el.querySelectorAll('[data-mover]')) m.onclick = () => { const c = copia(), j = i + Number(m.dataset.mover); [c[z][i], c[z][j]] = [c[z][j], c[z][i]]; salvar(c, 'Ordem alterada.'); };
     el.querySelector('[data-excluir]').onclick = async () => {
-      if (!(await confirmar({ titulo: 'Excluir este banner?', texto: '“' + titulo(cfg[z][i], z) + '” sai do rascunho. A loja só muda quando você publicar.' + (z === 'banners' && cfg.banners.length === 1 ? ' Sem banners, a loja volta ao destaque padrão.' : ''), ok: 'Excluir', perigo: true }))) return;
+      if (!(await confirmar({ titulo: 'Excluir este banner?', texto: '“' + titulo(cfg[z][i], z) + '” sai do rascunho. A loja só muda quando você publicar.' + (z === 'banners' && cfg.banners.length === 1 ? ' Sem banners, a página inicial fica sem o banner principal.' : ''), ok: 'Excluir', perigo: true }))) return;
       const c = copia(); c[z].splice(i, 1); salvar(c, 'Banner excluído.');
     };
     // Arrastar e soltar (mesma área).

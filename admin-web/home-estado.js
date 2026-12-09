@@ -25,9 +25,16 @@ export const TEXTOS = {
   confianca: { kicker: 'Compre com tranquilidade', title: 'Do clique ao gramado', text: '' },
   chamada: { kicker: 'Pronto para jogar?', title: 'ESCOLHA A SUA E ENTRE EM CAMPO.', text: 'O futebol começa nos seus pés. Numeração do 32 ao 46, pagamento via Pix ou cartão de crédito e 7 dias para arrependimento.' },
 };
-export const LIMITE = { banners: 4, promo_banners: 3, perks: 8 };
+export const LIMITE = { banners: 4, promo_banners: 3, perks: 8, topo: 8 };
 /** Vantagens da página do produto (mesmos ícones aceitos pela loja). */
 export const ICONES_VANTAGEM = [['medal', 'Medalha'], ['box', 'Caixa'], ['truck', 'Caminhão'], ['gift', 'Presente'], ['bolt', 'Raio'], ['shield', 'Escudo'], ['swap', 'Troca'], ['check', 'Visto'], ['pix', 'Pix'], ['tag', 'Etiqueta'], ['star', 'Estrela'], ['clock', 'Relógio'], ['heart', 'Coração']];
+/** Barra do topo: os mesmos itens padrão da loja (server/vitrine-data.mjs). */
+export const topoPadrao = () => [
+  { icon: 'truck', text: 'Frete grátis para todo o Brasil', href: '/entrega' },
+  { icon: 'shield', text: 'Compra segura', href: '' },
+  { icon: 'pix', text: 'Pagamento via Pix', href: '' },
+  { icon: 'swap', text: 'Troca em até 7 dias', href: '/trocas-e-devolucoes' },
+];
 export const vantagensPadrao = () => [
   { icon: 'medal', text: 'Melhor preço do Brasil' },
   { icon: 'box', text: 'Mais de 7.000 entregas realizadas' },
@@ -39,7 +46,7 @@ export const vantagensPadrao = () => [
 ];
 
 const padrao = () => ({
-  topbar: { active: true, text: 'Frete grátis para todo o Brasil · Pagamento via Pix', href: '/entrega' },
+  topbar: { active: true, items: topoPadrao() },
   banners: [{ active: true, name: 'Banner padrão', eyebrow: 'Coleção de campo, society e futsal', title: 'SEU PRÓXIMO JOGO COMEÇA AQUI.', subtitle: 'Encontre a chuteira ideal para seu estilo de jogo.', cta1: { label: 'Explorar chuteiras', href: '/catalogo' }, cta2: { label: 'Encontre seu modelo', href: '/guia' }, image_desktop: '', image_mobile: '', product_slug: '', text_visible: true, starts_at: '', ends_at: '' }],
   categories: CATS.map(([slug]) => ({ slug, active: true, image_key: '', product_slug: '', text: '' })),
   sections: SECOES.map(([id]) => ({ id, active: true })),
@@ -51,8 +58,12 @@ export const novoPromo = () => ({ active: true, name: '', title: '', text: '', l
 export function completar(c) {
   const d = padrao();
   c = c && typeof c === 'object' && Object.keys(c).length ? structuredClone(c) : d;
-  c.topbar = { ...d.topbar, ...(c.topbar || {}) };
-  c.banners = (Array.isArray(c.banners) && c.banners.length ? c.banners : d.banners).map((b) => ({ ...novoBanner(), ...b, cta1: { ...novoBanner().cta1, ...(b.cta1 || {}) }, cta2: { label: '', href: '', ...(b.cta2 || {}) } }));
+  const tb = c.topbar || {};
+  // Versão antiga (um texto só) vira o primeiro item da lista.
+  c.topbar = { active: tb.active ?? true, items: Array.isArray(tb.items) ? tb.items.map((i) => ({ icon: i.icon || 'check', text: i.text || '', href: i.href || '' }))
+    : tb.text ? [{ icon: 'bolt', text: tb.text, href: tb.href || '' }] : d.topbar.items };
+  // Lista vazia vale: sem banner ativo, a loja não mostra o banner principal.
+  c.banners = (Array.isArray(c.banners) ? c.banners : d.banners).map((b) => ({ ...novoBanner(), ...b, cta1: { ...novoBanner().cta1, ...(b.cta1 || {}) }, cta2: { label: '', href: '', ...(b.cta2 || {}) } }));
   // Mantém a ordem escolhida no painel; categorias que faltarem entram no fim.
   const salvas = (c.categories || []).filter((x) => CATS.some(([s]) => s === x?.slug));
   c.categories = [...salvas.map((x) => x.slug), ...CATS.map(([s]) => s)].filter((s, i, a) => a.indexOf(s) === i)

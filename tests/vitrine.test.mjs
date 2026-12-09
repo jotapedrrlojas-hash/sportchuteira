@@ -216,3 +216,32 @@ test('vitrine v3: vantagens do painel, até 3 cards de coleção, categorias em 
   assert.match(pdp, /<ul class="pdp-trust"[^>]*><li><svg[^>]*>.*?<\/svg><span>Brinde acima de R\$ 199<\/span><\/li>/);
   assert.match(pdp, /<span class="price-flag">Melhor preço<\/span><p class="big-price">R\$\s200,00<\/p>/);
 });
+
+test('home sem banner ativo e barra do topo com vários avisos girando', async (t) => {
+  const { db } = await setup(t);
+  // Formato antigo (um texto só) continua valendo como um item.
+  assert.deepEqual(normalizeHome({ topbar: { active: true, text: 'Frete grátis', href: '/entrega' } }).topbar.items, [{ icon: 'bolt', text: 'Frete grátis', href: '/entrega' }]);
+  const h = normalizeHome({
+    banners: [{ active: false, title: 'Desligado' }],
+    topbar: { active: true, items: [{ icon: 'truck', text: 'Frete grátis para todo o Brasil', href: '/entrega' }, { icon: 'shield', text: 'Compra 100% segura' }, { icon: 'xss', text: '<b>oi</b>', href: 'https://evil.example' }, { text: '' }] },
+  });
+  assert.equal(h.topbar.items.length, 3, 'empty item dropped');
+  assert.deepEqual(h.topbar.items[2], { icon: 'check', text: '<b>oi</b>', href: '' }, 'unknown icon and external link are cleaned');
+  assert.equal(normalizeHome({ banners: [] }).banners.length, 0, 'empty list saved by the panel stays empty');
+  assert.equal(normalizeHome({ sections: [] }).banners.length, 1, 'no banner list at all keeps the default');
+
+  await db.query('update sports.home_settings set published = $1::jsonb', [JSON.stringify(h)]);
+  const { default: express } = await import('express');
+  const { createStorefront } = await import('../server/storefront.mjs');
+  const server = express().use(createStorefront({ db })).listen(0);
+  t.after(() => server.close());
+  const html = await (await fetch(`http://127.0.0.1:${server.address().port}/`)).text();
+  assert.doesNotMatch(html, /class="hero/, 'no hero when every banner is off');
+  assert.doesNotMatch(html, /SEU PRÓXIMO JOGO/);
+  assert.match(html, /<h1 class="visually-hidden">/, 'page keeps one h1');
+  assert.match(html, /class="topbar topbar--roll/);
+  assert.equal(html.match(/class="topbar[ "]/g).length, 1, 'top bar appears only once');
+  assert.match(html, /Compra 100% segura/);
+  assert.match(html, /&lt;b&gt;oi&lt;\/b&gt;/);
+  assert.match(html, /<ul class="topbar-list" aria-hidden="true">/, 'copy for the loop is hidden from screen readers');
+});
