@@ -2,7 +2,7 @@
 // Banners ficam na tela Banners. Tudo vai para o mesmo rascunho (sc_home) e só muda a loja ao publicar.
 import { esc, icon, brl, cabecalho, carregando, empty, campo } from './ui.js';
 import { escolherProdutos, baseProdutos } from './seletor-produtos.js';
-import { carregarHome, barraPublicacao, ligarBarra, SECOES, CATS, TEXTOS, LIMITE, ICONES_VANTAGEM, vantagensPadrao } from './home-estado.js';
+import { carregarHome, barraPublicacao, ligarBarra, SECOES, CATS, TEXTOS, LIMITE, ICONES_VANTAGEM, vantagensPadrao, topoPadrao } from './home-estado.js';
 
 export async function homepage(box, ctx) {
   const h = await carregarHome(ctx);
@@ -48,9 +48,13 @@ export async function homepage(box, ctx) {
         `<button type="button" class="btn btn--ghost btn--icon btn--sm" data-perk-tirar="${i}" aria-label="Remover vantagem ${i + 1}">${icon('trash', 16)}</button></div>`).join('') +
       `<div class="row">${cfg.perks.length < LIMITE.perks ? `<button type="button" class="btn btn--secondary btn--sm" data-perk-novo>${icon('plus', 16)} Adicionar vantagem</button>` : ''}<button type="button" class="btn btn--ghost btn--sm" data-perk-padrao>Voltar à lista padrão</button></div></div></section>` +
       // Topo
-      `<section class="card"><div class="card-head"><h2>Barra do topo</h2></div><div class="card-body form">` +
+      `<section class="card"><div class="card-head"><div><h2>Barra do topo</h2><p>Avisos curtos no alto de todas as páginas. Com mais de um, eles giram da direita para a esquerda. Até ${LIMITE.topo}.</p></div></div><div class="card-body form">` +
       `<label class="switch"><input type="checkbox" data-top="active"${cfg.topbar.active ? ' checked' : ''}> Mostrar barra</label>` +
-      campo('Texto', `<input data-top="text" maxlength="120" value="${esc(cfg.topbar.text)}">`) + campo('Link (opcional)', `<input data-top="href" maxlength="300" value="${esc(cfg.topbar.href)}" placeholder="/entrega">`, 'Página da loja, começando com “/”.') + '</div></section>' +
+      cfg.topbar.items.map((k, i) => `<div class="topo-edit"><select class="select" data-topo="${i}:icon" aria-label="Ícone do aviso ${i + 1}">${ICONES_VANTAGEM.map(([v, t]) => `<option value="${v}"${v === k.icon ? ' selected' : ''}>${t}</option>`).join('')}</select>` +
+        `<button type="button" class="btn btn--ghost btn--icon btn--sm" data-topo-tirar="${i}" aria-label="Remover aviso ${i + 1}">${icon('trash', 16)}</button>` +
+        `<input class="input" data-topo="${i}:text" maxlength="80" value="${esc(k.text)}" aria-label="Texto do aviso ${i + 1}" placeholder="Ex.: Frete grátis para todo o Brasil">` +
+        `<input class="input" data-topo="${i}:href" maxlength="300" value="${esc(k.href || '')}" aria-label="Link do aviso ${i + 1} (opcional)" placeholder="Link opcional, ex.: /entrega"></div>`).join('') +
+      `<div class="row">${cfg.topbar.items.length < LIMITE.topo ? `<button type="button" class="btn btn--secondary btn--sm" data-topo-novo>${icon('plus', 16)} Adicionar aviso</button>` : ''}<button type="button" class="btn btn--ghost btn--sm" data-topo-padrao>Voltar aos avisos padrão</button></div></div></section>` +
       // Categorias
       `<section class="card"><div class="card-head"><div><h2>Cards de categorias e atalhos</h2><p>Seção “Escolha seu campo”: as 4 modalidades e os atalhos (Premium, Bolas, Bolsas, Garrafas, Acessórios). Cada atalho só aparece na loja quando tem produto publicado. Capa, texto e ordem de cada card. Capa em pé (proporção 4:5, ex.: 960×1200), JPG, PNG ou WebP até 5 MB.</p></div></div><div class="card-body form">` +
       cfg.categories.map((c, i) => { const cat = CATS.find((x) => x[0] === c.slug) || [c.slug, c.slug, '']; return `<div class="fieldset cat-edit">` +
@@ -94,6 +98,10 @@ export async function homepage(box, ctx) {
       li.ondrop = (e) => { e.preventDefault(); const alvo = Number(li.dataset.i); if (origem == null || origem === alvo) return; const [it] = cfg.sections.splice(origem, 1); cfg.sections.splice(alvo, 0, it); desenhar(); };
     }
     for (const inp of box.querySelectorAll('[data-top]')) inp.oninput = inp.onchange = () => { cfg.topbar[inp.dataset.top] = inp.type === 'checkbox' ? inp.checked : inp.value.trim(); marcar(); };
+    for (const el of box.querySelectorAll('[data-topo]')) el.oninput = el.onchange = () => { const [i, k] = el.dataset.topo.split(':'); cfg.topbar.items[Number(i)][k] = k === 'icon' ? el.value : el.value.replace(/\s+/g, ' ').trimStart(); marcar(); };
+    for (const b of box.querySelectorAll('[data-topo-tirar]')) b.onclick = () => { cfg.topbar.items.splice(Number(b.dataset.topoTirar), 1); desenhar(); marcar(); };
+    box.querySelector('[data-topo-novo]')?.addEventListener('click', () => { cfg.topbar.items.push({ icon: 'check', text: '', href: '' }); desenhar(); box.querySelector(`[data-topo="${cfg.topbar.items.length - 1}:text"]`)?.focus(); });
+    box.querySelector('[data-topo-padrao]').onclick = () => { cfg.topbar.items = topoPadrao(); desenhar(); marcar(); };
     for (const inp of box.querySelectorAll('[data-cat]')) inp.oninput = inp.onchange = () => { const [i, k] = inp.dataset.cat.split(':'); cfg.categories[Number(i)][k] = inp.type === 'checkbox' ? inp.checked : inp.value.trim(); marcar(); };
     for (const inp of box.querySelectorAll('[data-txt]')) inp.oninput = () => { const [i, k] = inp.dataset.txt.split(':'); const v = inp.value.replace(/\s+/g, ' ').trim(); if (v) cfg.sections[Number(i)][k] = v; else delete cfg.sections[Number(i)][k]; marcar(); };
     for (const b of box.querySelectorAll('[data-txt-limpar]')) b.onclick = () => { const s = cfg.sections[Number(b.dataset.txtLimpar)]; delete s.kicker; delete s.title; delete s.text; delete s.checkout; desenhar(); };
@@ -139,7 +147,8 @@ export async function homepage(box, ctx) {
     for (const b of box.querySelectorAll('[data-cat-produto-limpar]')) b.onclick = () => { cfg.categories[Number(b.dataset.catProdutoLimpar)].product_slug = ''; desenhar(); };
     const salvar = box.querySelector('[data-salvar]');
     salvar.onclick = () => carregando(salvar, async () => {
-      if (cfg.topbar.href && !/^\/(?!\/)/.test(cfg.topbar.href)) return ctx.falha(Error('O link da barra do topo precisa começar com “/”.'));
+      cfg.topbar.items = cfg.topbar.items.map((k) => ({ icon: k.icon, text: k.text.trim(), href: (k.href || '').trim() })).filter((k) => k.text);
+      if (cfg.topbar.items.some((k) => k.href && !/^\/(?!\/)/.test(k.href))) return ctx.falha(Error('Os links da barra do topo precisam começar com “/” (página da loja).'));
       if (!cfg.sections.some((s) => s.active)) return ctx.falha(Error('Deixe ao menos uma seção ativa.'));
       try {
         // Mescla com a versão mais recente dos banners (a tela Banners pode ter salvo antes).

@@ -16,7 +16,7 @@ import { registerStorePages, storePageSlugs } from './store-pages.mjs';
 import { cartItemCount } from './loja-checkout.mjs';
 import { createPublicTracking } from './rastreio-publico.mjs';
 import { createImageProxy, imagePath } from './imagens.mjs';
-import { vitrineRepository, parseReviewForm, defaultHome, isLive } from './vitrine-data.mjs';
+import { vitrineRepository, parseReviewForm, isLive } from './vitrine-data.mjs';
 import { createFunnel } from './funil.mjs';
 import { createLeads } from './leads.mjs';
 import { customersRepository, customerStrip, customerProof, customersPage, CUSTOMER_TEXTS } from './clientes-galeria.mjs';
@@ -65,7 +65,9 @@ function bannerPicture(b, base, eager) {
 function hero(banners, products, base) {
   // Só banners ativos e dentro do período agendado no painel.
   const active = banners.filter((b) => b.active && isLive(b));
-  const slides = (active.length ? active : defaultHome().banners).map((b, i) => {
+  // Nenhum banner ativo (desligados no painel): a página inicial começa direto nas seções.
+  if (!active.length) return '';
+  const slides = active.map((b, i) => {
     const product = products.find((p) => p.slug === b.product_slug) ?? products[i % Math.max(products.length, 1)];
     const photo = bannerPicture(b, base, i === 0);
     // Arte com o texto já na imagem: o texto fica só para leitores de tela e o banner inteiro vira link.
@@ -266,7 +268,7 @@ function home({ settings, recent, bestSellers, offers, featured, heroPool = [], 
     whatsappContext: 'Olá! Vim pelo site da SportsChuteiras e gostaria de tirar uma dúvida.',
     bodyClass: 'page-home',
     body: (preview ? '<p class="preview-flag">Pré-visualização do rascunho · não publicado</p>' : '') +
-      hero(settings.banners, heroProducts, base) + '<!--lembrete-carrinho-->' +
+      (hero(settings.banners, heroProducts, base) || `<h1 class="visually-hidden">${esc(site.name)}: chuteiras de campo, society, futsal e trava mista</h1>`) + '<!--lembrete-carrinho-->' +
       (conversion.countdown?.places.includes('home') ? countdownBlock(conversion.countdown) : '') +
       homeSections(settings.sections.filter((s) => s.active).map((s) => [s.id, blocks[s.id]?.() ?? ''])),
   });
@@ -503,14 +505,52 @@ function reviewsBlock(p, reviews, ui) {
     '</div></div></section>';
 }
 
-/** Promoções que valem para este produto (campanhas vigentes do banco; brinde esgotado não aparece). */
-function campaignBlock(campaigns) {
+/**
+ * Melhor desconto para n unidades deste produto, com as mesmas regras do carrinho (sports.campaign_eval):
+ * vale a maior campanha de desconto que o pedido atinge (quantidade e valor mínimos); nunca soma campanhas.
+ */
+export function volumeTotal(rules, n, unit) {
+  const total = n * unit;
+  let d = 0;
+  for (const r of rules) {
+    if (n < r.q || total < r.s) continue;
+    const x = r.b === 'percent' ? Math.floor((total * r.v) / 100) : Math.min(r.v, total);
+    if (x > d) d = x;
+  }
+  return total - Math.min(d, Math.max(total - 1, 0));
+}
+
+/**
+ * Promoções do produto, no formato compacto: card de brinde, "Leve mais, pague menos" clicável (escolhe a
+ * quantidade) e as demais campanhas em lista curta. Valores calculados com as campanhas reais do painel.
+ */
+function campaignBlock(campaigns, unit = null, footwear = true) {
   if (!campaigns.length) return '';
+  const gifts = campaigns.filter((c) => c.benefit === 'gift').slice(0, 2);
+  const discounts = campaigns.filter((c) => c.benefit !== 'gift' && !c.combo_label);
+  const volume = discounts.filter((c) => c.min_quantity >= 2);
+  const others = campaigns.filter((c) => !gifts.includes(c) && !volume.includes(c));
+  const giftCards = gifts.map((c) => {
+    const always = c.scope === 'all' && c.min_quantity <= 1 && !c.min_subtotal_cents && !c.combo_label;
+    return `<div class="offer-card offer-card--gift">${icon('gift', 26)}<div><p class="offer-title">${always ? 'Brinde em toda compra' : 'Ganhe um brinde'}</p>` +
+      `<p>${esc(c.headline || campaignLabel(c, brl) + '.')}</p><small>Enquanto durar o estoque do brinde. Entra sozinho no carrinho.</small></div></div>`;
+  }).join('');
+  let tiers = '';
+  if (volume.length && unit) {
+    const rules = discounts.map((c) => ({ q: c.min_quantity, s: c.min_subtotal_cents || 0, b: c.benefit, v: c.value }));
+    const ns = [1, ...new Set(volume.map((c) => c.min_quantity).sort((a, b) => a - b))].filter((n) => n <= 10).slice(0, 4);
+    const word = (n) => (footwear ? (n === 1 ? 'par' : 'pares') : (n === 1 ? 'unidade' : 'unidades'));
+    const allScope = volume.every((c) => c.scope === 'all');
+    tiers = `<div class="offer-card offer-card--volume" data-volume="${esc(JSON.stringify(rules))}"><p class="offer-title">${icon('tag', 20)} Leve mais, pague menos</p>` +
+      `<div class="vol-options vol-options--${ns.length}" role="group" aria-label="Escolha a quantidade">` +
+      ns.map((n) => { const t = volumeTotal(rules, n, unit); const saves = t < n * unit;
+        return `<button type="button" class="vol-option" data-vol-qty="${n}" aria-pressed="${n === 1}"><span class="vol-q">${n} ${word(n)}</span>` +
+          `<b data-vol-total>${esc(brl(t))}</b><small data-vol-each>${n > 1 && saves ? esc(brl(Math.floor(t / n))) + ' cada' : ''}</small></button>`; }).join('') +
+      `</div><p class="vol-note">${allScope ? 'Vale para qualquer combinação de modelos, cores e tamanhos.' : 'Vale para os produtos participantes da promoção, em qualquer combinação de cores e tamanhos.'} O desconto aparece no carrinho.</p></div>`;
+  }
   const date = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
-  return '<section class="pdp-campaigns" aria-labelledby="camp-pdp"><h2 id="camp-pdp">Promoções aplicáveis</h2><ul>' +
-    campaigns.map((c) => `<li>${icon(c.benefit === 'gift' ? 'box' : 'tag', 18)}<span><b>${esc(campaignLabel(c, brl))}</b>` +
-      `<small>${esc(c.name)} · até ${esc(date(c.ends_at))}${c.benefit === 'gift' ? ' · enquanto durar o estoque do brinde' : ''}. Aplicado automaticamente no carrinho.</small></span></li>`).join('') +
-    '</ul></section>';
+  const list = others.length ? '<ul class="offer-list">' + others.map((c) => `<li>${icon('tag', 16)}<span><b>${esc(campaignLabel(c, brl))}</b> <small>até ${esc(date(c.ends_at))}, no carrinho</small></span></li>`).join('') + '</ul>' : '';
+  return `<section class="pdp-offers" aria-label="Promoções deste produto">${giftCards}${tiers}${list}</section>`;
 }
 
 /**
@@ -589,7 +629,7 @@ function product(p, base, ui = {}, related = [], { perks = [], reviews = null, p
       (color.length === 1 ? `<p class="product-color">Cor: <strong>${esc(color[0])}</strong></p>` : '') +
       colorSwatches(colors, p.slug, base) +
       priceBlock +
-      campaignBlock(campaigns) +
+      campaignBlock(campaigns, lowest, footwear) +
       (ui.buy ? buyForm(p, variants, ui)
         : `<p class="product-color">${availableSizes.length ? `Numerações disponíveis: <strong>${esc(availableSizes.join(', '))}</strong>` + (availableSizes.length < variants.length ? ` · Sem estoque: ${esc(variants.filter((v) => !v.available).map((v) => v.size).join(', '))}` : '') : 'Sem estoque no momento.'}</p>` +
           (whatsappLink() ? `<p class="notice">A compra online deste modelo ainda não está disponível. <a href="${esc(whatsappLink(`Olá! Tenho interesse no produto ${p.product_name}.`))}" target="_blank" rel="noopener">Fale com o atendimento</a> para consultar.</p>` : '<p class="notice">A compra online deste modelo ainda não está disponível.</p>')) +
@@ -721,7 +761,7 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
 
   async function send(res, html, status = 200) {
     let body = versioned(withSeo(html, res.req, publicOrigin));
-    if (!body.includes('class="topbar"') && body.includes('data-site-head>')) {
+    if (!body.includes('class="topbar') && body.includes('data-site-head>')) {
       const top = topBar((await homeSettings()).topbar);
       if (top) body = body.replace('<header class="site-head" data-site-head>', top + '<header class="site-head" data-site-head>');
     }

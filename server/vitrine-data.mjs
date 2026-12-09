@@ -64,7 +64,7 @@ export function addMissingSections(sections) {
 
 /** Configuração padrão: o que a loja mostra antes de alguém editar a página inicial. */
 export const defaultHome = () => ({
-  topbar: { active: true, text: 'Frete grátis para todo o Brasil · ' + (cardPayments ? 'Pix ou cartão de crédito' : 'Pagamento via Pix'), href: '/entrega' },
+  topbar: { active: true, items: defaultTopbarItems() },
   banners: [{
     active: true,
     eyebrow: 'Coleção de campo, society e futsal',
@@ -80,6 +80,23 @@ export const defaultHome = () => ({
   promo_banners: [],
   perks: defaultPerks(),
 });
+
+/** Itens padrão da barra do topo (giram da direita para a esquerda quando há mais de um). */
+export const defaultTopbarItems = () => [
+  { icon: 'truck', text: 'Frete grátis para todo o Brasil', href: '/entrega' },
+  { icon: 'shield', text: 'Compra segura', href: '' },
+  { icon: 'pix', text: cardPayments ? 'Pix ou cartão de crédito' : 'Pagamento via Pix', href: '' },
+  { icon: 'swap', text: 'Troca em até 7 dias', href: '/trocas-e-devolucoes' },
+];
+
+/** Barra do topo: lista de itens (ícone, texto e link). Configuração antiga (um texto só) vira um item. */
+export function normalizeTopbar(t, d = defaultHome().topbar) {
+  if (!t || typeof t !== 'object') return d;
+  const one = (i) => ({ icon: PERK_ICONS.includes(i?.icon) ? i.icon : 'check', text: str(i?.text, 80), href: i?.href ? safeHref(i.href, '') : '' });
+  const items = Array.isArray(t.items) ? t.items.slice(0, 8).map(one).filter((i) => i.text)
+    : str(t.text, 120) ? [{ icon: 'bolt', text: str(t.text, 120), href: t.href ? safeHref(t.href, '') : '' }] : d.items;
+  return { active: bool(t.active, d.active), items };
+}
 
 /** Ícones aceitos na lista de vantagens (página do produto). */
 export const PERK_ICONS = ['medal', 'box', 'truck', 'gift', 'bolt', 'shield', 'swap', 'check', 'pix', 'tag', 'star', 'clock', 'heart'];
@@ -124,8 +141,9 @@ export function normalizeHome(raw) {
   const sections = Array.isArray(raw.sections) ? raw.sections.filter((s) => ids.has(s?.id)).map((s) => ({ id: s.id, active: bool(s.active), ...sectionCopy(s) })) : [];
   addMissingSections(sections);
   return {
-    topbar: { active: bool(raw.topbar?.active, d.topbar.active), text: str(raw.topbar?.text, 120), href: raw.topbar?.href ? safeHref(raw.topbar.href, '') : '' },
-    banners: banners.length ? banners : d.banners,
+    topbar: normalizeTopbar(raw.topbar, d.topbar),
+    // Lista salva pelo painel vale mesmo vazia: sem banner ativo, a página inicial não mostra o banner principal.
+    banners: Array.isArray(raw.banners) ? banners : d.banners,
     categories: cats,
     sections,
     featured: Array.isArray(raw.featured) ? [...new Set(raw.featured.map((s) => str(s, 100)).filter((s) => SLUG.test(s)))].slice(0, 12) : [],

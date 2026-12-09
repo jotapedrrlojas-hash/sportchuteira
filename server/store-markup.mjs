@@ -186,10 +186,23 @@ const navItems = (menu) => {
 /** Links do menu achatados (rodapé e testes). */
 export const menuLinks = (menu) => navItems(menu).flatMap((g) => g.links.length ? g.links : [[g.href, g.label, g.key]]);
 
+/**
+ * Barra do topo (Painel → Página inicial). Com mais de um item, os textos giram em faixa contínua (pausa ao passar o
+ * mouse; parada para quem prefere menos movimento). A cópia da faixa fica escondida de leitores de tela e do teclado.
+ */
 export function topBar(topbar) {
-  if (!topbar?.active || !topbar.text) return '';
-  const inner = `<span>${icon('bolt', 14)} ${esc(topbar.text)}</span>`;
-  return `<div class="topbar">${topbar.href ? `<a href="${esc(topbar.href)}">${inner}</a>` : `<p>${inner}</p>`}</div>`;
+  const items = (Array.isArray(topbar?.items) ? topbar.items : topbar?.text ? [{ icon: 'bolt', text: topbar.text, href: topbar.href }] : []).filter((i) => i?.text);
+  if (!topbar?.active || !items.length) return '';
+  const li = (i, hidden) => {
+    const inner = `<span class="topbar-ico">${icon(i.icon || 'check', 14)}</span><span>${esc(i.text)}</span>`;
+    return `<li>${i.href ? `<a class="topbar-item" href="${esc(i.href)}"${hidden ? ' tabindex="-1"' : ''}>${inner}</a>` : `<span class="topbar-item">${inner}</span>`}</li>`;
+  };
+  if (items.length === 1) return `<div class="topbar"><ul class="topbar-list topbar-list--single">${li(items[0])}</ul></div>`;
+  // Faixa longa o bastante para não deixar buraco em telas largas (mínimo de 8 itens por volta).
+  const loop = Array.from({ length: Math.ceil(8 / items.length) }, () => items).flat();
+  return `<div class="topbar topbar--roll topbar--n${Math.min(loop.length, 16)}" aria-label="Avisos da loja"><div class="topbar-track">` +
+    `<ul class="topbar-list">${loop.map((i, k) => li(i, k >= items.length)).join('')}</ul>` +
+    `<ul class="topbar-list" aria-hidden="true">${loop.map((i) => li(i, true)).join('')}</ul></div></div>`;
 }
 
 /** Benefícios curtos ao lado do menu (apenas os reais e configurados). */
@@ -252,7 +265,7 @@ export function siteHeader({ q = '', cart = null, preview = false, active = '', 
 const whatsappButton = (context) => {
   const href = whatsappLink(context);
   if (!href) return '';
-  return `<a class="whatsapp" href="${esc(href)}" target="_blank" rel="noopener" aria-label="Falar com o atendimento pelo WhatsApp">${icon('chat')}<span>Atendimento</span></a>`;
+  return `<a class="whatsapp" href="${esc(href)}" target="_blank" rel="noopener" aria-label="Falar com o atendimento pelo WhatsApp">${icon('whatsapp', 30)}</a>`;
 };
 
 const consentBanner = () => needsConsent ? `<div class="consent" role="dialog" aria-modal="false" aria-labelledby="consent-title" data-consent hidden>
