@@ -7,8 +7,9 @@
  *   {name,email,phone,document}, address {street,number,complement,neighborhood,city,state,zipcode},
  *   products [{name,quantity,price}] e total = soma de price × quantity. Ver mapRastrocodeOrder.
  *   GET {base}/api/v1/balance: consulta de saldo (somente leitura).
- * NÃO documentado: o formato da resposta, webhooks e limites. A resposta é guardada reduzida,
- * sem interpretação.
+ * Resposta observada em produção (08/12/2026): { success: true, data: { status, tracking_code,
+ *   transaction_id, awaiting_credit } }. O tracking_code é registrado no pedido (trackingFromResponse);
+ *   com awaiting_credit = true o código não é usado (conta sem crédito). Webhooks e limites: não documentados.
  *
  * A chave existe só no servidor (RASTROCODE_API_KEY) e nunca é registrada em log.
  */
@@ -125,8 +126,34 @@ export function dispatchRepository(db) {
       [orderId, state, code, response == null ? null : JSON.stringify(response), nextAttemptAt, now]);
     },
     async status(orderId) {
-      const { rows } = await db.query('SELECT state, attempts, last_error_code FROM sports.shipping_dispatches WHERE order_id = $1', [orderId]);
+      const { rows } = await db.query('SELECT state, attempts, last_error_code, provider_response FROM sports.shipping_dispatches WHERE order_id = $1', [orderId]);
       return rows[0] ?? null;
+    },
+    /**
+     * Registra o código de rastreio no pedido, como o "Registrar envio" do painel (sc_envio 'enviar'):
+     * grava sports.shipments, passa o pedido a "enviado" e anota no histórico. Não sobrescreve um código
+     * diferente já registrado. Uma única instrução SQL (atômica). Retorna true se gravou.
+     */
+    async registerTracking(orderId, { code, carrier, actorId = null }) {
+      const { rows } = await db.query(`
+        WITH o AS (
+          SELECT id, status, shipping_cents FROM sports.orders
+          WHERE id = $1 AND status IN ('confirmed','preparing','shipped') FOR UPDATE),
+        s AS (
+          INSERT INTO sports.shipments (order_id, service_label, carrier, estimated_business_days, tracking_code, shipped_at)
+          SELECT id, CASE WHEN shipping_cents > 0 THEN 'Frete expresso' ELSE 'Frete grátis' END, $3,
+                 CASE WHEN shipping_cents > 0 THEN 3 ELSE 10 END, $2, now() FROM o
+          ON CONFLICT (order_id) DO UPDATE SET carrier = excluded.carrier, tracking_code = excluded.tracking_code,
+                 shipped_at = COALESCE(sports.shipments.shipped_at, excluded.shipped_at)
+          WHERE sports.shipments.tracking_code IS NULL OR sports.shipments.tracking_code = excluded.tracking_code
+          RETURNING order_id),
+        u AS (
+          UPDATE sports.orders SET status = 'shipped'
+          WHERE id IN (SELECT order_id FROM s) AND status <> 'shipped' RETURNING id),
+        h AS (
+          INSERT INTO sports.order_history (order_id, status, actor_id) SELECT id, 'shipped', $4 FROM u RETURNING id)
+        SELECT (SELECT count(*) FROM s)::int AS gravado, (SELECT count(*) FROM h)::int AS historico`, [orderId, code, carrier, actorId]);
+      return rows[0]?.gravado === 1;
     },
     /** Carrega os dados do pedido necessários para o mapeamento (o CPF não é gravado na loja). */
     async orderForDispatch(orderId) {
@@ -175,6 +202,14 @@ export function dispatchRepository(db) {
       return rows.length === 1;
     },
   };
+}
+
+/** Código de rastreio da resposta da RastroCode, ou null (sem código, formato inesperado ou aguardando crédito). */
+export function trackingFromResponse(response) {
+  const data = response?.data ?? response;
+  if (!data || typeof data !== 'object' || data.awaiting_credit === true) return null;
+  const code = typeof data.tracking_code === 'string' ? data.tracking_code.trim().toUpperCase() : '';
+  return /^[A-Z0-9][A-Z0-9-]{2,63}$/.test(code) ? code : null;
 }
 
 export class RastrocodeValidationError extends Error {

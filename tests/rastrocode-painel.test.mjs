@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
-import { createRastrocodeClient, mapRastrocodeOrder, validDocument, brasiliaIso, RastrocodeValidationError } from '../server/rastrocode.mjs';
+import { createRastrocodeClient, mapRastrocodeOrder, validDocument, brasiliaIso, RastrocodeValidationError, trackingFromResponse } from '../server/rastrocode.mjs';
 import { createRastrocodePainel } from '../server/rastrocode-painel.mjs';
 import { cpfKey, encryptCpf } from '../server/cpf-cripto.mjs';
 
@@ -53,7 +53,7 @@ const call = (path, { token = 'tok-admin', body, origin } = {}) => fetch(base + 
   headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), ...(origin ? { Origin: origin } : {}) },
   body: body ? JSON.stringify(body) : undefined,
 });
-const numeroPago = async () => (await db.query("SELECT order_number::text n FROM sports.orders WHERE status = 'confirmed'")).rows[0].n;
+const numeroPago = async () => (await db.query("SELECT o.order_number::text n FROM sports.orders o JOIN sports.payments p ON p.order_id = o.id AND p.status = 'paid'")).rows[0].n;
 const numeroNaoPago = async () => (await db.query("SELECT order_number::text n FROM sports.orders WHERE status = 'awaiting_payment'")).rows[0].n;
 
 test('mapper follows the documented contract: digits only, UF, total = Σ price × quantity, -03:00', () => {
@@ -101,6 +101,10 @@ test('lists only paid orders and sends the documented JSON with X-API-Key; never
   calls = []; replies = [{ status: 201, body: { id: 'rc-1', tracking_code: 'AB123' } }];
   const r = await (await call(`/pedidos/${n}/enviar`, { body: { documento: CPF } })).json();
   assert.equal(r.envio, 'accepted');
+  assert.equal(r.rastreio, 'AB123', 'código gravado no pedido na hora');
+  const { rows: [env] } = await db.query(`SELECT s.tracking_code, s.carrier, o.status::text FROM sports.shipments s JOIN sports.orders o ON o.id = s.order_id WHERE o.order_number::text = $1`, [n]);
+  assert.deepEqual(env, { tracking_code: 'AB123', carrier: 'RastroCode', status: 'shipped' });
+  assert.equal((await db.query("SELECT count(*)::int c FROM sports.order_history WHERE status = 'shipped'")).rows[0].c, 1);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://app.rastrocode.site/api/v1/orders');
   assert.equal(calls[0].options.headers['X-API-Key'], key);
@@ -118,7 +122,7 @@ test('lists only paid orders and sends the documented JSON with X-API-Key; never
   const [linha] = await (await call('/pedidos?envio=accepted')).json();
   assert.equal(linha.resposta.tracking_code, 'AB123');
   const audit = await db.query("SELECT action FROM sports.admin_audit WHERE entity_id = $1", [n]);
-  assert.deepEqual(audit.rows.map((a) => a.action), ['rastrocode_accepted']);
+  assert.deepEqual(audit.rows.map((a) => a.action), ['rastrocode_accepted', 'rastrocode_codigo']);
   assert.ok(!JSON.stringify((await db.query('SELECT * FROM sports.shipping_dispatches')).rows).includes('52998224725'), 'CPF não é gravado');
 });
 
@@ -144,4 +148,20 @@ test('uses the encrypted CPF already stored in the order when the field is left 
   const r = await (await call(`/pedidos/${n}/enviar`, { body: { documento: '' } })).json();
   assert.equal(r.envio, 'accepted');
   assert.equal(JSON.parse(calls[0].options.body).customer.document, '52998224725');
+});
+
+test('reads the tracking code from the real RastroCode response and registers it for already accepted orders', async () => {
+  const real = { success: true, data: { status: 'paid', tracking_code: 'VLTEHAD78PABR', transaction_id: 'SC-17', awaiting_credit: false } };
+  assert.equal(trackingFromResponse(real), 'VLTEHAD78PABR');
+  assert.equal(trackingFromResponse({ data: { ...real.data, awaiting_credit: true } }), null, 'sem crédito, sem código');
+  assert.equal(trackingFromResponse({ data: { tracking_code: '<x>' } }), null);
+  const n = await numeroPago();
+  await db.query("UPDATE sports.shipping_dispatches SET state = 'accepted', accepted_at = now(), provider_response = $1", [JSON.stringify(real)]);
+  const outro = await call(`/pedidos/${n}/registrar-codigo`, { body: {} });
+  assert.equal(outro.status, 409, 'não sobrescreve um código diferente já registrado');
+  await db.query('DELETE FROM sports.shipments');
+  const ok = await (await call(`/pedidos/${n}/registrar-codigo`, { body: {} })).json();
+  assert.equal(ok.rastreio, 'VLTEHAD78PABR');
+  const [linha] = await (await call('/pedidos?busca=' + n)).json();
+  assert.equal(linha.rastreio, 'VLTEHAD78PABR');
 });

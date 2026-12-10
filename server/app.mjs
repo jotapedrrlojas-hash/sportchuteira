@@ -122,6 +122,7 @@ export async function createServerApp(env = process.env) {
   } catch (error) { console.error('RastroCode desligada:', error.message); }
   app.use(createRastrocodePainel({
     db, client: rastrocodeClient, allowedOrigins: [APP_ORIGIN, ...panelOrigins], cpfKey,
+    carrier: env.RASTROCODE_CARRIER?.trim() || 'RastroCode',
     verifyToken: async (token) => {
       const { data, error } = await auth.getUser(token);
       if (error) { if ([400, 401, 403].includes(error.status)) return null; throw new Error('Serviço de autenticação indisponível.'); }

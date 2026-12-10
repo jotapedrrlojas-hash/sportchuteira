@@ -10,13 +10,16 @@
  *   GET  /api/painel/rastrocode/pedidos?busca=&envio=  → pedidos pagos + situação do envio
  *   POST /api/painel/rastrocode/pedidos/:numero/enviar   { documento }  → cria o pedido na RastroCode
  *   POST /api/painel/rastrocode/pedidos/:numero/liberar  { conferido }  → devolve à fila um envio recusado/incerto
+ *   POST /api/painel/rastrocode/pedidos/:numero/registrar-codigo     → grava no pedido o código de um envio já aceito
+ *
+ * Ao ser aceito, o tracking_code devolvido é gravado no pedido na hora (mesmo efeito do "Registrar envio").
  *
  * Documento: se o campo vier vazio, usa o CPF já gravado (criptografado) no pedido, lido com CPF_ENCRYPTION_KEY.
  * O CPF/CNPJ digitado é usado só nesta requisição: não é gravado nem registrado em log.
  */
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
-import { dispatchRepository, createDispatcher, mapRastrocodeOrder } from './rastrocode.mjs';
+import { dispatchRepository, createDispatcher, mapRastrocodeOrder, trackingFromResponse } from './rastrocode.mjs';
 import { decryptCpf, chaveValida } from './cpf-cripto.mjs';
 
 /** Perfis que podem enviar pedidos à RastroCode (consome créditos da conta). */
@@ -24,7 +27,7 @@ export const PERFIS_RASTROCODE = ['superadmin', 'store_admin', 'gerente'];
 const ENVIOS = ['nao_enviado', 'pending', 'sending', 'accepted', 'retry', 'needs_review', 'rejected'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function createRastrocodePainel({ db, client, verifyToken, allowedOrigins = [], cpfKey = null, now = () => new Date(), log = () => {} }) {
+export function createRastrocodePainel({ db, client, verifyToken, allowedOrigins = [], cpfKey = null, carrier = 'RastroCode', now = () => new Date(), log = () => {} }) {
   const router = express.Router();
   const repo = dispatchRepository(db);
   const dispatch = (documento) => createDispatcher({ repo, client, now, log, mapOrder: (o) => mapRastrocodeOrder(o, { document: documento }) });
@@ -113,7 +116,31 @@ export function createRastrocodePainel({ db, client, verifyToken, allowedOrigins
       if (r.state === 'invalid') return erro(res, 422, 'Corrija os dados antes de enviar.', { problemas: r.problemas });
       if (r.skipped) return erro(res, 409, r.state === 'retry' ? 'A RastroCode pediu para aguardar. Tente de novo em alguns minutos.' : 'Envio indisponível nesta situação.', { envio: r.state });
       await auditar(req, 'rastrocode_' + r.state, p.numero);
-      res.json({ envio: r.state, status: r.status ?? null, codigo: r.code ?? null, resposta: r.response ?? null });
+      let rastreio = null;
+      if (r.state === 'accepted') rastreio = await registrar(req, p, r.response);
+      res.json({ envio: r.state, status: r.status ?? null, codigo: r.code ?? null, resposta: r.response ?? null, rastreio });
+    } catch (e) { next(e); }
+  });
+
+  /** Grava o código da resposta no pedido. Devolve o código gravado, ou null. */
+  async function registrar(req, p, response) {
+    const code = trackingFromResponse(response);
+    if (!code || !(await repo.registerTracking(p.id, { code, carrier, actorId: req.admin.id }))) return null;
+    await auditar(req, 'rastrocode_codigo', p.numero);
+    return code;
+  }
+
+  router.post(base + '/pedidos/:numero/registrar-codigo', async (req, res, next) => {
+    try {
+      const p = await pedido(req, res);
+      if (!p) return;
+      const atual = await repo.status(p.id);
+      if (atual?.state !== 'accepted') return erro(res, 409, 'Só pedidos aceitos pela RastroCode têm código para registrar.');
+      if (!trackingFromResponse(atual.provider_response)) return erro(res, 409, atual.provider_response?.data?.awaiting_credit === true
+        ? 'A RastroCode ainda aguarda crédito na conta: o código não foi liberado.' : 'A resposta da RastroCode não trouxe código de rastreio.');
+      const rastreio = await registrar(req, p, atual.provider_response);
+      if (!rastreio) return erro(res, 409, 'O pedido já tem outro código registrado ou não está mais em situação de envio.');
+      res.json({ rastreio });
     } catch (e) { next(e); }
   });
 
