@@ -729,6 +729,24 @@ ol.pick-list { list-style: none; padding: 0; margin-inline: 0; }
 .cv-adm .acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .cv-adm-previa img { max-width: 220px; max-height: 260px; border-radius: 10px; display: block; }
 .cv-adm-previa:empty { display: none; }
+/* Envio em lote de clientes que receberam */
+.cv-lote { display: grid; gap: 10px; }
+.cv-lote-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.cv-lote-item { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.cv-lote-item.is-salvo { opacity: .6; }
+.cv-lote-midia { position: relative; width: 72px; aspect-ratio: 4 / 5; border-radius: 8px; overflow: hidden; background: var(--surface-2); display: grid; place-items: center; }
+.cv-lote-midia img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cv-lote-midia .cv-adm-tag { left: 4px; bottom: 4px; padding: 2px 6px; font-size: .7rem; }
+.cv-lote-nome { margin: 0 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-lote-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 84px; gap: 6px; }
+.cv-lote-grid > * { min-width: 0; width: 100%; }
+.cv-lote-grid .input, .cv-lote-grid .select { min-height: 38px; padding: 8px 10px; }
+.cv-lote-grid input[data-k=legenda] { grid-column: span 2; }
+.cv-lote-estado { margin: 6px 0 0; min-height: 1em; display: flex; align-items: center; gap: 4px; }
+.cv-lote-estado:empty { display: none; }
+.cv-lote-estado.is-erro { color: var(--red); }
+.cv-lote-estado.is-ok { color: var(--green-700); }
+@media (max-width: 560px) { .cv-lote-item { grid-template-columns: 56px minmax(0, 1fr) auto; } .cv-lote-midia { width: 56px; } .cv-lote-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .cv-lote-grid input[data-k=legenda] { grid-column: 1 / -1; } }
 .endereco { font-style: normal; line-height: 1.45; }
 /* Vantagens da página do produto (Página inicial) */
 .vantagem-edit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; align-items: center; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
