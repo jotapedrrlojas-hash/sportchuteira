@@ -161,3 +161,11 @@ test('textos da galeria vêm do painel: seção da home, página /clientes e fra
   const s2 = app2.listen(0); t.after(() => s2.close());
   assert.doesNotMatch(await (await fetch(`http://127.0.0.1:${s2.address().port}/`)).text(), /cv-home-title/);
 });
+
+test('painel: a CSP deixa abrir o vídeo escolhido (blob:) para tirar capa e duração', async () => {
+  const html = await readFile(new URL('../admin-web/index.html', import.meta.url), 'utf8');
+  const meta = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
+  const header = JSON.parse(await readFile(new URL('../admin-web/vercel.json', import.meta.url), 'utf8'))
+    .headers.flatMap((h) => h.headers).find((h) => h.key === 'Content-Security-Policy').value;
+  for (const csp of [meta, header]) assert.match(csp, /media-src 'self' blob:/);
+});
