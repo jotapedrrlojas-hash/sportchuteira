@@ -27,6 +27,7 @@ from (values
   ('033_clientes_receberam', to_regclass('sports.clientes_galeria') is not null),
   ('034_clientes_dos_pedidos', to_regprocedure('sports.salvar_cliente_do_pedido(uuid)') is not null),
   ('035_dados_clientes', to_regprocedure('public.sc_dados_clientes(text, jsonb)') is not null),
-  ('036_pedido_manual_whatsapp', to_regprocedure('public.sc_pedido_manual(text, jsonb)') is not null)
+  ('036_pedido_manual_whatsapp', to_regprocedure('public.sc_pedido_manual(text, jsonb)') is not null),
+  ('037_leads_importar', to_regprocedure('public.sc_leads_importar(jsonb)') is not null)
 ) as m(migracao, aplicada)
 order by migracao;
