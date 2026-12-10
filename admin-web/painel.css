@@ -763,3 +763,9 @@ ol.pick-list { list-style: none; padding: 0; margin-inline: 0; }
 /* Barra do topo com vários avisos (ícone, texto e link). */
 .topo-edit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; }
 .topo-edit > .input { grid-column: 1 / -1; }
+
+/* Leads: importação em massa (prévia dos contatos colados) */
+.txt-erro { color: var(--red); }
+.imp-form > * { min-width: 0; }
+.imp-previa { max-height: 340px; overflow: auto; }
+.imp-previa .table td { padding-top: 8px; padding-bottom: 8px; }
