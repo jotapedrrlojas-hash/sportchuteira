@@ -5,6 +5,7 @@ import { rateLimit } from 'express-rate-limit';
 import { catalogRepository, maxPage, pageSize, parseCatalogQuery, slugPattern, COLOR_FILTERS } from './catalog-data.mjs';
 import { experienceRepository, lowStockText } from './experiencia.mjs';
 import { paymentBadges } from './pagamento-icones.mjs';
+import { createInstallments, maxInstallments, installmentText } from './parcelas.mjs';
 import {
   brl, esc, icon, imageFor, mediaBase, pageLayout, productCard, emptyState, favicon, guideBody, stars, discountPercent, savings,
   categoryGuide, categoryLink, categoryStory, route, categorySample, inlineScriptHashes, trustGrid, benefitsBar, topBar, shortcutGuide,
@@ -578,7 +579,7 @@ function perksList(perks = []) {
   return '<ul class="pdp-trust" aria-label="Vantagens da SportsChuteiras">' + perks.map((k) => `<li>${icon(k.icon, 20)}<span>${k.href ? `<a href="${esc(k.href)}">${esc(k.text)}</a>` : esc(k.text)}</span></li>`).join('') + '</ul>';
 }
 
-function product(p, base, ui = {}, related = [], { perks = [], reviews = null, promo = null, ratings = {}, promos = {}, tags = {}, topbar = null, campaigns = [], premium = false, attributes = [], conversion = { countdown: null, lowStock: null, message: null }, colors = null, customersBlock = '' } = {}) {
+function product(p, base, ui = {}, related = [], { perks = [], reviews = null, promo = null, ratings = {}, promos = {}, tags = {}, topbar = null, campaigns = [], premium = false, attributes = [], conversion = { countdown: null, lowStock: null, message: null }, colors = null, customersBlock = '', installments = null } = {}) {
   const footwear = ui.footwear !== false;
   const variants = p.variants;
   const prices = variants.map((x) => x.sale ?? x.price);
@@ -600,6 +601,9 @@ function product(p, base, ui = {}, related = [], { perks = [], reviews = null, p
     `<div class="price-hero"><span class="price-flag">${off ? 'Oferta' : 'Melhor preço'}</span>` +
     `<p class="big-price">${lowest == null ? '' : (off ? '<small>por </small>' : prices.every((x) => x === prices[0]) ? '' : '<small>a partir de </small>') + esc(brl(lowest))}</p>` +
     `<span class="price-hero-note">${cardPayments ? 'no Pix ou no cartão' : 'à vista no Pix'}</span></div>` +
+    // Parcelamento real do Mercado Pago (valor da parcela com os juros da conta; "sem juros" só com taxa zero).
+    (cardPayments && installmentText(installments, brl) ? `<p class="installments-line">${icon('card', 16)} ou <b>${esc(installmentText(installments, brl))}</b> no cartão` +
+      (installments.last.interestFree ? '' : ` <small>(total ${esc(brl(installments.last.totalCents))}${installments.maxInterestFree > 1 ? ` · até ${installments.maxInterestFree}x sem juros` : ' · à vista sem juros'})</small>`) + '</p>' : '') +
     (off ? `<p class="save-line">${icon('tag', 16)} Você economiza <b>${esc(brl(savings(list, lowest)))}</b> (${off}% de desconto)</p>` : '') +
     `<p class="pay-line">${icon('pix', 16)} ${cardPayments ? `Pix ou ${icon('card', 16)} cartão de crédito, com aprovação automática` : 'Pagamento via Pix, com aprovação automática'}</p>${paymentBadges({ className: 'pay-badges--sm' })}` +
     (ends ? `<p class="promo-ends" data-ends="${esc(ends.toISOString())}">${icon('clock', 16)} ${esc(promo.name)}: termina em <b data-countdown>${esc(ends.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}</b></p>`
@@ -704,7 +708,8 @@ function compare(items, base, ui, ratings) {
 /** Faixa "você deixou itens no carrinho" (o carrinho fica salvo por 30 dias neste navegador). */
 const cartReminder = (count) => `<div class="cart-reminder"><div class="wrap"><p>${icon('bag', 18)} <span>Você tem <b>${count} ${count === 1 ? 'item' : 'itens'}</b> no carrinho.</span></p><a class="button button--buy" href="/carrinho">Finalizar compra ${icon('arrow')}</a></div></div>`;
 
-export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null, checkout = null }) {
+export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null, checkout = null,
+  installments = createInstallments({ publicKey: process.env.MERCADOPAGO_PUBLIC_KEY?.trim(), max: maxInstallments() }) }) {
   const router = express.Router();
   const repo = catalogRepository(db);
   const vitrine = vitrineRepository(db);
@@ -1032,11 +1037,13 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
       repo.colors(p.slug),
     ]);
     const near = await customers.forProduct(p.slug, p.category_slug, 8);
+    const lowestCents = p.variants.length ? Math.min(...p.variants.map((x) => x.sale ?? x.price)) : 0;
+    const parcelas = cardPayments ? await installments.quote(lowestCents, { waitMs: 900 }) : null;
     const customersBlock = near.items.length ? customerStrip(near.items, base, { id: 'cv-pdp-title', className: 'cv-strip--pdp',
       title: near.exact ? 'Clientes com este modelo' : `Clientes que compraram ${String(p.category_name ?? 'chuteiras').toLowerCase()}`,
       href: near.exact ? '/clientes?produto=' + encodeURIComponent(p.slug) : (p.category_slug ? '/clientes?modalidade=' + encodeURIComponent(p.category_slug) : '/clientes'), videoBase }) : '';
     return send(r, product(p, base, { ...uiNow(), footwear: footwearCategory(p.category_slug), sizeError: q.query.erro === 'numeracao', reviewOrder: order, reviewStars, reviewVerified, reviewSent: ['ok', 'verificada'].includes(q.query.avaliacao) ? q.query.avaliacao : '', stock, lowStock: conversion.lowStock },
-      related, { reviews, promo: promoMap[p.slug], ...(await extras(related)), premium: Boolean(members[p.slug]?.includes('premium')), campaigns: camps[p.slug] ?? [], attributes, conversion, colors, customersBlock, perks: (await homeSettings()).perks }));
+      related, { reviews, promo: promoMap[p.slug], ...(await extras(related)), premium: Boolean(members[p.slug]?.includes('premium')), campaigns: camps[p.slug] ?? [], attributes, conversion, colors, customersBlock, installments: parcelas, perks: (await homeSettings()).perks }));
   });
 
   // Avaliação enviada pelo cliente: entra como pendente e só aparece depois da moderação no painel.

@@ -16,8 +16,10 @@ const item = (id, nome, grupo, estado, detalhe, extra = {}) => ({ id, nome, grup
  */
 export function integrationStatus({ env = process.env, checkout = {}, stripe = {}, mercadopago = {}, schemaOk = true, cpf = null, whatsapp = null } = {}) {
   // Mesma ordem de preferência do checkout (server/loja-checkout.mjs): o primeiro é o principal.
-  const nomes = { vizzionpay: 'VizzionPay', omegapay: 'OmegaPay (até R$ 200)', paradise: 'Paradise' };
-  const gateways = Object.keys(nomes).filter((g) => checkout.gateways?.[g]);
+  const nomes = { mercadopago: 'Mercado Pago', vizzionpay: 'VizzionPay', omegapay: 'OmegaPay (até R$ 200)', paradise: 'Paradise' };
+  const outros = ['vizzionpay', 'omegapay', 'paradise'].filter((g) => checkout.gateways?.[g]);
+  const mpPix = mercadopago.publicKey && !mercadopago.error && checkout.pixMercadoPago && checkout.pixMercadoPago !== 'desligado';
+  const gateways = !mpPix ? outros : checkout.pixMercadoPago === 'reserva' ? [...outros, 'mercadopago'] : ['mercadopago', ...outros];
   const pix = checkout.error ? item('pix', 'Pix', 'Pagamentos', 'desligado', 'Checkout desligado: ' + checkout.error + '.')
     : !schemaOk ? item('pix', 'Pix', 'Pagamentos', 'atencao', 'Gateway configurado, mas o banco não tem as migrações do checkout (004, 006 e 013).')
     : item('pix', 'Pix', 'Pagamentos', 'ligado', 'Gateway principal: ' + nomes[gateways[0]] + (gateways.length > 1 ? ' (reserva: ' + gateways.slice(1).map((g) => nomes[g]).join(', ') + ')' : '') + '. Confirmação automática pelo aviso (webhook) do gateway.');

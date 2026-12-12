@@ -70,7 +70,7 @@ const viaCep = async (url) => url.endsWith('/01001000/json/')
   ? { ok: true, json: async () => ({ cep: '01001-000', logradouro: 'Praça da Sé', bairro: 'Sé', localidade: 'São Paulo', uf: 'SP' }) }
   : { ok: true, json: async () => ({ erro: 'true' }) };
 
-async function setup({ withParadise = true, withOmega = false, withVizzion = false, stripe = null, mp = null, cpfKey = null, onPaid = null } = {}) {
+async function setup({ withParadise = true, withOmega = false, withVizzion = false, stripe = null, mp = null, pixMercadoPago = 'principal', cpfKey = null, onPaid = null } = {}) {
   const db = new PGlite();
   for (const n of ['001_base.sql', '002_catalogo.sql', '003_estoque_ilimitado.sql']) {
     await db.exec(await readFile(new URL('../db/migrations/' + n, import.meta.url), 'utf8'));
@@ -113,7 +113,7 @@ async function setup({ withParadise = true, withOmega = false, withVizzion = fal
   if (mp) app.use(createMercadoPagoWebhook({ client: card, secret: null, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
   if (card) app.use(createStripeWebhook({ stripe, secret: 'whsec_test', client: card, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
   app.use(createStorefront({ db, checkout: ({ render }) => (loja = createLojaCheckout({
-    db, gateways, origin, render, card, fetchImpl: viaCep, now: () => clock, log: (...a) => logs.push(a), cpfKey, onPaid })) }));
+    db, gateways, origin, render, card, pixMercadoPago, fetchImpl: viaCep, now: () => clock, log: (...a) => logs.push(a), cpfKey, onPaid })) }));
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const jar = new Map();
@@ -142,7 +142,12 @@ test('helpers: CPF, buyer form and cart cookie are validated', () => {
   assert.equal(parseBuyer({}).errors.length, 11);
   assert.deepEqual([...parseCart('SC-a*2~bad sku*1~SC-b*99~SC-c*1')], [['SC-a', 2], ['SC-c', 1]]);
   assert.match(checkoutSettings({}).error, /CHECKOUT_ENABLED/);
-  assert.match(checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin }).error, /VIZZIONPAY_\*, PARADISE_\* ou OMEGAPAY_\*/);
+  assert.match(checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin }).error, /VIZZIONPAY_\*, PARADISE_\*, OMEGAPAY_\* ou MERCADOPAGO_\*/);
+  // Só Mercado Pago: o checkout liga com o Pix por ele (a menos que PIX_MERCADOPAGO=desligado).
+  const mpEnv = { CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin, MERCADOPAGO_PUBLIC_KEY: 'TEST-00000000-0000-0000-0000-000000000000',
+    MERCADOPAGO_ACCESS_TOKEN: 'TEST-1234567-121212-' + 'a'.repeat(32) + '-777777' };
+  assert.deepEqual(checkoutSettings(mpEnv), { gateways: {}, origin, pixMercadoPago: 'principal' });
+  assert.match(checkoutSettings({ ...mpEnv, PIX_MERCADOPAGO: 'desligado' }).error, /faltam as variáveis/);
   assert.match(checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin, VIZZIONPAY_PUBLIC_KEY: 'vk_' + 'p'.repeat(30) }).error, /VIZZIONPAY_SECRET_KEY, VIZZIONPAY_WEBHOOK_TOKEN/);
   const withVizzion = checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin, VIZZIONPAY_PUBLIC_KEY: 'vk_' + 'p'.repeat(30), VIZZIONPAY_SECRET_KEY: 'vs_' + 's'.repeat(30), VIZZIONPAY_WEBHOOK_TOKEN: vizzionToken,
     OMEGAPAY_PUBLIC_KEY: 'pk_' + 'p'.repeat(30), OMEGAPAY_SECRET_KEY: 'sk_' + 's'.repeat(30), OMEGAPAY_WEBHOOK_TOKEN: omegaToken });
@@ -699,6 +704,15 @@ function fakeMercadoPago() {
   let result = 'approved';
   let dropResponse = false;
   const order = (body, id) => {
+    const pm = body.transactions.payments[0].payment_method;
+    if (pm.id === 'pix') {
+      // Pix: nasce aguardando a transferência, com o copia e cola.
+      return { id, type: 'online', user_id: '777', external_reference: body.external_reference, total_amount: body.total_amount, currency: 'BRL',
+        status: 'action_required', status_detail: 'waiting_transfer', last_updated_date: '2026-12-06T13:04:50.000Z',
+        transactions: { payments: [{ id: 'PAY' + id.slice(3), amount: body.total_amount, status: 'action_required', status_detail: 'waiting_transfer',
+          date_of_expiration: '2026-12-06T13:34:50.000+00:00',
+          payment_method: { ...pm, qr_code: '00020126580014br.gov.bcb.pix0136' + id + '5204000053039865802BR6304ABCD' } }] } };
+    }
     const ok = result === 'approved';
     return { id, type: 'online', user_id: '777', external_reference: body.external_reference, total_amount: body.total_amount, currency: 'BRL',
       status: ok ? 'processed' : 'failed', status_detail: ok ? 'accredited' : 'failed', last_updated_date: '2026-12-06T13:04:50.000Z',
@@ -725,7 +739,10 @@ function fakeMercadoPago() {
     if (m && orders.has(m[1])) return res(200, orders.get(m[1]));
     return res(404, { errors: [{ code: 'not_found' }] });
   };
-  return { orders, created, fetchImpl, set: (r) => { result = r; }, drop: () => { dropResponse = true; } };
+  // Pix pago: a order passa a processed/accredited (como o Mercado Pago faz quando o Pix cai).
+  const payPix = (id) => { const o = orders.get(id); o.status = 'processed'; o.status_detail = 'accredited'; o.last_updated_date = '2026-12-06T13:05:10.000Z';
+    Object.assign(o.transactions.payments[0], { status: 'processed', status_detail: 'accredited' }); };
+  return { orders, created, fetchImpl, payPix, set: (r) => { result = r; }, drop: () => { dropResponse = true; } };
 }
 const brick = (extra = {}) => ({ token: 'a'.repeat(32), issuer_id: '24', payment_method_id: 'master', transaction_amount: 1, installments: 3,
   payer: { email: 'outro@example.test', identification: { type: 'CPF', number: '12345678909' } }, ...extra });
@@ -746,7 +763,7 @@ test('card (Mercado Pago): Brick token pays exactly the order total; a refusal a
 
   // Página do pedido: Brick com a chave pública e CSP liberando só os domínios do Mercado Pago.
   const page = await s.request(orderPath);
-  assert.match(page.html, /<div id="mp-card" data-mp-key="TEST-pk" data-amount="447.00" data-email="c@example.test" data-endpoint="\/pedido\/[0-9a-f-]+\/cartao\/pagar">/);
+  assert.match(page.html, /<div id="mp-card" data-max="12" data-mp-key="TEST-pk" data-amount="447.00" data-email="c@example.test" data-endpoint="\/pedido\/[0-9a-f-]+\/cartao\/pagar">/);
   assert.match(page.html, /<script src="https:\/\/sdk\.mercadopago\.com\/js\/v2"><\/script>/);
   const csp = page.res.headers.get('content-security-policy');
   assert.match(csp, /script-src 'self'[^;]* https:\/\/sdk\.mercadopago\.com/);
@@ -815,6 +832,52 @@ test('card (Mercado Pago): a lost response is recovered with the same idempotenc
   assert.equal((await s.request('/webhooks/mercadopago?type=order&data.id=ordtst9000000001', { method: 'POST', json: {} })).res.status, 200);
   const { rows: [o] } = await s.db.query('SELECT o.status, p.provider_charge_id FROM sports.orders o JOIN sports.payments p ON p.order_id = o.id WHERE o.id = $1', [secondId]);
   assert.deepEqual([o.status, o.provider_charge_id], ['confirmed', 'ORDTST9000000001']);
+});
+
+test('pix (Mercado Pago): QR from the order total, confirmed once by webhook; "reserva" keeps the other gateway first', async (t) => {
+  const mp = fakeMercadoPago();
+  const s = await setup({ mp });
+  t.after(s.close);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca', quantidade: '2' } });
+  const form = await s.request('/finalizar');
+  const orderPath = (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(form.html), pagamento: 'pix' } })).res.headers.get('location');
+  const orderId = orderPath.split('/').pop();
+  assert.equal(mp.created.length, 1);
+  const body = mp.created[0].body;
+  assert.deepEqual(body.transactions.payments[0].payment_method, { id: 'pix', type: 'bank_transfer' });
+  assert.equal(body.transactions.payments[0].expiration_time, 'PT30M');
+  assert.equal(body.external_reference, orderId);
+  assert.equal(body.total_amount, body.transactions.payments[0].amount);
+  const { rows: [pay] } = await s.db.query('SELECT provider, provider_charge_id, amount_cents, status, pix_code, pix_qr_data_uri, expires_at FROM sports.payments WHERE order_id = $1', [orderId]);
+  assert.equal(pay.provider, 'mercadopago');
+  assert.equal(pay.provider_charge_id, 'ORDTST0000000001');
+  assert.equal(pay.amount_cents * 1, Number(body.total_amount.replace('.', '')));
+  assert.match(pay.pix_code, /^000201/);
+  assert.ok(pay.pix_qr_data_uri.startsWith('data:image/png;base64,'));
+  assert.equal(new Date(pay.expires_at).toISOString(), '2026-12-06T13:34:50.000Z');
+  const page = await s.request(orderPath);
+  assert.match(page.html, /Pix copia e cola/);
+  assert.doesNotMatch(page.html, /id="mp-card"/, 'Pix order does not show the card form');
+
+  // Ainda não pago: o webhook não confirma nada.
+  assert.equal((await s.request('/webhooks/mercadopago?type=order&data.id=ordtst0000000001', { method: 'POST', json: {} })).res.status, 200);
+  assert.equal((await s.db.query('SELECT status FROM sports.orders WHERE id = $1', [orderId])).rows[0].status, 'awaiting_payment');
+  mp.payPix('ORDTST0000000001');
+  for (let i = 0; i < 2; i++) assert.equal((await s.request('/webhooks/mercadopago?type=order&data.id=ordtst0000000001', { method: 'POST', json: {} })).res.status, 200);
+  const { rows: [o] } = await s.db.query('SELECT o.status, p.status AS pay FROM sports.orders o JOIN sports.payments p ON p.order_id = o.id WHERE o.id = $1', [orderId]);
+  assert.deepEqual([o.status, o.pay], ['confirmed', 'paid']);
+  assert.equal((await s.db.query("SELECT count(*)::int AS n FROM sports.order_history WHERE order_id = $1 AND status = 'confirmed'", [orderId])).rows[0].n, 1);
+  assert.match((await s.request(orderPath)).html, /Recebemos seu Pix/);
+  assert.equal(mp.created.length, 1, 'no second charge');
+
+  // Reserva: com outro gateway que aceita o valor, ele continua sendo o principal.
+  const mp2 = fakeMercadoPago();
+  const r = await setup({ mp: mp2, pixMercadoPago: 'reserva' });
+  t.after(r.close);
+  await r.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca' } });
+  await r.request('/finalizar', { method: 'POST', form: { ...buyerFor((await r.request('/finalizar')).html), pagamento: 'pix' } });
+  assert.equal(mp2.created.length, 0);
+  assert.equal((await r.db.query('SELECT provider FROM sports.payments')).rows[0].provider, 'paradise');
 });
 
 test('empty cart page renders (no crash without items)', async (t) => {

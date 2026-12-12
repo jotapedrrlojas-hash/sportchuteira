@@ -15,7 +15,7 @@
         ...(box.dataset.email ? { payer: { email: box.dataset.email } } : {}),
       },
       customization: {
-        paymentMethods: { maxInstallments: 12, types: { excluded: ['debit_card'] } },
+        paymentMethods: { maxInstallments: Number(box.dataset.max) || 12, types: { excluded: ['debit_card'] } },
         visual: { style: { theme: 'default', customVariables: { baseColor: '#111416', borderRadiusMedium: '8px' } } },
       },
       callbacks: {

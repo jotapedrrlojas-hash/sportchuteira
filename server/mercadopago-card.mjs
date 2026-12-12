@@ -6,8 +6,12 @@
 // Docs: https://www.mercadopago.com.br/developers/pt/docs/checkout-bricks/card-payment-brick/introduction
 //       https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/overview
 //       https://www.mercadopago.com.br/developers/pt/docs/your-integrations/notifications/webhooks
+// Pix: mesma API (payment_method pix/bank_transfer); a order nasce action_required/waiting_transfer com o código
+// copia e cola em transactions.payments[0].payment_method.qr_code e vira processed/accredited quando o Pix cai.
+//       https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/payment-integration/websites/pix
 import express from 'express';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
+import QRCode from 'qrcode';
 
 const API = 'https://api.mercadopago.com';
 /** Prefixo do provider_charge_id enquanto o cliente ainda não pagou (o id real só existe depois do pagamento). */
@@ -162,9 +166,50 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
       const json = await call(`/v1/orders?external_reference=${encodeURIComponent(orderId)}&begin_date=${iso(begin)}&end_date=${iso(end)}`);
       return (json?.data ?? []).map((o) => paymentSnapshot(o, now())).filter((c) => !c.collectorId || c.collectorId === collectorId);
     },
+    /**
+     * Pix (mesma interface dos outros gateways Pix do checkout). Valor sempre o total do pedido gravado no banco.
+     * Resposta perdida: reenvia uma vez com a MESMA chave de idempotência (o Mercado Pago devolve a mesma order).
+     */
+    async createPix({ amountCents, reference, description, customer = {}, expiresInMinutes = 30 }) {
+      if (!Number.isSafeInteger(amountCents) || amountCents < 1) throw Object.assign(new Error('valor inválido'), { code: 'MP_PIX_AMOUNT' });
+      const [first, ...rest] = String(customer.name ?? '').trim().split(/s+/);
+      const cpf = String(customer.document ?? '').replace(/D/g, '');
+      const amount = toAmount(amountCents);
+      const body = {
+        type: 'online', processing_mode: 'automatic', total_amount: amount, external_reference: reference,
+        ...(description ? { description: String(description).slice(0, 150) } : {}),
+        payer: { email: customer.email,
+          ...(first ? { first_name: first.slice(0, 60), ...(rest.length ? { last_name: rest.join(' ').slice(0, 60) } : {}) } : {}),
+          ...(cpf.length === 11 || cpf.length === 14 ? { identification: { type: cpf.length === 11 ? 'CPF' : 'CNPJ', number: cpf } } : {}) },
+        transactions: { payments: [{ amount, payment_method: { id: 'pix', type: 'bank_transfer' }, expiration_time: `PT${expiresInMinutes}M` }] },
+      };
+      const idempotencyKey = randomUUID();
+      let json;
+      try {
+        json = await call('/v1/orders', { method: 'POST', body, idempotencyKey });
+      } catch (error) {
+        if (!error.retryable) throw error;
+        json = await call('/v1/orders', { method: 'POST', body, idempotencyKey });
+      }
+      const snap = own(paymentSnapshot(json, now()));
+      const pay = json?.transactions?.payments?.[0];
+      const code = pay?.payment_method?.qr_code;
+      if (snap.method !== 'pix' || snap.orderId !== reference || typeof code !== 'string' || !code.startsWith('000201') || code.length > 1000) {
+        throw Object.assign(new Error('resposta inesperada do Mercado Pago'), { code: 'MP_PIX_RESPONSE' });
+      }
+      const expires = Date.parse(pay.date_of_expiration ?? '');
+      return {
+        chargeId: snap.chargeId, reference, amountCents: snap.amountCents, pixCode: code,
+        // QR Code gerado aqui a partir do copia e cola (não exibimos imagem vinda de fora).
+        qrCodeDataUri: await QRCode.toDataURL(code, { margin: 1, width: 240, errorCorrectionLevel: 'M' }),
+        expiresAt: Number.isFinite(expires) ? new Date(expires).toISOString() : null,
+      };
+    },
     // Mesmo nome dos clientes Pix: a página do pedido passa o pagamento atual.
+    // Sem pagamento (resposta da criação do Pix perdida): procura a order Pix deste pedido.
     async findByReference(orderId, pay) {
-      if (!pay?.provider_charge_id) return null;
+      if (!pay) return (await this.searchByOrder(orderId)).find((c) => c.method === 'pix' && ['paid', 'pending'].includes(c.status)) ?? null;
+      if (!pay.provider_charge_id) return null;
       if (!isPlaceholder(pay.provider_charge_id)) return this.findPayment(pay.provider_charge_id);
       // Ainda sem id: uma order aprovada cuja resposta se perdeu aparece na busca pelo pedido.
       return (await this.searchByOrder(orderId)).find((c) => c.method === 'card' && ['paid', 'pending'].includes(c.status)) ?? null;
