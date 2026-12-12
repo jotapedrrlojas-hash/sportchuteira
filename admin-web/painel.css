@@ -769,3 +769,17 @@ ol.pick-list { list-style: none; padding: 0; margin-inline: 0; }
 .imp-form > * { min-width: 0; }
 .imp-previa { max-height: 340px; overflow: auto; }
 .imp-previa .table td { padding-top: 8px; padding-bottom: 8px; }
+
+/* Gerar Pix (Mercado Pago) */
+.pixav-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; align-items: start; }
+.pixav-valor { font-size: 1.5rem; font-weight: 700; letter-spacing: -.01em; max-width: 240px; }
+.pixav-kpi { display: grid; gap: 4px; margin: 0 0 10px; }
+.pixav-kpi b { font-size: 1.8rem; color: var(--green-700); letter-spacing: -.02em; }
+.pixav-kpi span { color: var(--muted); }
+.pixav-detalhe { display: grid; gap: 12px; justify-items: start; }
+.pixav-detalhe > p { margin: 0; }
+.pixav-total { font-size: 2rem; font-weight: 800; letter-spacing: -.02em; color: var(--text); }
+.pixav-qr { width: 240px; height: 240px; padding: 10px; border-radius: var(--radius); background: #fff; border: 1px solid var(--border); image-rendering: pixelated; }
+.pixav-detalhe .field { width: 100%; }
+.pixav-codigo { width: 100%; resize: vertical; font-size: .8rem; word-break: break-all; }
+@media (max-width: 900px) { .pixav-grid { grid-template-columns: 1fr; } }

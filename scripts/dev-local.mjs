@@ -24,6 +24,7 @@ import { IMAGE_WIDTHS, imageKey } from '../server/imagens.mjs';
 import { integrationStatus, reportIntegrations } from '../server/integracoes.mjs';
 import { createRastrocodeClient } from '../server/rastrocode.mjs';
 import { createRastrocodePainel } from '../server/rastrocode-painel.mjs';
+import { createPixAvulsoPainel } from '../server/pix-avulso-painel.mjs';
 import { cpfKey } from '../server/cpf-cripto.mjs';
 import { createPainelRoutes } from '../server/painel-api.mjs';
 import { mercadoPagoSettings, createMercadoPagoCardClient } from '../server/mercadopago-card.mjs';
@@ -238,6 +239,9 @@ let loja;
 const mpLocal = mercadoPagoSettings({ ...process.env, APP_ORIGIN: ORIGIN });
 const cardLocal = mpLocal.error ? null : createMercadoPagoCardClient(mpLocal);
 if (cardLocal) console.log('Cartão e Pix de teste: Mercado Pago (credenciais do .env).');
+// Gerar Pix no painel: mesmo cliente de teste do Mercado Pago (sem as chaves, a tela mostra "Sem chave").
+app.use(createPixAvulsoPainel({ db, client: cardLocal, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`],
+  verifyToken: async (token) => (token === 'local-' + adminId ? adminId : null), log: (...a) => console.error(...a) }));
 app.use(createStorefront({
   db, productMediaBaseUrl: 'https://fotos.local.invalid/produtos/', videoBaseUrl: ORIGIN + '/local-media/',
   checkout: ({ render, thumb, proof }) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, render, thumb, proof, cpfKey: chaveCpfLocal, card: cardLocal,
