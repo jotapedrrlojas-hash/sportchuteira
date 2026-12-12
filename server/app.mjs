@@ -9,6 +9,7 @@ import { createParadiseWebhook } from './paradise.mjs';
 import { createOmegaPayWebhook } from './omegapay.mjs';
 import { createVizzionPayWebhook } from './vizzionpay.mjs';
 import { stripeSettings, createStripeCardClient, createStripeWebhook } from './stripe-checkout.mjs';
+import { mercadoPagoSettings, createMercadoPagoCardClient, createMercadoPagoWebhook } from './mercadopago-card.mjs';
 import { integrationStatus, reportIntegrations } from './integracoes.mjs';
 import { createRastrocodeClient } from './rastrocode.mjs';
 import { createRastrocodePainel } from './rastrocode-painel.mjs';
@@ -97,9 +98,17 @@ export async function createServerApp(env = process.env) {
   } else {
     let loja;
     // Cartão (Stripe): opção extra no mesmo checkout; só liga com STRIPE_SECRET_KEY e STRIPE_PUBLISHABLE_KEY.
-    const stripe = stripeSettings(env);
-    const card = stripe.error ? null : createStripeCardClient({ stripe: stripe.stripe, publishableKey: stripe.publishableKey, origin: stripe.origin });
-    if (stripe.error) console.error('Cartão (Stripe) desligado:', stripe.error);
+    // Com as chaves do Mercado Pago, o cartão passa a ser pelo Mercado Pago (a Stripe fica de lado).
+    const mp = mercadoPagoSettings(env);
+    const stripe = mp.error ? stripeSettings(env) : { error: 'cartão pelo Mercado Pago' };
+    let card = stripe.error ? null : createStripeCardClient({ stripe: stripe.stripe, publishableKey: stripe.publishableKey, origin: stripe.origin });
+    if (!mp.error) {
+      card = createMercadoPagoCardClient(mp);
+      if (!mp.webhookSecret) console.error('Mercado Pago sem MERCADOPAGO_WEBHOOK_SECRET: avisos aceitos sem assinatura (o pagamento é sempre relido na API).');
+      app.use(createMercadoPagoWebhook({ client: card, secret: mp.webhookSecret, onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId) }));
+      console.log('Cartão ligado: Mercado Pago');
+    } else if (env.MERCADOPAGO_PUBLIC_KEY || env.MERCADOPAGO_ACCESS_TOKEN) console.error('Cartão (Mercado Pago) desligado:', mp.error);
+    if (mp.error && stripe.error) console.error('Cartão (Stripe) desligado:', stripe.error);
     else if (!stripe.webhookSecret) console.error('Stripe sem STRIPE_WEBHOOK_SECRET: pagamentos só serão confirmados quando o cliente abrir a página do pedido.');
     else app.use(createStripeWebhook({ stripe: stripe.stripe, secret: stripe.webhookSecret, client: card,
       onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId) }));
@@ -113,7 +122,7 @@ export async function createServerApp(env = process.env) {
     console.log('Checkout Pix ligado:', Object.keys(settings.gateways).join(' + '));
   }
   // Status das integrações para o painel (só ligado/desligado e IDs públicos; nenhuma credencial).
-  reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), schemaOk, cpf: chaveCpf, whatsapp: whats }))
+  reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), mercadopago: settings.error ? {} : mercadoPagoSettings(env), schemaOk, cpf: chaveCpf, whatsapp: whats }))
     .catch(() => console.error('Não foi possível registrar o status das integrações.'));
   // Aba "Rastreio (RastroCode)" do painel: a chave fica só aqui; o painel chama com o token da sessão.
   let rastrocodeClient = null;

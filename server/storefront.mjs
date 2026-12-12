@@ -779,23 +779,27 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
     const trackerOrigin = trackerPage ? new URL(rastrocode.widgetSrc ?? rastrocode.baseUrl).origin : null;
     // Formulário de cartão da Stripe (página do pedido): Stripe.js e seus iframes vêm só dos domínios da Stripe.
     const stripePage = body.includes('data-stripe-key=');
+    // Card Payment Brick do Mercado Pago: SDK, campos seguros (iframes) e estilos injetados pelo próprio Brick.
+    const mpPage = body.includes('data-mp-key=');
+    const MP = 'https://*.mercadopago.com https://*.mercadolibre.com https://*.mercadolivre.com https://*.mlstatic.com';
     // Diretivas conforme docs.stripe.com/security/guide (Stripe.js + Link); *.js.stripe.com abre iframes
     // em outras origens (carteiras como Apple Pay/Google Pay e desempenho).
     const pixels = analyticsOrigins();
-    const scriptSrc = ["'self'", hashes, trackerOrigin, pixels.script, stripePage && 'https://js.stripe.com https://*.js.stripe.com'].filter(Boolean).join(' ');
+    const scriptSrc = ["'self'", hashes, trackerOrigin, pixels.script, stripePage && 'https://js.stripe.com https://*.js.stripe.com', mpPage && 'https://sdk.mercadopago.com ' + MP].filter(Boolean).join(' ');
     // Atenção (auditoria 06/12/2026): o widget da Rastrocode GERA a linha do tempo no navegador
     // (horários pseudoaleatórios e eventos calculados por prazo), não mostra movimentações reais.
     // Não liberar contornos para ele funcionar; ver docs/AUDITORIA.md.
-    const connectSrc = ["'self'", pixels.connect, trackerOrigin, stripePage && 'https://api.stripe.com https://merchant-ui-api.stripe.com https://link.com https://*.link.com'].filter(Boolean).join(' ');
-    const frameSrc = [trackerOrigin, stripePage && 'https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://link.com https://*.link.com'].filter(Boolean).join(' ');
+    const connectSrc = ["'self'", pixels.connect, trackerOrigin, stripePage && 'https://api.stripe.com https://merchant-ui-api.stripe.com https://link.com https://*.link.com', mpPage && MP].filter(Boolean).join(' ');
+    const frameSrc = [trackerOrigin, stripePage && 'https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://link.com https://*.link.com', mpPage && MP].filter(Boolean).join(' ');
     res.status(status).set({
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'same-origin',
       'X-Content-Type-Options': 'nosniff',
       // O widget da Rastrocode injeta estilos inline; só a página de rastreio abre
       // style-src para 'unsafe-inline'. Scripts continuam restritos à própria origem.
-      'Content-Security-Policy': `default-src 'none'; style-src 'self'${trackerPage ? " 'unsafe-inline'" : ''}; script-src ${scriptSrc}; img-src 'self'` + (body.includes('src="data:image/png;base64,') ? ' data:' : '') +
-        (base ? ' ' + base.origin : '') + (trackerOrigin ? ' ' + trackerOrigin : '') + (pixels.img ? ' ' + pixels.img : '') + (stripePage ? ' https://*.stripe.com https://*.link.com' : '') +
+      'Content-Security-Policy': `default-src 'none'; style-src 'self'${trackerPage || mpPage ? " 'unsafe-inline'" : ''}; script-src ${scriptSrc}; img-src 'self'` + (body.includes('src="data:image/png;base64,') ? ' data:' : '') +
+        (base ? ' ' + base.origin : '') + (trackerOrigin ? ' ' + trackerOrigin : '') + (pixels.img ? ' ' + pixels.img : '') + (stripePage ? ' https://*.stripe.com https://*.link.com' : '') + (mpPage ? ' data: ' + MP : '') +
+        (mpPage ? '; font-src data: ' + MP : '') +
         (connectSrc ? '; connect-src ' + connectSrc : '') +
         (body.includes('<video') && videoBase ? '; media-src ' + videoBase.origin : '') +
         (frameSrc ? '; frame-src ' + frameSrc + '; child-src ' + frameSrc : '') +
@@ -815,6 +819,8 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
   router.get('/assets/ui.js', (_, r) => asset(r, uiJs, 'application/javascript'));
   const stripeFormJs = readFileSync(new URL('./assets/stripe-form.js', import.meta.url), 'utf8');
   router.get('/assets/stripe-form.js', (_, r) => asset(r, stripeFormJs, 'application/javascript'));
+  const mpCardJs = readFileSync(new URL('./assets/mercadopago-card.js', import.meta.url), 'utf8');
+  router.get('/assets/mercadopago-card.js', (_, r) => asset(r, mpCardJs, 'application/javascript'));
   // Logo oficial (arquivos gerados a partir da arte enviada; nomes fixos, cache longo).
   for (const [file, type] of [['logo-96.webp', 'image/webp'], ['logo-320.webp', 'image/webp'], ['logo-640.jpg', 'image/jpeg'], ['favicon-64.png', 'image/png'], ['correios.webp', 'image/webp']]) {
     const body = readFileSync(new URL('./assets/' + file, import.meta.url));

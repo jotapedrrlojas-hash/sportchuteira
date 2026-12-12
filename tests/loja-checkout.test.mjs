@@ -9,6 +9,7 @@ import { createOmegaPayClient, createOmegaPayWebhook } from '../server/omegapay.
 import { createVizzionPayClient, createVizzionPayWebhook } from '../server/vizzionpay.mjs';
 import Stripe from 'stripe';
 import { createStripeCardClient, createStripeWebhook } from '../server/stripe-checkout.mjs';
+import { createMercadoPagoCardClient, createMercadoPagoWebhook } from '../server/mercadopago-card.mjs';
 import { createLojaCheckout, checkoutSchemaReady, checkoutSettings, validCpf, parseBuyer, parseCart } from '../server/loja-checkout.mjs';
 import { cpfKey as chaveCpf, decryptCpf } from '../server/cpf-cripto.mjs';
 
@@ -69,7 +70,7 @@ const viaCep = async (url) => url.endsWith('/01001000/json/')
   ? { ok: true, json: async () => ({ cep: '01001-000', logradouro: 'Praça da Sé', bairro: 'Sé', localidade: 'São Paulo', uf: 'SP' }) }
   : { ok: true, json: async () => ({ erro: 'true' }) };
 
-async function setup({ withParadise = true, withOmega = false, withVizzion = false, stripe = null, cpfKey = null, onPaid = null } = {}) {
+async function setup({ withParadise = true, withOmega = false, withVizzion = false, stripe = null, mp = null, cpfKey = null, onPaid = null } = {}) {
   const db = new PGlite();
   for (const n of ['001_base.sql', '002_catalogo.sql', '003_estoque_ilimitado.sql']) {
     await db.exec(await readFile(new URL('../db/migrations/' + n, import.meta.url), 'utf8'));
@@ -107,7 +108,9 @@ async function setup({ withParadise = true, withOmega = false, withVizzion = fal
     gateways.vizzionpay = { client: vizzionClient, webhookToken: vizzionToken };
     app.use(createVizzionPayWebhook({ client: vizzionClient, token: vizzionToken, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id) }));
   }
-  const card = stripe ? createStripeCardClient({ stripe, publishableKey: 'pk_test_123', origin, now: () => clock }) : null;
+  const card = mp ? createMercadoPagoCardClient({ accessToken: 'TEST-1', publicKey: 'TEST-pk', collectorId: '777', origin, fetchImpl: mp.fetchImpl, now: () => clock })
+    : stripe ? createStripeCardClient({ stripe, publishableKey: 'pk_test_123', origin, now: () => clock }) : null;
+  if (mp) app.use(createMercadoPagoWebhook({ client: card, secret: null, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
   if (card) app.use(createStripeWebhook({ stripe, secret: 'whsec_test', client: card, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
   app.use(createStorefront({ db, checkout: ({ render }) => (loja = createLojaCheckout({
     db, gateways, origin, render, card, fetchImpl: viaCep, now: () => clock, log: (...a) => logs.push(a), cpfKey, onPaid })) }));
@@ -685,4 +688,138 @@ test('saved coupon (pop-up): applied by itself at the minimum, hint below it, re
   cart = await s.request('/carrinho');
   assert.doesNotMatch(cart.html, /NAOEXISTE/);
   assert.equal(s.jar.has('sc_cupom'), false);
+});
+
+/** Mercado Pago simulado (Checkout API via Orders): aprova ou recusa; a mesma chave de idempotência devolve a mesma order. */
+function fakeMercadoPago() {
+  const orders = new Map();
+  const byKey = new Map();
+  const created = [];
+  let next = 1;
+  let result = 'approved';
+  let dropResponse = false;
+  const order = (body, id) => {
+    const ok = result === 'approved';
+    return { id, type: 'online', user_id: '777', external_reference: body.external_reference, total_amount: body.total_amount, currency: 'BRL',
+      status: ok ? 'processed' : 'failed', status_detail: ok ? 'accredited' : 'failed', last_updated_date: '2026-12-06T13:04:50.000Z',
+      transactions: { payments: [{ id: 'PAY' + id.slice(3), amount: body.total_amount, status: ok ? 'processed' : 'failed',
+        status_detail: ok ? 'accredited' : 'insufficient_amount', payment_method: { ...body.transactions.payments[0].payment_method } }] } };
+  };
+  const fetchImpl = async (url, options) => {
+    const u = new URL(url);
+    const res = (status, json) => ({ ok: status < 300, status, json: async () => json });
+    if (u.pathname === '/v1/orders' && options.method === 'POST') {
+      const key = options.headers['X-Idempotency-Key'];
+      let o = byKey.get(key);
+      if (!o) {
+        const body = JSON.parse(options.body);
+        created.push({ body, headers: options.headers });
+        o = order(body, 'ORDTST' + String(next++).padStart(10, '0'));
+        orders.set(o.id, o); byKey.set(key, o);
+      }
+      if (dropResponse) { dropResponse = false; throw new TypeError('fetch failed'); }
+      return o.status === 'failed' ? res(402, { errors: [{ code: 'failed' }], data: o }) : res(201, o);
+    }
+    if (u.pathname === '/v1/orders') return res(200, { data: [...orders.values()].filter((o) => o.external_reference === u.searchParams.get('external_reference')) });
+    const m = /^\/v1\/orders\/(ORD\w+)$/.exec(u.pathname);
+    if (m && orders.has(m[1])) return res(200, orders.get(m[1]));
+    return res(404, { errors: [{ code: 'not_found' }] });
+  };
+  return { orders, created, fetchImpl, set: (r) => { result = r; }, drop: () => { dropResponse = true; } };
+}
+const brick = (extra = {}) => ({ token: 'a'.repeat(32), issuer_id: '24', payment_method_id: 'master', transaction_amount: 1, installments: 3,
+  payer: { email: 'outro@example.test', identification: { type: 'CPF', number: '12345678909' } }, ...extra });
+
+test('card (Mercado Pago): Brick token pays exactly the order total; a refusal allows another card; approval confirms once', async (t) => {
+  const mp = fakeMercadoPago();
+  const s = await setup({ mp });
+  t.after(s.close);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca', quantidade: '3' } });
+  const form = await s.request('/finalizar');
+  assert.match(form.html, /ambiente seguro do Mercado Pago/);
+  const orderPath = (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(form.html), pagamento: 'cartao' } })).res.headers.get('location');
+  const orderId = orderPath.split('/').pop();
+  assert.equal(mp.created.length, 0, 'no charge before the customer sends the card');
+  const { rows: [pay] } = await s.db.query('SELECT provider, provider_charge_id, amount_cents, status FROM sports.payments WHERE order_id = $1', [orderId]);
+  assert.deepEqual([pay.provider, pay.amount_cents, pay.status], ['mercadopago', 44700, 'pending']);
+  assert.match(pay.provider_charge_id, /^mp-pendente:/);
+
+  // Página do pedido: Brick com a chave pública e CSP liberando só os domínios do Mercado Pago.
+  const page = await s.request(orderPath);
+  assert.match(page.html, /<div id="mp-card" data-mp-key="TEST-pk" data-amount="447.00" data-email="c@example.test" data-endpoint="\/pedido\/[0-9a-f-]+\/cartao\/pagar">/);
+  assert.match(page.html, /<script src="https:\/\/sdk\.mercadopago\.com\/js\/v2"><\/script>/);
+  const csp = page.res.headers.get('content-security-policy');
+  assert.match(csp, /script-src 'self'[^;]* https:\/\/sdk\.mercadopago\.com/);
+  assert.match(csp, /frame-src [^;]*https:\/\/\*\.mercadopago\.com/);
+  assert.match((await s.request('/assets/mercadopago-card.js')).html, /cardPayment/);
+
+  const pagar = (json, headers = { origin }) => s.request(orderPath + '/cartao/pagar', { method: 'POST', json, headers });
+  assert.equal((await pagar(brick(), { origin: 'https://evil.example' })).res.status, 403);
+  assert.equal((await pagar(brick({ token: 'x' }))).res.status, 400);
+  assert.equal((await pagar(brick({ payer: { identification: { type: 'CPF', number: '1' } } }))).res.status, 400);
+
+  // Recusado: mensagem clara, pedido continua aguardando e aceita outro cartão.
+  mp.set('rejected');
+  const refused = await pagar(brick());
+  assert.equal(refused.res.status, 402);
+  assert.match(JSON.parse(refused.html).erro, /limite suficiente/);
+  assert.equal((await s.db.query('SELECT status FROM sports.orders WHERE id = $1', [orderId])).rows[0].status, 'awaiting_payment');
+
+  mp.set('approved');
+  const approved = await pagar(brick());
+  assert.deepEqual(JSON.parse(approved.html), { status: 'aprovado' });
+  const body = mp.created.at(-1).body;
+  assert.equal(body.total_amount, '447.00', 'order total from the database, never the browser value');
+  assert.equal(body.transactions.payments[0].amount, '447.00');
+  assert.deepEqual(body.transactions.payments[0].payment_method, { id: 'master', type: 'credit_card', token: 'a'.repeat(32), installments: 3, statement_descriptor: 'SPORTSCHUTEIRAS' });
+  assert.equal(body.external_reference, orderId);
+  assert.ok(body.items.every((i) => i.external_code.length <= 30), 'Mercado Pago aceita external_code de até 30 caracteres');
+  assert.equal(body.payer.email, 'c@example.test');
+  assert.deepEqual(body.payer.identification, { type: 'CPF', number: '12345678909' });
+  assert.ok(mp.created.at(-1).headers['X-Idempotency-Key']);
+  const { rows: [o] } = await s.db.query('SELECT o.status, p.status AS pay, p.provider_charge_id FROM sports.orders o JOIN sports.payments p ON p.order_id = o.id WHERE o.id = $1', [orderId]);
+  assert.deepEqual([o.status, o.pay, o.provider_charge_id], ['confirmed', 'paid', 'ORDTST0000000002']);
+
+  // Reenvio e webhook repetido não cobram nem confirmam de novo.
+  assert.equal((await pagar(brick())).res.status, 409);
+  const hook = await s.request('/webhooks/mercadopago?type=order&data.id=' + o.provider_charge_id.toLowerCase(), { method: 'POST', json: { type: 'order', data: { id: o.provider_charge_id } } });
+  assert.equal(hook.res.status, 200);
+  assert.equal(mp.created.length, 2);
+  assert.match((await s.request(orderPath)).html, /Pagamento com cartão aprovado/);
+});
+
+test('card (Mercado Pago): a lost response is recovered with the same idempotency key, and the webhook adopts a paid order', async (t) => {
+  const mp = fakeMercadoPago();
+  const s = await setup({ mp });
+  t.after(s.close);
+  const novo = async () => {
+    await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '39|Preta, branca' } });
+    return (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor((await s.request('/finalizar')).html), pagamento: 'cartao' } })).res.headers.get('location');
+  };
+  const first = await novo();
+  mp.drop();
+  const r = await s.request(first + '/cartao/pagar', { method: 'POST', json: brick(), headers: { origin } });
+  assert.deepEqual(JSON.parse(r.html), { status: 'aprovado' });
+  assert.equal(mp.created.length, 1, 'the retry returned the same order instead of charging twice');
+
+  // Order paga que só chega pelo webhook: assume a cobrança pendente do pedido.
+  const second = await novo();
+  const secondId = second.split('/').pop();
+  const paid = { id: 'ORDTST9000000001', user_id: '777', status: 'processed', status_detail: 'accredited', currency: 'BRL', total_amount: '149.00',
+    external_reference: secondId, last_updated_date: '2026-12-06T13:04:00.000Z',
+    transactions: { payments: [{ id: 'PAY1', status: 'processed', status_detail: 'accredited', payment_method: { id: 'visa', type: 'credit_card' } }] } };
+  mp.orders.set(paid.id, paid);
+  // Order de outra conta é ignorada (erro → o Mercado Pago reenvia).
+  mp.orders.set('ORDTST9000000002', { ...paid, id: 'ORDTST9000000002', user_id: '1' });
+  assert.equal((await s.request('/webhooks/mercadopago?type=order&data.id=ordtst9000000002', { method: 'POST', json: {} })).res.status, 500);
+  assert.equal((await s.request('/webhooks/mercadopago?type=order&data.id=ordtst9000000001', { method: 'POST', json: {} })).res.status, 200);
+  const { rows: [o] } = await s.db.query('SELECT o.status, p.provider_charge_id FROM sports.orders o JOIN sports.payments p ON p.order_id = o.id WHERE o.id = $1', [secondId]);
+  assert.deepEqual([o.status, o.provider_charge_id], ['confirmed', 'ORDTST9000000001']);
+});
+
+test('empty cart page renders (no crash without items)', async (t) => {
+  const s = await setup();
+  t.after(s.close);
+  const r = await s.request('/carrinho');
+  assert.equal(r.res.status, 200);
 });

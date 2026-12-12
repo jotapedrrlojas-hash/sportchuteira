@@ -1,0 +1,49 @@
+// Card Payment Brick do Mercado Pago (SDK carregado de sdk.mercadopago.com).
+// Chave pública, valor exibido, e-mail e endereço de envio vêm do HTML (data-*), sem script inline, por causa da CSP.
+// O servidor ignora o valor do navegador e cobra o total gravado do pedido.
+(async () => {
+  const box = document.getElementById('mp-card');
+  const erro = document.querySelector('[data-mp-erro]');
+  const mostrar = (texto) => { if (erro) { erro.textContent = texto; erro.hidden = !texto; } };
+  if (!box) return;
+  if (typeof MercadoPago !== 'function') return mostrar('Não foi possível carregar o pagamento com cartão. Atualize a página ou fale com o atendimento.');
+  try {
+    const mp = new MercadoPago(box.dataset.mpKey, { locale: 'pt-BR' });
+    await mp.bricks().create('cardPayment', 'mp-card', {
+      initialization: {
+        amount: Number(box.dataset.amount),
+        ...(box.dataset.email ? { payer: { email: box.dataset.email } } : {}),
+      },
+      customization: {
+        paymentMethods: { maxInstallments: 12, types: { excluded: ['debit_card'] } },
+        visual: { style: { theme: 'default', customVariables: { baseColor: '#111416', borderRadiusMedium: '8px' } } },
+      },
+      callbacks: {
+        onReady: () => {},
+        onError: (e) => { console.error('Mercado Pago:', e); },
+        onSubmit: (dados) => new Promise((resolve, reject) => {
+          mostrar('');
+          fetch(box.dataset.endpoint, {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(dados),
+          })
+            .then((r) => r.json().catch(() => ({})).then((json) => ({ ok: r.ok, json })))
+            .then(({ ok, json }) => {
+              if (ok && ['aprovado', 'em_analise', 'processado'].includes(json.status)) {
+                resolve();
+                window.location.reload();
+              } else {
+                mostrar(json.erro || 'O pagamento não foi aprovado. Tente outro cartão ou pague com Pix.');
+                reject(new Error(json.status || 'recusado'));
+              }
+            })
+            .catch((e) => { mostrar('Falha de conexão. Confira sua internet e tente de novo.'); reject(e); });
+        }),
+      },
+    });
+  } catch (e) {
+    console.error('Mercado Pago:', e);
+    mostrar('Não foi possível carregar o pagamento com cartão. Atualize a página ou fale com o atendimento.');
+  }
+})();

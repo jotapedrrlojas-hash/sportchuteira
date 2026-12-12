@@ -22,6 +22,7 @@ import { createParadiseClient } from './paradise.mjs';
 import { createOmegaPayClient } from './omegapay.mjs';
 import { createVizzionPayClient } from './vizzionpay.mjs';
 import { encryptCpf } from './cpf-cripto.mjs';
+import { MP_PLACEHOLDER, rejectionMessage } from './mercadopago-card.mjs';
 
 class CheckoutPixError extends Error {
   constructor(code) { super('Pix: ' + code); this.code = code; }
@@ -185,8 +186,11 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   for (const [provider, g] of Object.entries(gateways ?? (client ? { paradise: { client, webhookToken } } : {}))) {
     if (g?.client) gw[provider] = { provider, client: g.client, postback: `${origin}/webhooks/${provider}/${g.webhookToken}` };
   }
-  // Cartão (Stripe, server/stripe-checkout.mjs): só para consultar/confirmar; gatewayFor continua só com Pix.
-  if (card) gw.stripe = { provider: 'stripe', client: card };
+  // Cartão (Stripe ou Mercado Pago): só para consultar/confirmar; gatewayFor continua só com Pix.
+  const cardProvider = card ? (card.provider ?? 'stripe') : null;
+  if (card) gw[cardProvider] = { provider: cardProvider, client: card };
+  const CARD_PROVIDERS = new Set(['stripe', 'mercadopago']);
+  const mpWaiting = (pay) => pay?.provider === 'mercadopago' && String(pay.provider_charge_id).startsWith(MP_PLACEHOLDER);
   /** Ordem de preferência do Pix: VizzionPay (principal), OmegaPay (até o limite dela) e Paradise. */
   const PIX_ORDER = ['vizzionpay', 'omegapay', 'paradise'];
   const limitOf = (g) => g.client.maxCents ?? Number.POSITIVE_INFINITY;
@@ -247,7 +251,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   }
 
   async function priced(lines) {
-    if (!lines.size) return { items: [], subtotal: 0 };
+    if (!lines.size) return { items: [], subtotal: 0, missing: 0, benefits: noBenefits() };
     const { rows } = await db.query(
       `SELECT c.sku, c.slug, c.product_name, c.size_label, c.color_label, c.unit_price_cents, c.unlimited_stock, c.available_quantity,
          (SELECT i.storage_key FROM sports.product_images i WHERE i.product_id = p.id ORDER BY i.position LIMIT 1) AS storage_key
@@ -263,11 +267,20 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   async function applyVerifiedCharge(charge, eventId) {
     let pago = null;
     const result = await inTransaction(db, async (tx) => {
-      const { rows: [row] } = await tx.query(
+      const lock = () => tx.query(
         `SELECT p.id AS payment_id, p.order_id, p.provider_charge_id, p.amount_cents, p.status AS payment_status, p.expires_at,
                 o.status AS order_status, o.total_cents
          FROM sports.payments p JOIN sports.orders o ON o.id = p.order_id
          WHERE p.provider = $2 AND p.provider_charge_id = $1 FOR UPDATE OF p, o`, [charge.chargeId, charge.provider]);
+      let { rows: [row] } = await lock();
+      // Mercado Pago (cartão): a cobrança local nasce sem id; um pagamento aprovado/em análise do próprio pedido,
+      // com o mesmo valor, assume essa cobrança (ex.: a resposta da criação se perdeu e chegou pelo webhook).
+      if (!row && charge.provider === 'mercadopago' && charge.method === 'card' && ['paid', 'pending'].includes(charge.status) && UUID.test(charge.orderId ?? '')) {
+        await tx.query(
+          `UPDATE sports.payments SET provider_charge_id = $1 WHERE order_id = $2 AND provider = 'mercadopago' AND status = 'pending'
+             AND provider_charge_id LIKE 'mp-pendente:%' AND amount_cents = $3`, [charge.chargeId, charge.orderId, charge.amountCents]);
+        ({ rows: [row] } = await lock());
+      }
       if (!row) return { action: 'ignore', reason: 'payment-not-found' };
       const { rows: [prev] } = await tx.query('SELECT event_id FROM sports.payment_events WHERE provider = $1 AND event_id = $2', [charge.provider, eventId]);
       const decision = decideVerifiedPixEvent({
@@ -358,6 +371,15 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       const { rows: [current] } = await tx.query(
         "SELECT status FROM sports.payments WHERE order_id = $1 AND status IN ('pending', 'paid') LIMIT 1", [o.id]);
       if (current) return { reused: true };
+      if (cardProvider === 'mercadopago') {
+        // Mercado Pago: o pagamento só existe quando o cliente envia o cartão. Esta cobrança local reserva o pedido
+        // por 30 min e recebe o id real do pagamento aprovado (POST /pedido/:id/cartao/pagar).
+        await tx.query(
+          `INSERT INTO sports.payments (order_id, provider, provider_charge_id, idempotency_key, amount_cents, status, expires_at)
+           VALUES ($1, 'mercadopago', $2, $3, $4, 'pending', $5)`,
+          [o.id, MP_PLACEHOLDER + randomUUID(), randomUUID(), o.total_cents, new Date(now().getTime() + 30 * 60_000).toISOString()]);
+        return { reused: false };
+      }
       const { rows: items } = await tx.query(
         'SELECT product_snapshot AS name, size_snapshot AS size, quantity, unit_price_cents FROM sports.order_items WHERE order_id = $1 ORDER BY product_snapshot', [o.id]);
       const s = await card.createSession({ order: o, items, email });
@@ -522,7 +544,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         (card
           ? '<fieldset class="pay-choice"><legend><span class="step-n">4</span>Pagamento</legend>' +
             `<label class="check pay-option"><input type="radio" name="pagamento" value="pix"${buyer.pagamento !== 'cartao' ? ' checked' : ''} required>${icon('pix')}<span><strong>Pix</strong><br><small class="muted">O QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.</small></span></label>` +
-            `<label class="check pay-option"><input type="radio" name="pagamento" value="cartao"${buyer.pagamento === 'cartao' ? ' checked' : ''}>${icon('lock')}<span><strong>Cartão de crédito</strong><br><small class="muted">Na próxima tela, em ambiente seguro da Stripe. O valor é o total do pedido.</small></span></label></fieldset>`
+            `<label class="check pay-option"><input type="radio" name="pagamento" value="cartao"${buyer.pagamento === 'cartao' ? ' checked' : ''}>${icon('lock')}<span><strong>Cartão de crédito</strong><br><small class="muted">Na próxima tela, em ambiente seguro ${cardProvider === 'mercadopago' ? 'do Mercado Pago, à vista ou parcelado conforme o seu cartão' : 'da Stripe. O valor é o total do pedido'}.</small></span></label></fieldset>`
           : `<fieldset><legend><span class="step-n">4</span>Pagamento</legend><div class="pay-option">${icon('pix')}<p><strong>Pix</strong><br><small class="muted">O QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.</small></p></div></fieldset>`) +
         `<label class="check"><input type="checkbox" name="aceite"${buyer.aceite ? ' checked' : ''} required><span>Li e aceito os <a href="/termos" target="_blank">Termos de Uso</a> e a <a href="/trocas-e-devolucoes" target="_blank">Política de Trocas</a>.</span></label>` +
         '<p class="muted">Seus dados são usados para entrega, emissão da cobrança e atendimento, conforme a <a href="/privacidade" target="_blank">Política de Privacidade</a>.</p>' +
@@ -757,7 +779,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `<div><dt>${esc(optionByCents(o.shipping_cents)?.name ?? 'Frete')}</dt><dd>${esc(price(o.shipping_cents))}</dd></div><div class="total"><dt>Total</dt><dd>${esc(brl(o.total_cents))}</dd></div></dl>`;
       let main;
       if (paid) {
-        main = `<div class="pix-box pix-box--ok"><h2>Pagamento confirmado ✓</h2><p>${o.pay.provider === 'stripe' ? 'Pagamento com cartão aprovado.' : 'Recebemos seu Pix.'} Agora separamos e enviamos seu pedido.</p>` +
+        main = `<div class="pix-box pix-box--ok"><h2>Pagamento confirmado ✓</h2><p>${CARD_PROVIDERS.has(o.pay.provider) && !o.pay.pix_code ? 'Pagamento com cartão aprovado.' : 'Recebemos seu Pix.'} Agora separamos e enviamos seu pedido.</p>` +
           (optionByCents(o.shipping_cents) ? `<p>${esc(optionByCents(o.shipping_cents).name)}: entrega em até ${optionByCents(o.shipping_cents).days} dias após a confirmação do pagamento.</p>` : '') + '<p>Veja <a href="/entrega">Entrega e envio</a>. Acompanhe pelo <a href="/rastrear-pedido">rastreio</a> quando o envio for registrado.</p></div>';
       } else if (pending && o.pay.provider === 'stripe' && card) {
         // Formulário da Stripe (iframe): o cartão não passa pela loja. A sessão já tem o total deste pedido.
@@ -767,6 +789,18 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           '<p class="notice notice--error" data-stripe-erro hidden>Não foi possível carregar o pagamento com cartão. Atualize a página ou fale com o atendimento.</p>' +
           `<p class="card-secure">${icon('lock', 14)} Pagamento criptografado e processado pela Stripe. Válido até ${esc(new Date(o.pay.expires_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}.</p>` +
           '<script src="https://js.stripe.com/dahlia/stripe.js"></script><script src="/assets/stripe-form.js"></script></div>';
+      } else if (pending && mpWaiting(o.pay) && cardProvider === 'mercadopago') {
+        // Card Payment Brick do Mercado Pago: os campos do cartão são iframes do Mercado Pago; a loja recebe só o token.
+        const { rows: [b] } = await db.query('SELECT buyer_email FROM sports.order_private_details WHERE order_id = $1', [o.id]);
+        main = '<div class="pix-box card-box"><h2>Pagamento com cartão</h2>' +
+          `<p class="card-total"><span>Total do pedido</span><strong>${esc(brl(o.total_cents))}</strong></p>` +
+          `<div id="mp-card" data-mp-key="${esc(card.publicKey)}" data-amount="${esc((o.total_cents / 100).toFixed(2))}" data-email="${esc(b?.buyer_email ?? '')}" data-endpoint="/pedido/${esc(o.id)}/cartao/pagar"></div>` +
+          '<p class="notice notice--error" data-mp-erro role="alert" hidden></p>' +
+          `<p class="card-secure">${icon('lock', 14)} Pagamento criptografado e processado pelo Mercado Pago; os dados do cartão não passam pela loja. Válido até ${esc(new Date(o.pay.expires_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}.</p>` +
+          '<script src="https://sdk.mercadopago.com/js/v2"></script><script src="/assets/mercadopago-card.js"></script></div>';
+      } else if (pending && o.pay.provider === 'mercadopago' && !o.pay.pix_code) {
+        main = '<div class="pix-box"><h2>Pagamento em processamento</h2><p>O Mercado Pago está confirmando o pagamento com o seu cartão. Esta página se atualiza sozinha.</p>' +
+          `<meta http-equiv="refresh" content="15"><p><a class="button button--ghost" href="/pedido/${esc(o.id)}">Atualizar</a></p></div>`;
       } else if (pending && o.pay.pix_code) {
         main = '<div class="pix-box"><h2>Pague com Pix</h2><p>Abra o app do seu banco, escolha Pix e leia o QR Code ou use o código copia e cola.</p>' +
           (o.pay.pix_qr_data_uri?.startsWith('data:image/png;base64,') ? `<img class="pix-qr" src="${esc(o.pay.pix_qr_data_uri)}" alt="QR Code Pix do pedido ${esc(o.order_number)}" width="240" height="240">` : '') +
@@ -779,7 +813,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         main = '<div class="pix-box"><h2>Cobrança criada</h2><p>Não conseguimos exibir o QR Code agora. Atualize em alguns instantes ou fale com o atendimento informando o número do pedido.</p>' +
           `<meta http-equiv="refresh" content="20"><p><a class="button button--ghost" href="/pedido/${esc(o.id)}">Atualizar</a></p></div>`;
       } else if (o.status === 'awaiting_payment') {
-        const viaCard = o.pay?.provider === 'stripe';
+        const viaCard = CARD_PROVIDERS.has(o.pay?.provider) && !o.pay?.pix_code;
         main = `<div class="pix-box"><h2>${viaCard ? 'Pagamento não disponível' : 'Pix não disponível'}</h2><p>` +
           (viaCard ? 'O prazo para pagar este pedido com cartão terminou ou o pagamento não foi aprovado.'
             : o.pay ? 'O Pix deste pedido expirou ou não foi aprovado.' : 'Não foi possível gerar a cobrança deste pedido.') +
@@ -802,7 +836,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   // client_secret da sessão de cartão do pedido (só para o próprio navegador do pedido, pedido aguardando pagamento).
   router.post('/pedido/:id/cartao', limiter(30), sameOrigin, async (req, res) => {
     try {
-      const o = card ? await loadOrder(req, req.params.id) : null;
+      const o = cardProvider === 'stripe' ? await loadOrder(req, req.params.id) : null;
       const pay = o?.pay;
       if (!o || o.status !== 'awaiting_payment' || pay?.provider !== 'stripe' || pay.status !== 'pending' || new Date(pay.expires_at) <= now()) {
         return res.status(404).json({ erro: 'Pagamento com cartão indisponível para este pedido.' });
@@ -813,6 +847,74 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     } catch (error) {
       log('checkout.cartao.sessao', error?.code ?? error?.type ?? 'SEM_CODIGO');
       res.status(502).json({ erro: 'Não foi possível abrir o pagamento agora.' });
+    }
+  });
+
+  /** Dados do Card Payment Brick. Valor, pedido e e-mail nunca vêm do navegador. */
+  function cardForm(body) {
+    const b = body && typeof body === 'object' ? body : {};
+    const token = String(b.token ?? ''), method = String(b.payment_method_id ?? ''), issuer = String(b.issuer_id ?? '');
+    const installments = Number(b.installments);
+    const doc = b.payer?.identification;
+    const type = String(doc?.type ?? '').toUpperCase(), number = String(doc?.number ?? '').replace(/\D/g, '');
+    if (!/^[A-Za-z0-9]{16,64}$/.test(token) || !/^[a-z_]{2,30}$/.test(method) || (issuer && !/^\d{1,12}$/.test(issuer)) ||
+        !Number.isInteger(installments) || installments < 1 || installments > 24) return null;
+    if (!((type === 'CPF' && number.length === 11) || (type === 'CNPJ' && number.length === 14))) return null;
+    const kind = b.payment_type_id === 'debit_card' ? 'debit_card' : 'credit_card';
+    return { token, payment_method_id: method, payment_type_id: kind, issuer_id: issuer || null, installments, payer: { identification: { type, number } } };
+  }
+
+  // Pagamento com cartão (Mercado Pago): recebe o token do Brick e cobra o total gravado do pedido.
+  router.post('/pedido/:id/cartao/pagar', limiter(12), sameOrigin, express.json({ limit: '4kb' }), async (req, res) => {
+    const reply = (status, json) => res.status(status).set('Cache-Control', 'no-store').json(json);
+    try {
+      if (cardProvider !== 'mercadopago') return reply(404, { erro: 'Pagamento com cartão indisponível.' });
+      const form = cardForm(req.body);
+      if (!form) return reply(400, { erro: 'Confira os dados do cartão e o CPF do titular.' });
+      const o = await loadOrder(req, req.params.id);
+      if (!o || o.status !== 'awaiting_payment' || !mpWaiting(o.pay) || o.pay.status !== 'pending' || new Date(o.pay.expires_at) <= now()) {
+        return reply(409, { erro: 'Este pedido não está mais aguardando pagamento com cartão. Atualize a página.' });
+      }
+      const { rows: [b] } = await db.query(
+        'SELECT buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, city, state FROM sports.order_private_details WHERE order_id = $1', [o.id]);
+      const buyer = { name: b?.buyer_name, email: b?.buyer_email, phone: b?.buyer_phone,
+        address: b ? { zipcode: b.postal_code, street: b.street, number: b.street_number, city: b.city, state: b.state } : null };
+      const charge = await inTransaction(db, async (tx) => {
+        // Trava o pedido: dois envios ao mesmo tempo não geram duas cobranças.
+        await tx.query('SELECT id FROM sports.orders WHERE id = $1 FOR UPDATE', [o.id]);
+        const { rows: [pay] } = await tx.query('SELECT id, provider_charge_id, status FROM sports.payments WHERE id = $1 FOR UPDATE', [o.pay.id]);
+        if (pay?.status !== 'pending' || !String(pay.provider_charge_id).startsWith(MP_PLACEHOLDER)) return { status: 'already' };
+        let c;
+        try {
+          c = await card.createPayment({ order: o, items: o.items, buyer, form, idempotencyKey: randomUUID() });
+        } catch (error) {
+          if (!error?.retryable) throw error;
+          // A cobrança pode ter sido feita mesmo sem resposta: procura pelo pedido antes de dizer que falhou.
+          c = (await card.searchByOrder(o.id).catch(() => [])).find((x) => x.method === 'card' && ['paid', 'pending'].includes(x.status));
+          if (!c) throw error;
+        }
+        if (c.orderId !== o.id || c.currency !== 'BRL' || c.amountCents !== o.total_cents) {
+          log('checkout.cartao.divergente', c.chargeId, o.id);
+          return { status: 'mismatch' };
+        }
+        if (c.status === 'paid' || c.status === 'pending') {
+          await tx.query('UPDATE sports.payments SET provider_charge_id = $2 WHERE id = $1', [pay.id, c.chargeId]);
+        }
+        return c;
+      });
+      if (charge.status === 'already') return reply(200, { status: 'processado' });
+      if (charge.status === 'mismatch') return reply(502, { erro: 'Não foi possível confirmar o pagamento. Fale com o atendimento informando o número do pedido.' });
+      if (charge.status === 'paid' || charge.status === 'pending') {
+        await applyVerifiedCharge(charge, `mercadopago:${charge.chargeId}:${charge.providerStatus}`.slice(0, 200));
+        return reply(200, { status: charge.status === 'paid' ? 'aprovado' : 'em_analise' });
+      }
+      log('checkout.cartao.recusado', charge.statusDetail || charge.status, o.id);
+      return reply(402, { status: 'recusado', erro: rejectionMessage(charge.statusDetail) });
+    } catch (error) {
+      log('checkout.cartao.erro', error?.code ?? 'SEM_CODIGO', error?.detail || '', req.params.id);
+      // 400: dados do cartão/token; 401/403 é credencial ou conta (não é culpa do cliente).
+      const invalid = error?.code === 'MP_HTTP_400';
+      reply(invalid ? 400 : 502, { erro: invalid ? 'Confira os dados do cartão e tente de novo.' : 'Não foi possível processar o pagamento agora. Tente de novo em instantes.' });
     }
   });
 
