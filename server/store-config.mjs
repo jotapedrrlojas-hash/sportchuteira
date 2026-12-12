@@ -54,7 +54,9 @@ export const analyticsSource = () => Object.fromEntries(Object.keys(envAnalytics
 /** Cartão (Stripe) ligado: as duas chaves no formato certo e do mesmo modo (mesma regra de server/stripe-checkout.mjs). */
 export const cardPayments = (() => {
   const sk = /^(?:sk|rk)_(test|live)_/.exec(env('STRIPE_SECRET_KEY')), pk = /^pk_(test|live)_/.exec(env('STRIPE_PUBLISHABLE_KEY'));
-  return Boolean(sk && pk && sk[1] === pk[1]);
+  // Mercado Pago (server/mercadopago-card.mjs): chave pública + access token.
+  const mp = /^(APP_USR|TEST)-/.test(env('MERCADOPAGO_PUBLIC_KEY')) && /^(APP_USR|TEST)-/.test(env('MERCADOPAGO_ACCESS_TOKEN'));
+  return Boolean((sk && pk && sk[1] === pk[1]) || mp);
 })();
 /**
  * Bandeiras de cartão exibidas na loja (ícones). Só mostre o que o gateway realmente aceita.

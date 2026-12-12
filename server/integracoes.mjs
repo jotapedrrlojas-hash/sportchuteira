@@ -14,7 +14,7 @@ const item = (id, nome, grupo, estado, detalhe, extra = {}) => ({ id, nome, grup
  * @param o.stripe    resultado de stripeSettings(env) ({ publishableKey, webhookSecret } ou { error })
  * @param o.schemaOk  banco com as migrações do checkout
  */
-export function integrationStatus({ env = process.env, checkout = {}, stripe = {}, schemaOk = true, cpf = null, whatsapp = null } = {}) {
+export function integrationStatus({ env = process.env, checkout = {}, stripe = {}, mercadopago = {}, schemaOk = true, cpf = null, whatsapp = null } = {}) {
   // Mesma ordem de preferência do checkout (server/loja-checkout.mjs): o primeiro é o principal.
   const nomes = { vizzionpay: 'VizzionPay', omegapay: 'OmegaPay (até R$ 200)', paradise: 'Paradise' };
   const gateways = Object.keys(nomes).filter((g) => checkout.gateways?.[g]);
@@ -22,7 +22,12 @@ export function integrationStatus({ env = process.env, checkout = {}, stripe = {
     : !schemaOk ? item('pix', 'Pix', 'Pagamentos', 'atencao', 'Gateway configurado, mas o banco não tem as migrações do checkout (004, 006 e 013).')
     : item('pix', 'Pix', 'Pagamentos', 'ligado', 'Gateway principal: ' + nomes[gateways[0]] + (gateways.length > 1 ? ' (reserva: ' + gateways.slice(1).map((g) => nomes[g]).join(', ') + ')' : '') + '. Confirmação automática pelo aviso (webhook) do gateway.');
   const mode = stripe.publishableKey?.startsWith('pk_live_') ? 'produção' : 'teste';
-  const cartao = checkout.error ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'desligado', 'Depende do checkout Pix estar ligado.')
+  const mpLigado = !checkout.error && mercadopago.publicKey && !mercadopago.error;
+  const cartao = mpLigado
+    ? item('cartao', 'Cartão de crédito (Mercado Pago)', 'Pagamentos', mercadopago.webhookSecret ? 'ligado' : 'atencao',
+      mercadopago.webhookSecret ? 'Ligado, com confirmação automática (webhook assinado).'
+        : 'Ligado, sem MERCADOPAGO_WEBHOOK_SECRET: os avisos são aceitos sem assinatura (o pagamento é sempre relido na API do Mercado Pago).')
+    : checkout.error ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'desligado', 'Depende do checkout Pix estar ligado.')
     : stripe.error ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'desligado', 'Desligado: ' + stripe.error + '.')
     : !stripe.webhookSecret ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'atencao', `Ligado em modo ${mode}, sem STRIPE_WEBHOOK_SECRET: o pagamento só é confirmado quando o cliente abre a página do pedido.`, { modo: mode })
     : item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'ligado', `Ligado em modo ${mode}, com confirmação automática (webhook).`, { modo: mode });

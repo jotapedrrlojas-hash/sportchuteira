@@ -20,6 +20,8 @@ export function pixIdempotencyKey(attemptId) {
 }
 
 const decision = (action, reason, changes = {}) => ({ action, reason, ...changes });
+// Formas aceitas por provedor (o pagamento local já está amarrado ao id da cobrança daquele provedor).
+const METHODS = { stripe: ['card'], mercadopago: ['card', 'pix'] };
 
 /**
  * @param {{payment:object, order:object, charge:object, eventId:string,
@@ -47,8 +49,8 @@ export function decideVerifiedPixEvent({ payment, order, charge, eventId, previo
   }
   if (charge?.provider !== payment.provider || charge?.chargeId !== payment.providerChargeId ||
       charge?.merchantId !== payment.merchantId || charge?.orderId !== order.id ||
-      // Pix nos gateways Pix; cartão só pela Stripe (mesmas regras de valor, moeda e prazo).
-      charge?.method !== (payment.provider === 'stripe' ? 'card' : 'pix')) {
+      // Pix nos gateways Pix; cartão pela Stripe e pelo Mercado Pago (mesmas regras de valor, moeda e prazo).
+      !(METHODS[payment.provider] ?? ['pix']).includes(charge?.method)) {
     return decision('reject', 'charge-identity-mismatch');
   }
   if (payment.currency !== 'BRL' || charge.currency !== 'BRL') return decision('reject', 'currency-mismatch');
