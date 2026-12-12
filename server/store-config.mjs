@@ -66,7 +66,10 @@ export const cardPayments = (() => {
 const CARD_BRAND_KEYS = ['visa', 'mastercard', 'elo', 'amex', 'hipercard', 'diners', 'discover', 'hiper'];
 export const cardBrands = !cardPayments ? [] : (() => {
   const list = env('BANDEIRAS_CARTAO').toLowerCase().split(',').map((x) => x.trim()).filter((x) => CARD_BRAND_KEYS.includes(x));
-  return list.length ? [...new Set(list)] : ['visa', 'mastercard'];
+  if (list.length) return [...new Set(list)];
+  // Mercado Pago (conta da loja, consultado em 12/12/2026): crédito Visa, Mastercard, Elo e American Express.
+  const mp = /^(APP_USR|TEST)-/.test(env('MERCADOPAGO_PUBLIC_KEY')) && /^(APP_USR|TEST)-/.test(env('MERCADOPAGO_ACCESS_TOKEN'));
+  return mp ? ['visa', 'mastercard', 'elo', 'amex'] : ['visa', 'mastercard'];
 })();
 /** Formas de pagamento em texto corrido. */
 export const payMethodsText = cardPayments ? 'Pix ou cartão de crédito' : 'Pix';

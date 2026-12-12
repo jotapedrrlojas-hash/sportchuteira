@@ -22,7 +22,8 @@ import { createParadiseClient } from './paradise.mjs';
 import { createOmegaPayClient } from './omegapay.mjs';
 import { createVizzionPayClient } from './vizzionpay.mjs';
 import { encryptCpf } from './cpf-cripto.mjs';
-import { MP_PLACEHOLDER, rejectionMessage } from './mercadopago-card.mjs';
+import { MP_PLACEHOLDER, rejectionMessage, mercadoPagoSettings } from './mercadopago-card.mjs';
+import { installmentText } from './parcelas.mjs';
 
 class CheckoutPixError extends Error {
   constructor(code) { super('Pix: ' + code); this.code = code; }
@@ -78,8 +79,11 @@ export function checkoutSettings(env = process.env, { fetchImpl } = {}) {
     if (!client) return { error: 'chaves de ' + name + ' inválidas' };
     gateways[name] = { client, webhookToken: env[tokenKey] };
   }
-  if (!Object.keys(gateways).length) return { error: 'faltam as variáveis de um gateway (VIZZIONPAY_*, PARADISE_* ou OMEGAPAY_*)' };
-  return { gateways, origin: origin.origin };
+  // Pix pelo Mercado Pago (PIX_MERCADOPAGO: principal | reserva | desligado; padrão principal quando as chaves existem).
+  const pixMercadoPago = ['principal', 'reserva', 'desligado'].includes(env.PIX_MERCADOPAGO) ? env.PIX_MERCADOPAGO : 'principal';
+  const mpPix = pixMercadoPago !== 'desligado' && !mercadoPagoSettings(env).error;
+  if (!Object.keys(gateways).length && !mpPix) return { error: 'faltam as variáveis de um gateway (VIZZIONPAY_*, PARADISE_*, OMEGAPAY_* ou MERCADOPAGO_*)' };
+  return { gateways, origin: origin.origin, pixMercadoPago };
 }
 
 /** Confere se o banco tem o que o checkout precisa (migrações 004, 006 e 013). */
@@ -178,7 +182,7 @@ const carrierNote = `<div class="carrier-note">${correiosMark}<p><strong>Frete g
  * @param o.webhookToken (compatibilidade) token do webhook da Paradise
  * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
  */
-export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null, cpfKey = null, onPaid = null }) {
+export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null, cpfKey = null, onPaid = null, installments = null, pixMercadoPago = 'principal' }) {
   // Campanhas de brinde/desconto (migração 020). Sem ela, nenhum benefício e o fluxo é o mesmo de antes.
   const promo = merch ?? merchRepository(db, { log });
   const recordAttribution = attributionRecorder(db, { log });
@@ -191,8 +195,13 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   if (card) gw[cardProvider] = { provider: cardProvider, client: card };
   const CARD_PROVIDERS = new Set(['stripe', 'mercadopago']);
   const mpWaiting = (pay) => pay?.provider === 'mercadopago' && String(pay.provider_charge_id).startsWith(MP_PLACEHOLDER);
-  /** Ordem de preferência do Pix: VizzionPay (principal), OmegaPay (até o limite dela) e Paradise. */
-  const PIX_ORDER = ['vizzionpay', 'omegapay', 'paradise'];
+  /**
+   * Ordem de preferência do Pix: VizzionPay, OmegaPay (até o limite dela) e Paradise. Com o Mercado Pago ligado,
+   * ele entra como principal (padrão) ou como reserva, conforme PIX_MERCADOPAGO; "desligado" mantém só os outros.
+   */
+  const mpPix = cardProvider === 'mercadopago' && typeof card.createPix === 'function' && pixMercadoPago !== 'desligado';
+  const PIX_ORDER = !mpPix ? ['vizzionpay', 'omegapay', 'paradise']
+    : pixMercadoPago === 'reserva' ? ['vizzionpay', 'omegapay', 'paradise', 'mercadopago'] : ['mercadopago', 'vizzionpay', 'omegapay', 'paradise'];
   const limitOf = (g) => g.client.maxCents ?? Number.POSITIVE_INFINITY;
   /** Primeiro gateway configurado que aceita o valor. null = nenhum gateway aceita este valor. */
   const gatewayFor = (totalCents) => PIX_ORDER.map((p) => gw[p]).find((g) => g && totalCents <= limitOf(g)) ?? null;
@@ -544,7 +553,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         (card
           ? '<fieldset class="pay-choice"><legend><span class="step-n">4</span>Pagamento</legend>' +
             `<label class="check pay-option"><input type="radio" name="pagamento" value="pix"${buyer.pagamento !== 'cartao' ? ' checked' : ''} required>${icon('pix')}<span><strong>Pix</strong><br><small class="muted">O QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.</small></span></label>` +
-            `<label class="check pay-option"><input type="radio" name="pagamento" value="cartao"${buyer.pagamento === 'cartao' ? ' checked' : ''}>${icon('lock')}<span><strong>Cartão de crédito</strong><br><small class="muted">Na próxima tela, em ambiente seguro ${cardProvider === 'mercadopago' ? 'do Mercado Pago, à vista ou parcelado conforme o seu cartão' : 'da Stripe. O valor é o total do pedido'}.</small></span></label></fieldset>`
+            `<label class="check pay-option"><input type="radio" name="pagamento" value="cartao"${buyer.pagamento === 'cartao' ? ' checked' : ''}>${icon('lock')}<span><strong>Cartão de crédito</strong><br><small class="muted">Na próxima tela, em ambiente seguro ${cardProvider === 'mercadopago' ? `do Mercado Pago. À vista ou em até ${installments?.max ?? 12}x` : 'da Stripe. O valor é o total do pedido'}.</small></span></label></fieldset>`
           : `<fieldset><legend><span class="step-n">4</span>Pagamento</legend><div class="pay-option">${icon('pix')}<p><strong>Pix</strong><br><small class="muted">O QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.</small></p></div></fieldset>`) +
         `<label class="check"><input type="checkbox" name="aceite"${buyer.aceite ? ' checked' : ''} required><span>Li e aceito os <a href="/termos" target="_blank">Termos de Uso</a> e a <a href="/trocas-e-devolucoes" target="_blank">Política de Trocas</a>.</span></label>` +
         '<p class="muted">Seus dados são usados para entrega, emissão da cobrança e atendimento, conforme a <a href="/privacidade" target="_blank">Política de Privacidade</a>.</p>' +
@@ -792,9 +801,16 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       } else if (pending && mpWaiting(o.pay) && cardProvider === 'mercadopago') {
         // Card Payment Brick do Mercado Pago: os campos do cartão são iframes do Mercado Pago; a loja recebe só o token.
         const { rows: [b] } = await db.query('SELECT buyer_email FROM sports.order_private_details WHERE order_id = $1', [o.id]);
+        const max = installments?.max ?? 12;
+        const q = installments ? await installments.quote(o.total_cents, { waitMs: 1500 }) : null;
+        const parcela = installmentText(q, brl);
         main = '<div class="pix-box card-box"><h2>Pagamento com cartão</h2>' +
           `<p class="card-total"><span>Total do pedido</span><strong>${esc(brl(o.total_cents))}</strong></p>` +
-          `<div id="mp-card" data-mp-key="${esc(card.publicKey)}" data-amount="${esc((o.total_cents / 100).toFixed(2))}" data-email="${esc(b?.buyer_email ?? '')}" data-endpoint="/pedido/${esc(o.id)}/cartao/pagar"></div>` +
+          // Parcelas: o Brick só mostra a escolha depois do número do cartão e do CPF; avisamos antes.
+          `<p class="card-installments">${icon('card', 16)} <span>À vista ou em até <b>${esc(parcela || max + 'x')}</b>` +
+          (q?.last && !q.last.interestFree && q.last.n > 1 ? ` (total ${esc(brl(q.last.totalCents))}, com juros do cartão)` : '') +
+          '. Escolha as parcelas logo abaixo, depois de digitar o número do cartão e o CPF.</span></p>' +
+          `<div id="mp-card" data-max="${esc(String(max))}" data-mp-key="${esc(card.publicKey)}" data-amount="${esc((o.total_cents / 100).toFixed(2))}" data-email="${esc(b?.buyer_email ?? '')}" data-endpoint="/pedido/${esc(o.id)}/cartao/pagar"></div>` +
           '<p class="notice notice--error" data-mp-erro role="alert" hidden></p>' +
           `<p class="card-secure">${icon('lock', 14)} Pagamento criptografado e processado pelo Mercado Pago; os dados do cartão não passam pela loja. Válido até ${esc(new Date(o.pay.expires_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}.</p>` +
           '<script src="https://sdk.mercadopago.com/js/v2"></script><script src="/assets/mercadopago-card.js"></script></div>';

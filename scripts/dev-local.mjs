@@ -27,6 +27,7 @@ import { createRastrocodePainel } from '../server/rastrocode-painel.mjs';
 import { cpfKey } from '../server/cpf-cripto.mjs';
 import { createPainelRoutes } from '../server/painel-api.mjs';
 import { mercadoPagoSettings, createMercadoPagoCardClient } from '../server/mercadopago-card.mjs';
+import { createInstallments, maxInstallments } from '../server/parcelas.mjs';
 
 const root = new URL('../', import.meta.url);
 const PORT = Number(process.env.PORT) || 3030;
@@ -236,10 +237,11 @@ let loja;
 // Cartão Mercado Pago com credenciais de TESTE (node --env-file-if-exists=.env scripts/dev-local.mjs). Sem as chaves, sem cartão.
 const mpLocal = mercadoPagoSettings({ ...process.env, APP_ORIGIN: ORIGIN });
 const cardLocal = mpLocal.error ? null : createMercadoPagoCardClient(mpLocal);
-if (cardLocal) console.log('Cartão de teste: Mercado Pago (credenciais do .env).');
+if (cardLocal) console.log('Cartão e Pix de teste: Mercado Pago (credenciais do .env).');
 app.use(createStorefront({
   db, productMediaBaseUrl: 'https://fotos.local.invalid/produtos/', videoBaseUrl: ORIGIN + '/local-media/',
-  checkout: ({ render, thumb, proof }) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, render, thumb, proof, cpfKey: chaveCpfLocal, card: cardLocal })),
+  checkout: ({ render, thumb, proof }) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, render, thumb, proof, cpfKey: chaveCpfLocal, card: cardLocal,
+    installments: cardLocal ? createInstallments({ publicKey: mpLocal.publicKey, max: maxInstallments() }) : null })),
 }));
 
 // Status das integrações (tela Integrações do painel): ambiente local, sem gateway nem chaves.

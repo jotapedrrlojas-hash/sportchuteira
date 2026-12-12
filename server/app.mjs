@@ -10,6 +10,7 @@ import { createOmegaPayWebhook } from './omegapay.mjs';
 import { createVizzionPayWebhook } from './vizzionpay.mjs';
 import { stripeSettings, createStripeCardClient, createStripeWebhook } from './stripe-checkout.mjs';
 import { mercadoPagoSettings, createMercadoPagoCardClient, createMercadoPagoWebhook } from './mercadopago-card.mjs';
+import { createInstallments, maxInstallments } from './parcelas.mjs';
 import { integrationStatus, reportIntegrations } from './integracoes.mjs';
 import { createRastrocodeClient } from './rastrocode.mjs';
 import { createRastrocodePainel } from './rastrocode-painel.mjs';
@@ -112,14 +113,15 @@ export async function createServerApp(env = process.env) {
     else if (!stripe.webhookSecret) console.error('Stripe sem STRIPE_WEBHOOK_SECRET: pagamentos só serão confirmados quando o cliente abrir a página do pedido.');
     else app.use(createStripeWebhook({ stripe: stripe.stripe, secret: stripe.webhookSecret, client: card,
       onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId) }));
-    checkout = ({ render, thumb, proof }) => (loja = createLojaCheckout({ db, ...settings, render, thumb, proof, card, cpfKey, onPaid: avisoPago }));
+    checkout = ({ render, thumb, proof }) => (loja = createLojaCheckout({ db, ...settings, render, thumb, proof, card, cpfKey, onPaid: avisoPago,
+      installments: mp.error ? null : createInstallments({ publicKey: mp.publicKey, max: maxInstallments(env) }) }));
     const hooks = { vizzionpay: createVizzionPayWebhook, paradise: createParadiseWebhook, omegapay: createOmegaPayWebhook };
     for (const [name, g] of Object.entries(settings.gateways)) {
       app.use(hooks[name]({ client: g.client, token: g.webhookToken,
         onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId),
         log: (event, data) => console.log(event, JSON.stringify(data)) }));
     }
-    console.log('Checkout Pix ligado:', Object.keys(settings.gateways).join(' + '));
+    console.log('Checkout Pix ligado:', [...(!mp.error && settings.pixMercadoPago !== 'desligado' ? ['mercadopago (' + settings.pixMercadoPago + ')'] : []), ...Object.keys(settings.gateways)].join(' + '));
   }
   // Status das integrações para o painel (só ligado/desligado e IDs públicos; nenhuma credencial).
   reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), mercadopago: settings.error ? {} : mercadoPagoSettings(env), schemaOk, cpf: chaveCpf, whatsapp: whats }))
