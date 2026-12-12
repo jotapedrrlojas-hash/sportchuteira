@@ -34,6 +34,8 @@ export function mercadoPagoSettings(env) {
 
 const toCents = (s) => (typeof s === 'string' && /^\d{1,9}\.\d{2}$/.test(s) ? Number(s.replace('.', '')) : NaN);
 const toAmount = (cents) => (cents / 100).toFixed(2);
+/** Validade do Pix em duração ISO 8601 (PT30M, PT2H, P3D). */
+const isoDuration = (min) => (min % 1440 === 0 ? `P${min / 1440}D` : min % 60 === 0 ? `PT${min / 60}H` : `PT${min}M`);
 const ORDER_ID = /^ORD[A-Z0-9]{8,60}$/;
 // Situação da order (Checkout API via Orders). processed = pago; failed = recusado.
 const STATUS = { processed: 'paid', created: 'pending', processing: 'pending', action_required: 'pending',
@@ -171,9 +173,10 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
      * Resposta perdida: reenvia uma vez com a MESMA chave de idempotência (o Mercado Pago devolve a mesma order).
      */
     async createPix({ amountCents, reference, description, customer = {}, expiresInMinutes = 30 }) {
+      if (!Number.isSafeInteger(expiresInMinutes) || expiresInMinutes < 30 || expiresInMinutes > 30 * 1440) throw Object.assign(new Error('validade inválida'), { code: 'MP_PIX_EXPIRY' });
       if (!Number.isSafeInteger(amountCents) || amountCents < 1) throw Object.assign(new Error('valor inválido'), { code: 'MP_PIX_AMOUNT' });
-      const [first, ...rest] = String(customer.name ?? '').trim().split(/s+/);
-      const cpf = String(customer.document ?? '').replace(/D/g, '');
+      const [first, ...rest] = String(customer.name ?? '').trim().split(/\s+/);
+      const cpf = String(customer.document ?? '').replace(/\D/g, '');
       const amount = toAmount(amountCents);
       const body = {
         type: 'online', processing_mode: 'automatic', total_amount: amount, external_reference: reference,
@@ -181,7 +184,7 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
         payer: { email: customer.email,
           ...(first ? { first_name: first.slice(0, 60), ...(rest.length ? { last_name: rest.join(' ').slice(0, 60) } : {}) } : {}),
           ...(cpf.length === 11 || cpf.length === 14 ? { identification: { type: cpf.length === 11 ? 'CPF' : 'CNPJ', number: cpf } } : {}) },
-        transactions: { payments: [{ amount, payment_method: { id: 'pix', type: 'bank_transfer' }, expiration_time: `PT${expiresInMinutes}M` }] },
+        transactions: { payments: [{ amount, payment_method: { id: 'pix', type: 'bank_transfer' }, expiration_time: isoDuration(expiresInMinutes) }] },
       };
       const idempotencyKey = randomUUID();
       let json;

@@ -11,6 +11,7 @@ import { createVizzionPayWebhook } from './vizzionpay.mjs';
 import { stripeSettings, createStripeCardClient, createStripeWebhook } from './stripe-checkout.mjs';
 import { mercadoPagoSettings, createMercadoPagoCardClient, createMercadoPagoWebhook } from './mercadopago-card.mjs';
 import { createInstallments, maxInstallments } from './parcelas.mjs';
+import { createPixAvulsoPainel, aplicarPixAvulso, PREFIXO_AVULSO } from './pix-avulso-painel.mjs';
 import { integrationStatus, reportIntegrations } from './integracoes.mjs';
 import { createRastrocodeClient } from './rastrocode.mjs';
 import { createRastrocodePainel } from './rastrocode-painel.mjs';
@@ -106,7 +107,9 @@ export async function createServerApp(env = process.env) {
     if (!mp.error) {
       card = createMercadoPagoCardClient(mp);
       if (!mp.webhookSecret) console.error('Mercado Pago sem MERCADOPAGO_WEBHOOK_SECRET: avisos aceitos sem assinatura (o pagamento é sempre relido na API).');
-      app.use(createMercadoPagoWebhook({ client: card, secret: mp.webhookSecret, onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId) }));
+      // Mesmo webhook para pedidos da loja e Pix avulso do painel (referência "avulso-…").
+      app.use(createMercadoPagoWebhook({ client: card, secret: mp.webhookSecret, onVerifiedCharge: (charge, eventId) =>
+        String(charge.orderId).startsWith(PREFIXO_AVULSO) ? aplicarPixAvulso(db, charge, { log: console.error }) : loja.applyVerifiedCharge(charge, eventId) }));
       console.log('Cartão ligado: Mercado Pago');
     } else if (env.MERCADOPAGO_PUBLIC_KEY || env.MERCADOPAGO_ACCESS_TOKEN) console.error('Cartão (Mercado Pago) desligado:', mp.error);
     if (mp.error && stripe.error) console.error('Cartão (Stripe) desligado:', stripe.error);
@@ -140,6 +143,17 @@ export async function createServerApp(env = process.env) {
       return data?.user?.id ?? null;
     },
     log: (event, data) => console.log(event, JSON.stringify(data)),
+  }));
+  // Pix avulso no painel (Vendas → Gerar Pix): só com as chaves do Mercado Pago; migração 038.
+  const mpPainel = mercadoPagoSettings(env);
+  app.use(createPixAvulsoPainel({
+    db, client: mpPainel.error ? null : createMercadoPagoCardClient(mpPainel), allowedOrigins: [APP_ORIGIN, ...panelOrigins],
+    verifyToken: async (token) => {
+      const { data, error } = await auth.getUser(token);
+      if (error) { if ([400, 401, 403].includes(error.status)) return null; throw new Error('Serviço de autenticação indisponível.'); }
+      return data?.user?.id ?? null;
+    },
+    log: (...a) => console.error(...a),
   }));
   // TikTok Ads (migração 031): métricas reais por campanha, buscadas com o token guardado só na Vercel.
   const tiktokAds = tiktokAdsConfig(env);
