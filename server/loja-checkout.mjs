@@ -30,7 +30,7 @@ class CheckoutPixError extends Error {
 }
 import { esc, brl, icon } from './store-markup.mjs';
 import { paymentBadges } from './pagamento-icones.mjs';
-import { shippingOptions } from './store-config.mjs';
+import { shippingOptions, whatsappLink } from './store-config.mjs';
 import { attributionRecorder } from './atribuicao.mjs';
 import { merchRepository, noBenefits } from './catalogo-comercial.mjs';
 import { savedCoupon, saveCoupon, forgetCoupon } from './cupom-salvo.mjs';
@@ -762,6 +762,87 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     return { ...o, items, pay, campaigns };
   }
 
+  /**
+   * Pós-venda: dados reais do pedido pago para a página de acompanhamento (histórico, envio, rastreio, endereço e fotos).
+   * Só é chamado para o navegador dono do pedido (loadOrder confere o cookie do checkout).
+   */
+  async function afterSale(o) {
+    const [history, shipment, events, buyer, products] = await Promise.all([
+      db.query('SELECT status, min(created_at) AS at FROM sports.order_history WHERE order_id = $1 GROUP BY status', [o.id]).then((r) => r.rows),
+      db.query('SELECT carrier, service_label, tracking_code, shipped_at, estimated_business_days FROM sports.shipments WHERE order_id = $1', [o.id]).then((r) => r.rows[0] ?? null),
+      db.query('SELECT description, occurred_at FROM sports.tracking_events WHERE order_id = $1 ORDER BY occurred_at DESC LIMIT 3', [o.id]).then((r) => r.rows),
+      db.query('SELECT buyer_name, street, street_number, complement, neighborhood, city, state, postal_code FROM sports.order_private_details WHERE order_id = $1', [o.id]).then((r) => r.rows[0] ?? null),
+      db.query(`SELECT DISTINCT ON (p.id) p.slug, p.name, (SELECT im.storage_key FROM sports.product_images im WHERE im.product_id = p.id ORDER BY im.position LIMIT 1) AS storage_key
+         FROM sports.order_items i JOIN sports.variants v ON v.id = i.variant_id JOIN sports.products p ON p.id = v.product_id
+         WHERE i.order_id = $1 AND i.unit_price_cents > 0 ORDER BY p.id`, [o.id]).then((r) => r.rows),
+    ]);
+    return { at: Object.fromEntries(history.map((h) => [h.status, h.at])), shipment, events, buyer, products };
+  }
+
+  const dayMonth = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
+  const addBusinessDays = (from, n) => {
+    const d = new Date(from);
+    for (let left = n; left > 0;) { d.setUTCDate(d.getUTCDate() + 1); if (![0, 6].includes(d.getUTCDay())) left--; }
+    return d;
+  };
+
+  /** Página de pós-venda (pedido pago): confirmação, etapas reais, entrega, rastreio, ajuda e próximos passos. */
+  function afterSaleView(o, a) {
+    const ship = optionByCents(o.shipping_cents);
+    const viaCard = CARD_PROVIDERS.has(o.pay?.provider) && !o.pay?.pix_code;
+    const paidAt = a.at.confirmed ?? o.pay?.created_at ?? now();
+    const sent = ['shipped', 'in_transit', 'delivered'].includes(o.status);
+    const delivered = o.status === 'delivered';
+    // Etapas: só as datas gravadas no histórico do pedido; nada é estimado como se já tivesse acontecido.
+    const stages = [
+      ['Pagamento confirmado', 'check', true, paidAt],
+      ['Em separação', 'box', o.status !== 'confirmed', a.at.preparing],
+      ['Enviado', 'truck', sent, a.at.shipped ?? a.shipment?.shipped_at ?? a.at.in_transit],
+      ['Entregue', 'medal', delivered, a.at.delivered],
+    ];
+    const current = stages.findLastIndex((st) => st[2]);
+    const timeline = '<ol class="after-steps" aria-label="Andamento do pedido">' + stages.map(([label, ic, done, at], i) =>
+      `<li class="${done ? 'is-done' : ''}${i === current ? ' is-current' : ''}"${i === current ? ' aria-current="step"' : ''}><span class="after-dot">${icon(ic, 18)}</span>` +
+      `<span class="after-label">${esc(label)}${done && at ? `<small>${esc(dayMonth(at))}</small>` : ''}</span></li>`).join('') + '</ol>';
+    // Previsão: com o envio registrado, prazo da transportadora em dias úteis; antes disso, o prazo do frete escolhido.
+    const eta = a.shipment?.shipped_at && a.shipment.estimated_business_days ? addBusinessDays(a.shipment.shipped_at, a.shipment.estimated_business_days)
+      : ship ? new Date(new Date(paidAt).getTime() + ship.days * 86_400_000) : null;
+    const b = a.buyer;
+    const address = b ? `${esc(b.street)}, ${esc(b.street_number)}${b.complement ? ' · ' + esc(b.complement) : ''}<br>${esc(b.neighborhood)} · ${esc(b.city)}/${esc(b.state)} · CEP ${esc(b.postal_code.replace(/^(\d{5})(\d{3})$/, '$1-$2'))}` : '';
+    const firstName = String(b?.buyer_name ?? '').trim().split(/\s+/)[0] ?? '';
+    const tracking = a.shipment?.tracking_code
+      ? `<div class="after-card"><h2>${icon('truck', 20)} Rastreio</h2><p class="after-code"><span>${esc(a.shipment.carrier)}${a.shipment.service_label ? ' · ' + esc(a.shipment.service_label) : ''}</span><b>${esc(a.shipment.tracking_code)}</b></p>` +
+        (a.events.length ? '<ul class="after-events">' + a.events.map((e) => `<li><time datetime="${esc(new Date(e.occurred_at).toISOString())}">${esc(new Date(e.occurred_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}</time> ${esc(e.description)}</li>`).join('') + '</ul>' : '') +
+        '<p><a class="link-button" href="/rastrear-pedido">Ver o rastreio completo</a></p></div>'
+      : `<div class="after-card"><h2>${icon('truck', 20)} Rastreio</h2><p>Assim que o pedido for postado, o código de rastreio aparece aqui nesta página e em <a href="/rastrear-pedido">Rastrear pedido</a>.</p></div>`;
+    const wa = whatsappLink(`Olá! Fiz o pedido nº ${o.order_number} no site da SportsChuteiras e tenho uma dúvida.`);
+    const waPhoto = whatsappLink(`Olá! Recebi meu pedido nº ${o.order_number} da SportsChuteiras. Segue a foto com a chuteira!`);
+    const review = delivered && a.products.length
+      ? `<div class="after-card after-card--review"><h2>${icon('star', 20)} Como foi a sua chuteira?</h2><p>Sua avaliação ajuda outros jogadores a escolher a numeração e o modelo. Com o nº do pedido e o e-mail da compra, ela recebe o selo de compra verificada.</p><ul class="after-products">` +
+        a.products.map((p) => `<li><span class="cart-thumb" aria-hidden="true">${thumb({ storage_key: p.storage_key, alt_text: '' })}</span><span>${esc(p.name)}</span><a class="button button--ghost" href="/produto/${esc(p.slug)}?pedido=${esc(o.order_number)}#avaliacoes">Avaliar</a></li>`).join('') + '</ul></div>'
+      : '';
+    return {
+      title: delivered ? 'Pedido entregue!' : sent ? 'Seu pedido está a caminho!' : (firstName ? `Obrigado pela compra, ${firstName}!` : 'Obrigado pela compra!'),
+      body:
+        `<div class="after-hero"><span class="after-badge">${icon('check', 28)}</span><div><h2>${delivered ? 'Entregue' : 'Pagamento confirmado'}</h2>` +
+        `<p>${viaCard ? 'Pagamento com cartão aprovado.' : 'Recebemos seu Pix.'} ${delivered ? 'Bom jogo com a chuteira nova!' : sent ? 'Seu pedido já saiu para entrega.' : 'Agora separamos e enviamos seu pedido.'}</p>` +
+        `<p class="after-meta"><span>Pedido <b>nº ${esc(o.order_number)}</b></span><span>Total <b>${esc(brl(o.total_cents))}</b></span><span>${viaCard ? icon('card', 14) + ' Cartão' : icon('pix', 14) + ' Pix'}</span></p></div></div>` +
+        timeline +
+        '<div class="after-grid">' +
+        `<div class="after-card"><h2>${icon('clock', 20)} Entrega</h2>` +
+        (delivered ? `<p>Entregue${a.at.delivered ? ' em <b>' + esc(dayMonth(a.at.delivered)) + '</b>' : ''}.</p>`
+          : eta ? `<p class="after-eta">Previsão: <b>até ${esc(dayMonth(eta))}</b></p><p class="muted">${esc(a.shipment?.shipped_at ? 'Prazo da transportadora a partir da postagem.' : (ship?.name ?? 'Frete') + ': até ' + ship.days + ' dias após a confirmação do pagamento.')}</p>` : '') +
+        (address ? `<p class="after-address">${address}</p>` : '') + '<p><a href="/entrega">Prazos e envio</a></p></div>' +
+        tracking + '</div>' +
+        review +
+        `<div class="after-card after-card--help"><h2>${icon('chat', 20)} Precisa de ajuda?</h2><ul class="after-links">` +
+        (wa ? `<li><a class="button button--primary" href="${esc(wa)}" target="_blank" rel="noopener">${icon('whatsapp', 18)} Falar no WhatsApp</a></li>` : '') +
+        `<li><a href="/trocas-e-devolucoes">${icon('swap', 16)} Trocas de numeração e devoluções</a></li><li><a href="/rastrear-pedido">${icon('truck', 16)} Rastrear pedido</a></li></ul>` +
+        (delivered && waPhoto ? `<p class="muted">Mande uma foto com a chuteira pelo <a href="${esc(waPhoto)}" target="_blank" rel="noopener">WhatsApp</a>: com a sua autorização, ela pode aparecer em <a href="/clientes">Clientes que receberam</a>.</p>` : '') + '</div>' +
+        `<p class="after-continue"><a class="button button--ghost" href="/catalogo">Continuar comprando</a></p>`,
+    };
+  }
+
   router.get('/pedido/:id', limiter(60), async (req, res, next) => {
     try {
       let o = await loadOrder(req, req.params.id);
@@ -787,9 +868,10 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         (couponCents > 0 ? `<div class="discount"><dt>Desconto do cupom</dt><dd>− ${esc(brl(couponCents))}</dd></div>` : '') +
         `<div><dt>${esc(optionByCents(o.shipping_cents)?.name ?? 'Frete')}</dt><dd>${esc(price(o.shipping_cents))}</dd></div><div class="total"><dt>Total</dt><dd>${esc(brl(o.total_cents))}</dd></div></dl>`;
       let main;
+      let after = null;
       if (paid) {
-        main = `<div class="pix-box pix-box--ok"><h2>Pagamento confirmado ✓</h2><p>${CARD_PROVIDERS.has(o.pay.provider) && !o.pay.pix_code ? 'Pagamento com cartão aprovado.' : 'Recebemos seu Pix.'} Agora separamos e enviamos seu pedido.</p>` +
-          (optionByCents(o.shipping_cents) ? `<p>${esc(optionByCents(o.shipping_cents).name)}: entrega em até ${optionByCents(o.shipping_cents).days} dias após a confirmação do pagamento.</p>` : '') + '<p>Veja <a href="/entrega">Entrega e envio</a>. Acompanhe pelo <a href="/rastrear-pedido">rastreio</a> quando o envio for registrado.</p></div>';
+        after = afterSaleView(o, await afterSale(o));
+        main = after.body;
       } else if (pending && o.pay.provider === 'stripe' && card) {
         // Formulário da Stripe (iframe): o cartão não passa pela loja. A sessão já tem o total deste pedido.
         main = '<div class="pix-box card-box"><h2>Pagamento</h2>' +
@@ -842,8 +924,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         title: `Pedido ${o.order_number}`, description: 'Acompanhe o pagamento do seu pedido.',
         analyticsEvent: paid ? { name: 'purchase', payload: { transaction_id: o.order_number, currency: 'BRL', value: o.total_cents / 100 } } : null,
         minimal: true, robots: 'noindex',
-        body: `<section class="wrap block checkout-page checkout-page--min">${steps(paid ? 5 : 3)}<p class="kicker">Pedido nº ${esc(o.order_number)}</p><h1 class="page-title">${paid ? 'Obrigado pela compra!' : 'Falta pouco'}</h1>` +
-          `<div class="checkout-grid"><div>${main}</div><aside class="checkout-summary"><h2>Itens</h2>${lines}</aside></div>` +
+        body: `<section class="wrap block checkout-page checkout-page--min">${steps(paid ? 5 : 3)}<p class="kicker">Pedido nº ${esc(o.order_number)}</p><h1 class="page-title">${esc(after?.title ?? 'Falta pouco')}</h1>` +
+          `<div class="checkout-grid${paid ? ' checkout-grid--after' : ''}"><div>${main}</div><aside class="checkout-summary"><h2>Itens</h2>${lines}</aside></div>` +
           '<p class="muted">Guarde o número do pedido. Esta página fica disponível neste navegador.</p></section>',
       });
     } catch (error) { next(error); }

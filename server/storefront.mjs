@@ -471,14 +471,14 @@ function reviewsBlock(p, reviews, ui) {
   };
   const sortLink = (key, label) => `<a href="${esc(rhref({ avaliacoes: key }))}"${rf.avaliacoes === key ? ' aria-current="true"' : ''}>${label}</a>`;
   const date = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
-  const form = '<details class="review-form"' + (ui.reviewErrors?.length ? ' open' : '') + `><summary class="button button--ghost">${icon('star', 18)} Escrever uma avaliação</summary>` +
+  const form = '<details class="review-form"' + (ui.reviewErrors?.length || ui.reviewPedido ? ' open' : '') + `><summary class="button button--ghost">${icon('star', 18)} Escrever uma avaliação</summary>` +
     `<form method="post" action="${route(p.slug)}/avaliar" class="stack-form">` +
     (ui.reviewErrors?.length ? `<div class="notice notice--error" role="alert"><ul>${ui.reviewErrors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>` : '') +
     '<fieldset class="rate-input"><legend>Sua nota</legend>' + [5, 4, 3, 2, 1].map((n) => `<input type="radio" id="nota-${n}" name="nota" value="${n}" required${Number(ui.reviewDraft?.nota) === n ? ' checked' : ''}><label for="nota-${n}" title="${n} de 5">${icon('star', 26)}<span class="sr-only">${n} ${n === 1 ? 'estrela' : 'estrelas'}</span></label>`).join('') + '</fieldset>' +
     `<label>Como seu nome deve aparecer<input name="nome" maxlength="60" required placeholder="Ex.: Rafael S." value="${esc(ui.reviewDraft?.nome ?? '')}"></label>` +
     `<label>Título (opcional)<input name="titulo" maxlength="120" value="${esc(ui.reviewDraft?.titulo ?? '')}"></label>` +
     `<label>Sua avaliação<textarea name="comentario" rows="4" minlength="10" maxlength="2000" required placeholder="Conforto, numeração, aderência no piso…">${esc(ui.reviewDraft?.comentario ?? '')}</textarea></label>` +
-    '<div class="two"><label>Número do pedido (opcional)<input name="pedido" inputmode="numeric" maxlength="12"></label><label>E-mail da compra (opcional)<input name="email" type="email" maxlength="160"></label></div>' +
+    '<div class="two"><label>Número do pedido (opcional)<input name="pedido" inputmode="numeric" maxlength="12" value="' + esc(ui.reviewDraft?.pedido ?? ui.reviewPedido ?? '') + '"></label><label>E-mail da compra (opcional)<input name="email" type="email" maxlength="160"></label></div>' +
     '<p class="muted">Com o número do pedido e o e-mail da compra, conferimos o pedido e a avaliação recebe o selo de compra verificada. Esses dados não são publicados.</p>' +
     '<label class="check"><input type="checkbox" name="aceite" required><span>Autorizo a SportsChuteiras a publicar meu nome público e minha avaliação após moderação.</span></label>' +
     '<button class="button button--primary">Enviar avaliação</button></form></details>';
@@ -1042,7 +1042,9 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
     const customersBlock = near.items.length ? customerStrip(near.items, base, { id: 'cv-pdp-title', className: 'cv-strip--pdp',
       title: near.exact ? 'Clientes com este modelo' : `Clientes que compraram ${String(p.category_name ?? 'chuteiras').toLowerCase()}`,
       href: near.exact ? '/clientes?produto=' + encodeURIComponent(p.slug) : (p.category_slug ? '/clientes?modalidade=' + encodeURIComponent(p.category_slug) : '/clientes'), videoBase }) : '';
-    return send(r, product(p, base, { ...uiNow(), footwear: footwearCategory(p.category_slug), sizeError: q.query.erro === 'numeracao', reviewOrder: order, reviewStars, reviewVerified, reviewSent: ['ok', 'verificada'].includes(q.query.avaliacao) ? q.query.avaliacao : '', stock, lowStock: conversion.lowStock },
+    return send(r, product(p, base, { ...uiNow(), footwear: footwearCategory(p.category_slug), sizeError: q.query.erro === 'numeracao', reviewOrder: order, reviewStars, reviewVerified, reviewSent: ['ok', 'verificada'].includes(q.query.avaliacao) ? q.query.avaliacao : '', stock, lowStock: conversion.lowStock,
+      // Vindo da página de pós-venda: abre o formulário com o nº do pedido (o e-mail nunca vai na URL).
+      reviewPedido: /^\d{1,12}$/.test(String(q.query.pedido ?? '')) ? String(q.query.pedido) : '' },
       related, { reviews, promo: promoMap[p.slug], ...(await extras(related)), premium: Boolean(members[p.slug]?.includes('premium')), campaigns: camps[p.slug] ?? [], attributes, conversion, colors, customersBlock, installments: parcelas, perks: (await homeSettings()).perks }));
   });
 
