@@ -256,7 +256,7 @@ test('cart → checkout → Pix → verified payment confirms the order once', a
 
   const paid = await s.request(orderPath);
   assert.match(paid.html, /Pagamento confirmado/);
-  assert.match(paid.html, /Frete expresso: entrega em até 3 dias/);
+  assert.match(paid.html, /Frete expresso: até 3 dias após a confirmação do pagamento/);
   assert.match(paid.html, /data-analytics-event="purchase"/);
 });
 
@@ -878,6 +878,53 @@ test('pix (Mercado Pago): QR from the order total, confirmed once by webhook; "r
   await r.request('/finalizar', { method: 'POST', form: { ...buyerFor((await r.request('/finalizar')).html), pagamento: 'pix' } });
   assert.equal(mp2.created.length, 0);
   assert.equal((await r.db.query('SELECT provider FROM sports.payments')).rows[0].provider, 'paradise');
+});
+
+test('after-sale page: real stages, delivery estimate, address, tracking and review links only for the buyer browser', async (t) => {
+  const mp = fakeMercadoPago();
+  const s = await setup({ mp });
+  t.after(s.close);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca' } });
+  const orderPath = (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor((await s.request('/finalizar')).html), pagamento: 'pix' } })).res.headers.get('location');
+  const orderId = orderPath.split('/').pop();
+  mp.payPix('ORDTST0000000001');
+  await s.request('/webhooks/mercadopago?type=order&data.id=ordtst0000000001', { method: 'POST', json: {} });
+
+  let html = (await s.request(orderPath)).html;
+  assert.ok(html.includes('<h1 class="page-title">Obrigado pela compra, Cliente!</h1>'));
+  assert.match(html, /Recebemos seu Pix/);
+  assert.match(html, /<li class="is-done is-current" aria-current="step"><span class="after-dot">.*?<\/span><span class="after-label">Pagamento confirmado/);
+  const stageClass = (label) => new RegExp('<li class="([^"]*)"[^>]*><span class="after-dot">(?:(?!<li)[^])*?<span class="after-label">' + label).exec(html.split('after-steps')[1])?.[1];
+  assert.equal(stageClass('Em separação'), '', 'later stages are not shown as done');
+  assert.equal(stageClass('Enviado'), '');
+  assert.match(html, /Previsão: <b>até \d{2}\/\d{2}<\/b>/);
+  assert.ok(html.includes('Rua A, 10<br>Centro · São Paulo/SP · CEP 01001-000'));
+  assert.match(html, /o código de rastreio aparece aqui/);
+  assert.doesNotMatch(html, /Como foi a sua chuteira/, 'review invite only after delivery');
+  assert.doesNotMatch(html, /id="pix-code"/);
+
+  // Postado com rastreio: etapa "Enviado", código e últimos eventos.
+  await s.db.query("UPDATE sports.orders SET status = 'shipped' WHERE id = $1", [orderId]);
+  await s.db.query("INSERT INTO sports.order_history (order_id, status) VALUES ($1, 'preparing'), ($1, 'shipped')", [orderId]);
+  await s.db.query("INSERT INTO sports.shipments (order_id, service_label, carrier, estimated_business_days, tracking_code, shipped_at) VALUES ($1, 'PAC', 'Correios', 5, 'AB123456789BR', '2026-12-07T12:00:00Z')", [orderId]);
+  await s.db.query("INSERT INTO sports.tracking_events (order_id, event_key, description, occurred_at) VALUES ($1, 'e1', 'Objeto postado', '2026-12-07T12:00:00Z')", [orderId]);
+  html = (await s.request(orderPath)).html;
+  assert.match(html, /Seu pedido está a caminho!/);
+  assert.ok(html.includes('<b>AB123456789BR</b>'));
+  assert.match(html, /Objeto postado/);
+  assert.ok(html.includes('Previsão: <b>até 14/12</b>'), '5 business days after posting on 07/12');
+
+  // Entregue: convite para avaliar com o nº do pedido (sem e-mail na URL).
+  await s.db.query("UPDATE sports.orders SET status = 'delivered' WHERE id = $1", [orderId]);
+  html = (await s.request(orderPath)).html;
+  const number = /Pedido <b>nº (\d+)<\/b>/.exec(html)[1];
+  assert.ok(html.includes('href="/produto/campo-teste?pedido=' + number + '#avaliacoes"'));
+  const product = await s.request('/produto/campo-teste?pedido=' + number);
+  assert.match(product.html, /<details class="review-form" open>/);
+  assert.ok(product.html.includes('name="pedido" inputmode="numeric" maxlength="12" value="' + number + '"'));
+
+  // Outro navegador não vê o pedido.
+  assert.equal((await s.request(orderPath, { cookies: false })).res.status, 404);
 });
 
 test('empty cart page renders (no crash without items)', async (t) => {
