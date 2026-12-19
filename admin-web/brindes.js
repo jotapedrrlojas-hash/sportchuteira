@@ -91,7 +91,7 @@ export async function brindes(box, ctx) {
     const opt = (pares, sel = '') => pares.map(([v, n]) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(n)}</option>`).join('');
     d.corpo.innerHTML = '<form class="form">' +
       '<div class="chips" role="group" aria-label="Modelos prontos"><span class="muted">Começar de um modelo:</span> ' +
-      '<button type="button" class="chip" data-modelo="garrafa">Chuteira ganha garrafa</button><button type="button" class="chip" data-modelo="bolsa">Premium ganha bolsa</button><button type="button" class="chip" data-modelo="valor">Acima de um valor ganha brinde</button><button type="button" class="chip" data-modelo="desconto">Desconto em produtos escolhidos</button>' +
+      '<button type="button" class="chip" data-modelo="chuteira-produto">Qualquer chuteira + produto X</button><button type="button" class="chip" data-modelo="garrafa">Chuteira ganha garrafa</button><button type="button" class="chip" data-modelo="bolsa">Premium ganha bolsa</button><button type="button" class="chip" data-modelo="valor">Acima de um valor ganha brinde</button><button type="button" class="chip" data-modelo="desconto">Desconto em produtos escolhidos</button>' +
       '<button type="button" class="chip" data-modelo="preco-fechado">Combo: 2 produtos por R$ X</button><button type="button" class="chip" data-modelo="combo-garrafa">Combo chuteira + garrafa</button><button type="button" class="chip" data-modelo="combo-meia">Combo chuteira + meia</button><button type="button" class="chip" data-modelo="combo-bolsa">Combo chuteira + bolsa</button><button type="button" class="chip" data-modelo="combo-bola">Combo chuteira + bola</button><button type="button" class="chip" data-modelo="progressivo">Desconto progressivo (2 pares)</button></div>' +
       campo('Nome da regra', '<input name="nome" required minlength="3" maxlength="80" placeholder="Chuteira + garrafa">', 'Regra de desconto: este nome aparece para o cliente no resumo do carrinho.') +
       campo('Texto curto para a loja (opcional)', '<input name="chamada" maxlength="140" placeholder="Compre uma chuteira e ganhe uma garrafa">', 'Aparece em “Promoções especiais”. Sem texto, a loja descreve a regra automaticamente.') +
@@ -105,13 +105,14 @@ export async function brindes(box, ctx) {
       '<div class="field" data-alvo-prod hidden><span class="field-label">Produtos escolhidos</span><div data-produtos></div></div>' +
       '<label class="check" data-combo-cada hidden><input type="checkbox" name="combo_cada"> <span><b>Exigir um de cada produto escolhido</b>: o combo só fecha com todos eles no carrinho. Desmarcado, vale qualquer combinação, inclusive 2 do mesmo.</span></label>' +
       '<div class="form-grid">' + campo('Quantidade mínima desses produtos', '<input name="qtd_minima" type="number" min="1" max="99" value="1">') +
-      campo('Valor mínimo desses produtos (R$)', '<input name="minimo" inputmode="decimal" placeholder="0,00">', 'Opcional. Obrigatório e maior que o desconto quando o desconto é em reais.') + '</div>' +
-      `<fieldset class="fieldset" data-bloco-combo><legend class="field-label">Combo (opcional)</legend><p class="muted small">Exige também um item de outro grupo no carrinho (ex.: chuteira + garrafa). O desconto vale sobre os itens das duas partes.</p>` +
-      '<div class="form-grid">' + campo('Levando também', `<select name="combo_escopo">${opt([['', 'Sem combo'], ['department', 'Um departamento'], ['category', 'Uma categoria'], ['collection', 'Uma coleção']])}</select>`) +
+      campo('Valor mínimo desses produtos (R$)', '<input name="minimo" inputmode="decimal" placeholder="0,00">', 'Opcional. No desconto em reais, precisa ser maior que o desconto.') + '</div>' +
+      `<fieldset class="fieldset" data-bloco-combo><legend class="field-label">Combo (opcional)</legend><p class="muted small">Exige também um item de outro grupo no carrinho (ex.: qualquer chuteira + o produto que você escolher). O desconto vale sobre os itens das duas partes.</p>` +
+      '<div class="form-grid">' + campo('Levando também', `<select name="combo_escopo">${opt([['', 'Sem combo'], ['products', 'Produtos escolhidos'], ['department', 'Um departamento'], ['category', 'Uma categoria'], ['collection', 'Uma coleção']])}</select>`) +
       `<label class="field" data-combo-dep hidden><span class="field-label">Departamento do combo</span><select name="combo_dep">${opt(DEPARTAMENTOS)}</select></label>` +
       `<label class="field" data-combo-cat hidden><span class="field-label">Categoria do combo</span><select name="combo_cat">${opt(cats.map((c) => [c.slug, c.nome]))}</select></label>` +
       `<label class="field" data-combo-col hidden><span class="field-label">Coleção do combo</span><select name="combo_col">${opt(manuais.map((c) => [c.slug, c.nome]))}</select></label></div>` +
-      `<div data-combo-nome hidden>${campo('Como o item aparece para o cliente', '<input name="combo_nome" maxlength="40" placeholder="uma garrafa">', 'Ex.: “uma garrafa”, “um par de meias”. Aparece em “levando também uma garrafa”.')}</div></fieldset>` +
+      '<div class="field" data-combo-prod hidden><span class="field-label">Produto que completa o combo</span><div data-combo-produtos></div></div>' +
+      `<div data-combo-nome hidden>${campo('Como o item aparece para o cliente', '<input name="combo_nome" maxlength="40" placeholder="uma garrafa">', 'Ex.: “uma garrafa”, “um par de meias”. Aparece em “levando também uma garrafa”. Com produtos escolhidos é opcional: vazio usa o nome do produto.')}</div></fieldset>` +
       '<div class="form-grid">' + campo('Começa em', '<input name="inicio" type="datetime-local" required>') + campo('Termina em', '<input name="fim" type="datetime-local" required>') + '</div>' +
       `<div data-rotulo-brinde>${campo('Nome do brinde na loja (opcional)', '<input name="brinde_rotulo" maxlength="40" placeholder="a Society">', 'Como o brinde aparece nas frases: “ganhe a Society”, “Falta 1 item para ganhar a Society”. Vazio: nome do produto do brinde.')}</div>` +
       '<label class="check"><input type="checkbox" name="principal"> <span><b>Promoção principal</b>: destaque na home, na página dos produtos participantes e no topo do carrinho (só uma por vez).</span></label>' +
@@ -119,6 +120,7 @@ export async function brindes(box, ctx) {
       `<div class="drawer-foot"><button type="button" class="btn btn--secondary" data-fechar>Cancelar</button><button class="btn btn--primary">${icon('check', 16)} Criar regra</button></div></form>`;
     const f = d.corpo.querySelector('form');
     const escolha = ligarCampoProdutos(ctx, d.corpo.querySelector('[data-produtos]'), { titulo: 'Produtos da regra' });
+    const junto = ligarCampoProdutos(ctx, d.corpo.querySelector('[data-combo-produtos]'), { titulo: 'Produto que completa o combo', max: 100, aoMudar: () => previa() });
     const ajustar = () => {
       const b = f.beneficio.value;
       f.valor.closest('.field').hidden = b === 'gift';
@@ -141,18 +143,22 @@ export async function brindes(box, ctx) {
       d.corpo.querySelector('[data-combo-dep]').hidden = c !== 'department';
       d.corpo.querySelector('[data-combo-cat]').hidden = c !== 'category';
       d.corpo.querySelector('[data-combo-col]').hidden = c !== 'collection';
+      d.corpo.querySelector('[data-combo-prod]').hidden = c !== 'products';
       d.corpo.querySelector('[data-combo-nome]').hidden = !c;
       d.corpo.querySelector('[data-rotulo-brinde]').hidden = b !== 'gift';
       previa();
     };
     // Prévia com o mesmo texto da loja (admin-web/regra-promocao.mjs).
     let brindeNome = '';
+    const nomeCombo = (v) => (!v.combo_escopo || v.beneficio === 'bundle' ? '' : v.combo_nome.trim() || (v.combo_escopo !== 'products' ? '' : junto.itens().length === 1 ? junto.itens()[0].nome : 'um dos produtos participantes'));
+    // Desconto em reais sem valor mínimo: usa a trava do banco (1 centavo acima do desconto).
+    const minimoDe = (v) => (v.beneficio === 'fixed' && !Number(centavos(v.minimo)) ? (Number(centavos(v.valor)) || 0) + 1 : Number(centavos(v.minimo)) || 0);
     const previa = () => {
       const v = Object.fromEntries(new FormData(f));
       const valor = v.beneficio === 'fixed' || v.beneficio === 'bundle' ? Number(centavos(v.valor)) || 0 : Number(String(v.valor).replace(',', '.')) || 0;
       d.corpo.querySelector('[data-previa]').textContent = naLoja({ beneficio: v.beneficio, valor, escopo: v.escopo,
-        alvo: { department: v.alvo_dep, category: v.alvo_cat, collection: v.alvo_col }[v.escopo] || '', qtd_minima: v.qtd_minima, minimo: Number(centavos(v.minimo)) || 0,
-        brinde_rotulo: (v.brinde_rotulo || '').trim(), brinde_nome: brindeNome, combo_nome: v.combo_escopo ? v.combo_nome : '', combo_cada: v.beneficio === 'bundle' && v.escopo === 'products' && Boolean(v.combo_cada) });
+        alvo: { department: v.alvo_dep, category: v.alvo_cat, collection: v.alvo_col }[v.escopo] || '', qtd_minima: v.qtd_minima, minimo: minimoDe(v),
+        brinde_rotulo: (v.brinde_rotulo || '').trim(), brinde_nome: brindeNome, combo_nome: nomeCombo(v), combo_cada: v.beneficio === 'bundle' && v.escopo === 'products' && Boolean(v.combo_cada) });
     };
     f.addEventListener('input', previa);
     f.beneficio.onchange = f.escopo.onchange = f.combo_escopo.onchange = f.combo_cada.onchange = ajustar;
@@ -160,6 +166,7 @@ export async function brindes(box, ctx) {
     const local = (x) => new Date(x - x.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     f.inicio.value = local(agora); f.fim.value = local(mes);
     const MODELOS = {
+      'chuteira-produto': { nome: 'Chuteira + produto', chamada: '', beneficio: 'percent', valor: '10', escopo: 'department', alvo_dep: 'chuteiras', qtd_minima: '1', minimo: '', combo_escopo: 'products', combo_nome: '' },
       'preco-fechado': { nome: 'Combo 2 produtos', chamada: '', beneficio: 'bundle', valor: '', escopo: 'products', qtd_minima: '2' },
       garrafa: { nome: 'Chuteira + garrafa', chamada: 'Compre uma chuteira e ganhe uma garrafa', beneficio: 'gift', escopo: 'department', alvo_dep: 'chuteiras', busca: 'garrafa' },
       bolsa: { nome: 'Premium + bolsa', chamada: 'Comprando uma chuteira Premium, ganhe uma bolsa', beneficio: 'gift', escopo: 'collection', alvo_col: 'premium', busca: 'bolsa' },
@@ -211,6 +218,7 @@ export async function brindes(box, ctx) {
       const alvo = { department: v.alvo_dep, category: v.alvo_cat, collection: v.alvo_col }[v.escopo] || '';
       const produtos = v.escopo === 'products' ? escolha.slugs() : [];
       if (v.escopo === 'products' && !produtos.length) return ctx.falha(Error('Escolha os produtos da regra.'));
+      if (v.beneficio !== 'bundle' && v.combo_escopo === 'products' && !junto.slugs().length) return ctx.falha(Error('Escolha o produto que completa o combo.'));
       const fechado = v.beneficio === 'bundle', cada = fechado && v.escopo === 'products' && Boolean(v.combo_cada);
       if (fechado && !(Number(centavos(v.valor)) > 0)) return ctx.falha(Error('Informe o preço do combo.'));
       if (cada && (produtos.length < 2 || produtos.length > 10)) return ctx.falha(Error('Para exigir um de cada, escolha de 2 a 10 produtos.'));
@@ -219,13 +227,13 @@ export async function brindes(box, ctx) {
         await call('criar', {
           nome: v.nome, chamada: v.chamada, beneficio: v.beneficio,
           combo_cada: cada, valor: v.beneficio === 'fixed' || fechado ? centavos(v.valor) : v.beneficio === 'percent' ? String(Math.round(Number(String(v.valor).replace(',', '.')))) : '',
-          brinde_sku: v.brinde_sku, escopo: v.escopo, alvo, produtos, qtd_minima: cada ? String(produtos.length) : v.qtd_minima, minimo: fechado ? '0' : centavos(v.minimo) || '0',
+          brinde_sku: v.brinde_sku, escopo: v.escopo, alvo, produtos, qtd_minima: cada ? String(produtos.length) : v.qtd_minima, minimo: fechado ? '0' : String(minimoDe(v)),
           inicio: new Date(v.inicio).toISOString(), fim: new Date(v.fim).toISOString(),
           principal: Boolean(v.principal), brinde_rotulo: v.beneficio === 'gift' ? (v.brinde_rotulo || '').trim() : '',
-          combo_escopo: fechado ? '' : v.combo_escopo, combo_alvo: { department: v.combo_dep, category: v.combo_cat, collection: v.combo_col }[v.combo_escopo] || '', combo_nome: v.combo_escopo ? v.combo_nome : '',
+          combo_escopo: fechado ? '' : v.combo_escopo, combo_alvo: { department: v.combo_dep, category: v.combo_cat, collection: v.combo_col }[v.combo_escopo] || '', combo_nome: v.combo_escopo ? v.combo_nome : '', combo_produtos: !fechado && v.combo_escopo === 'products' ? junto.slugs() : [],
         });
         d.proteger(null); d.fechar(); ctx.aviso('Regra ' + v.nome + ' criada.'); ctx.recarregar();
-      } catch (err) { ctx.falha(fechado && /^Escolha o benefício/.test(err.message) ? Error('Para usar o combo com preço fechado, rode antes a migração 063 no Supabase.') : err); }
+      } catch (err) { ctx.falha(fechado && /^Escolha o benefício/.test(err.message) ? Error('Para usar o combo com preço fechado, rode antes a migração 063 no Supabase.') : /^Combo: escolha um departamento/.test(err.message) ? Error('Para escolher o produto que completa o combo, rode antes a migração 064 no Supabase.') : err); }
     }); };
   };
 }

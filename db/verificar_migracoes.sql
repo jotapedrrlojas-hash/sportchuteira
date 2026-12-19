@@ -54,6 +54,7 @@ from (values
   ('060_socios_repasses', to_regprocedure('public.sc_socios(text,jsonb)') is not null),
   ('061_pix_recebido_manual', exists (select 1 from information_schema.columns where table_schema = 'sports' and table_name = 'pix_avulso' and column_name = 'received_key')),
   ('062_apagar_pedidos', to_regprocedure('public.sc_pedidos_apagar(text,jsonb)') is not null),
-  ('063_combo_preco_fechado', to_regclass('sports.public_campaign_bundles') is not null)
+  ('063_combo_preco_fechado', to_regclass('sports.public_campaign_bundles') is not null),
+  ('064_combo_produto_escolhido', to_regclass('sports.public_combo_products') is not null)
 ) as m(migracao, aplicada)
 order by migracao;

@@ -39,7 +39,9 @@ export function textoRegra(c, brl) {
     return `Leve ${itens(c)} por ${brl(Number(c.value) || 0)}`;
   }
   const qtd = itens(c);
-  const valor = Number(c.min_subtotal_cents) > 0 ? brl(Number(c.min_subtotal_cents)) : '';
+  // Desconto em reais exige um mínimo acima do desconto; quando é só essa trava (1 centavo a mais), não vira texto.
+  const trava = c.benefit === 'fixed' && Number(c.min_subtotal_cents) === Number(c.value) + 1;
+  const valor = Number(c.min_subtotal_cents) > 0 && !trava ? brl(Number(c.min_subtotal_cents)) : '';
   const combo = c.combo_label ? ` levando também ${c.combo_label}` : '';
   const ganho = premio(c, brl);
   if (qtd) return `Na compra de ${qtd}${valor ? `, a partir de ${valor}` : ''}${combo}, ${ganho}`;
@@ -56,7 +58,8 @@ export function textoRegra(c, brl) {
 export function faltaTexto(h, brl) {
   const ganhar = h.benefit === 'bundle' ? `fechar o combo${h.missing_combo ? '' : ` de ${h.min_quantity}`} por ${brl(Number(h.value) || 0)}` : h.benefit === 'gift' ? 'ganhar ' + (h.gift || 'o brinde') : 'liberar o desconto';
   const q = Number(h.missing_quantity) || 0, cents = Number(h.missing_cents) || 0;
-  const partes = [q ? `${q} ${q === 1 ? 'item' : 'itens'}` : '', cents ? `${brl(cents)} em produtos participantes` : ''].filter(Boolean);
+  const nome = (h.scope === 'department' && ITEM[h.scope_value]) || ['item', 'itens'];
+  const partes = [q ? `${q} ${nome[q === 1 ? 0 : 1]}` : '', cents ? `${brl(cents)} em produtos participantes` : ''].filter(Boolean);
   if (h.missing_combo) partes.push(h.missing_combo);
   if (!partes.length) return '';
   const verbo = partes.length === 1 && q === 1 && !cents && !h.missing_combo ? 'Falta' : 'Faltam';

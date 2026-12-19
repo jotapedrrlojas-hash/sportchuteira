@@ -122,7 +122,7 @@ export function resumoProdutos(ctx, produtos, { remover = true } = {}) {
  * Campo de formulário "produtos escolhidos": botão que abre o seletor + lista com foto. Substitui a digitação
  * de identificadores. Retorna { slugs() } para ler a escolha no envio do formulário.
  */
-export function ligarCampoProdutos(ctx, el, { publicados = false, max = 200, titulo = 'Escolher produtos' } = {}) {
+export function ligarCampoProdutos(ctx, el, { publicados = false, max = 200, titulo = 'Escolher produtos', aoMudar = () => {} } = {}) {
   let escolhidos = [];
   const desenhar = () => {
     el.innerHTML = `<div class="row"><button type="button" class="btn btn--secondary btn--sm" data-sp-abrir>${icon('plus', 16)} ${escolhidos.length ? 'Alterar produtos' : 'Escolher produtos'}</button>` +
@@ -130,11 +130,11 @@ export function ligarCampoProdutos(ctx, el, { publicados = false, max = 200, tit
   };
   el.addEventListener('click', async (e) => {
     const tirar = e.target.closest('[data-sp-tirar]');
-    if (tirar) { escolhidos = escolhidos.filter((p) => p.slug !== tirar.dataset.spTirar); return desenhar(); }
+    if (tirar) { escolhidos = escolhidos.filter((p) => p.slug !== tirar.dataset.spTirar); desenhar(); return aoMudar(); }
     if (!e.target.closest('[data-sp-abrir]')) return;
     const r = await escolherProdutos(ctx, { titulo, selecionados: escolhidos.map((p) => p.slug), publicados, max });
-    if (r) { escolhidos = r; desenhar(); }
+    if (r) { escolhidos = r; desenhar(); aoMudar(); }
   });
   desenhar();
-  return { slugs: () => escolhidos.map((p) => p.slug) };
+  return { slugs: () => escolhidos.map((p) => p.slug), itens: () => escolhidos };
 }
