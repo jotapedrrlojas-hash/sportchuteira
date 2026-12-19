@@ -1161,6 +1161,87 @@
     mark();
   });
 
+  /* Página de combo (server/combo-pagina.mjs): escolher uma chuteira e a numeração para levar junto. */
+  var comboBox = $('[data-combo-pick]');
+  var comboDlg = $('[data-combo-dialog]');
+  if (comboBox && comboDlg && comboDlg.showModal) {
+    var cForm = comboBox.closest('form'), cList = $('[data-combo-list]', comboDlg), cStatus = $('[data-combo-status]', comboDlg);
+    var cMore = $('[data-combo-more]', comboDlg), cQ = $('[data-combo-q]', comboDlg), cChosen = $('[data-combo-chosen]', comboBox);
+    var cOpen = $('[data-combo-open]', comboBox), cPage = 1, cRun = 0, cTimer, cLoaded = false;
+    var node = function (tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
+    var getJson = function (url) { return fetch(url, { credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw Error('combo'); return r.json(); }); };
+    var load = function (page) {
+      var run = ++cRun;
+      cPage = page; cMore.hidden = true; cStatus.textContent = 'Carregando...';
+      if (page === 1) cList.textContent = '';
+      getJson('/combo/chuteiras?pagina=' + page + '&q=' + encodeURIComponent(cQ.value.trim())).then(function (d) {
+        if (run !== cRun) return;
+        cLoaded = true;
+        d.itens.forEach(function (p) {
+          var b = node('button', 'combo-item'); b.type = 'button';
+          var photo = node('span', 'combo-photo'); photo.innerHTML = p.foto;
+          b.appendChild(photo); b.appendChild(node('b', '', p.nome));
+          if (p.cor) b.appendChild(node('small', '', p.cor));
+          b.appendChild(node('span', 'combo-price', brl(p.preco)));
+          b.addEventListener('click', function () { choose(p, b); });
+          cList.appendChild(b);
+        });
+        cMore.hidden = !d.mais;
+        cStatus.textContent = cList.children.length ? '' : 'Nenhuma chuteira encontrada. Tente outro nome.';
+      }).catch(function () { if (run === cRun) cStatus.textContent = 'Não foi possível carregar agora. Tente de novo.'; });
+    };
+    var clear = function () {
+      cChosen.textContent = ''; cChosen.hidden = true;
+      $('span', cOpen).textContent = 'Escolher chuteira';
+      cOpen.classList.add('button--primary'); cOpen.classList.remove('button--ghost');
+    };
+    var choose = function (p, from) {
+      from.setAttribute('aria-busy', 'true');
+      getJson('/combo/chuteira/' + encodeURIComponent(p.slug) + '?com=' + encodeURIComponent(comboBox.getAttribute('data-com'))).then(function (d) {
+        cChosen.textContent = '';
+        var slug = node('input'); slug.type = 'hidden'; slug.name = 'combo_slug'; slug.value = p.slug;
+        var head = node('div', 'combo-chosen'), photo = node('span', 'combo-photo'), info = node('div'), off = node('button', 'link-button', 'Remover');
+        photo.innerHTML = p.foto; info.appendChild(node('b', '', p.nome)); if (p.cor) info.appendChild(node('small', '', p.cor));
+        off.type = 'button'; off.addEventListener('click', function () { clear(); cOpen.focus(); });
+        head.appendChild(photo); head.appendChild(info); head.appendChild(off);
+        var field = node('fieldset', 'combo-sizes'); field.appendChild(node('legend', '', 'Numeração da chuteira'));
+        var grid = node('div', 'size-options'), total = node('p', 'combo-total'); total.setAttribute('aria-live', 'polite');
+        var paint = function (t) {
+          total.textContent = '';
+          total.appendChild(node('span', '', 'Os dois juntos: '));
+          if (t.total < t.separado) { total.appendChild(node('del', '', brl(t.separado))); total.appendChild(document.createTextNode(' ')); }
+          total.appendChild(node('b', '', brl(t.total)));
+        };
+        d.tamanhos.forEach(function (t) {
+          var label = node('label', 'size-option'), radio = node('input'), text = node('span', '', t.numero);
+          radio.type = 'radio'; radio.name = 'combo_variante'; radio.value = t.valor; radio.required = true;
+          if (t.cor) text.appendChild(node('small', '', t.cor));
+          radio.addEventListener('change', function () { paint(t); });
+          label.appendChild(radio); label.appendChild(text); grid.appendChild(label);
+        });
+        field.appendChild(grid); paint(d.tamanhos[0]);
+        [slug, head, field, total].forEach(function (n) { cChosen.appendChild(n); });
+        cChosen.hidden = false;
+        $('span', cOpen).textContent = 'Trocar chuteira';
+        cOpen.classList.remove('button--primary'); cOpen.classList.add('button--ghost');
+        comboDlg.close();
+        comboBox.scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'center' });
+      }).catch(function () { cStatus.textContent = 'Esta chuteira não está disponível agora. Escolha outra.'; toast('Esta chuteira não está disponível agora.'); })
+        .then(function () { from.removeAttribute('aria-busy'); });
+    };
+    cOpen.addEventListener('click', function () { comboDlg.showModal(); if (!cLoaded) load(1); });
+    $('[data-combo-close]', comboDlg).addEventListener('click', function () { comboDlg.close(); });
+    comboDlg.addEventListener('click', function (e) { if (e.target === comboDlg) comboDlg.close(); });
+    cMore.addEventListener('click', function () { load(cPage + 1); });
+    cQ.addEventListener('input', function () { clearTimeout(cTimer); cTimer = setTimeout(function () { load(1); }, 300); });
+    cForm.addEventListener('invalid', function (e) {
+      if (e.target.name !== 'combo_variante') return;
+      e.preventDefault();
+      $('.combo-sizes', cChosen).scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'center' });
+      toast('Escolha a numeração da chuteira.');
+    }, true);
+  }
+
   /* Comprar pelo WhatsApp: a mensagem leva o produto, a numeração escolhida, a quantidade e o link. */
   $$('[data-whats-buy]').forEach(function (link) {
     var form = link.closest('form');

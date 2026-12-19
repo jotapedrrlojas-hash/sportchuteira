@@ -23,6 +23,7 @@ import { cartItemCount } from './loja-checkout.mjs';
 import { createPublicTracking } from './rastreio-publico.mjs';
 import { createImageProxy, imagePath } from './imagens.mjs';
 import { vitrineRepository, parseReviewForm, parsePedidoAvaliacao, isLive } from './vitrine-data.mjs';
+import { isComboPage, comboOwnVariant, comboPicker, comboDialog, registerComboRoutes } from './combo-pagina.mjs';
 import { createFunnel } from './funil.mjs';
 import { createLeads } from './leads.mjs';
 import { createDescadastro } from './recuperacao-email.mjs';
@@ -475,10 +476,12 @@ function buyForm(p, variants, ui) {
   const only = options.length === 1 ? options[0] : null;
   const footwear = ui.footwear !== false;
   const word = footwear ? 'numeração' : 'opção';
+  const combo = isComboPage(p.slug);
+  const own = combo ? comboOwnVariant(variants) : null;
   return '<form class="buy-box" id="comprar" method="post" action="/carrinho/adicionar" data-track-add-to-cart data-track-payload="' + esc(JSON.stringify(payload)) + '">' +
     `<input type="hidden" name="slug" value="${esc(p.slug)}">` +
-    (ui.sizeError ? `<p class="notice notice--error" role="alert">Escolha uma ${word} disponível para continuar.</p>` : '') +
-    `<fieldset class="size-picker"><legend><span>${footwear ? 'Numeração <small>(BR)</small>' : 'Tamanho'}</span>` +
+    (ui.sizeError ? combo ? '<p class="notice notice--error" role="alert">Escolha a chuteira e uma numeração disponível para montar o combo.</p>' : `<p class="notice notice--error" role="alert">Escolha uma ${word} disponível para continuar.</p>` : '') +
+    (combo ? `<input type="hidden" name="variante" value="${esc(own.size + '|' + own.color)}"><input type="hidden" name="quantidade" value="1">` + comboPicker(p.slug) : `<fieldset class="size-picker"><legend><span>${footwear ? 'Numeração <small>(BR)</small>' : 'Tamanho'}</span>` +
     // Sem JavaScript o link leva ao guia; com JavaScript abre a janela "Tabela de medidas" (ui.js).
     (footwear ? `<a class="link size-chart-open" href="/guia#tamanhos" data-size-chart-open>${icon('ruler', 16)} Tabela de medidas</a>` : '') + '</legend>' +
     '<div class="size-options">' +
@@ -496,7 +499,7 @@ function buyForm(p, variants, ui) {
       return ui.lowStock ? `<p class="low-stock" data-low-stock aria-live="polite"${t ? '' : ' hidden'}>${icon('bolt', 16)} <span>${esc(t ?? '')}</span></p>` : ''; })() +
     '</fieldset>' +
     `<div class="qty-row"><label class="qty-field"><span>Quantidade</span><span class="stepper"><button type="button" class="icon-btn" data-step="-1" aria-label="Diminuir quantidade">${icon('minus', 18)}</button><input type="number" name="quantidade" min="1" max="10" value="1" inputmode="numeric"><button type="button" class="icon-btn" data-step="1" aria-label="Aumentar quantidade">${icon('plus', 18)}</button></span></label>` +
-    `<p class="stock-note">${icon('check', 16)} ${options.length === variants.length ? (footwear ? 'Todas as numerações disponíveis' : 'Disponível') : `Disponível: ${esc([...new Set(options.map((v) => v.size))].join(', '))}`}</p></div>` +
+    `<p class="stock-note">${icon('check', 16)} ${options.length === variants.length ? (footwear ? 'Todas as numerações disponíveis' : 'Disponível') : `Disponível: ${esc([...new Set(options.map((v) => v.size))].join(', '))}`}</p></div>`) +
     `<div class="buy-actions"><button class="button button--buy button--lg" name="destino" value="finalizar">Comprar agora ${icon('arrow')}</button>` +
     `<button class="button button--dark button--lg" name="destino" value="carrinho">${icon('bag')} Adicionar ao carrinho</button></div>` +
     (whatsappLink() ? `<a class="button button--whats button--lg" href="${esc(whatsappLink(`Olá! Quero comprar o produto ${p.product_name}.`))}" target="_blank" rel="noopener" data-whats-buy data-whats-product="${esc(p.product_name)}" data-whats-link="${esc(route(p.slug))}">${icon('whatsapp')} Comprar pelo WhatsApp</a>` : '') +
@@ -632,7 +635,7 @@ function campaignBlock(campaigns, unit = null, footwear = true, current = '', ba
       `<small>${esc(promoFine(c))}</small></div>`;
   }).join('');
   let tiers = '';
-  if (volume.length && unit) {
+  if (volume.length && unit && !isComboPage(current)) {
     const rules = discounts.map((c) => ({ q: c.min_quantity, s: c.min_subtotal_cents || 0, b: c.benefit, v: c.value }));
     const ns = [1, ...new Set(volume.map((c) => c.min_quantity).sort((a, b) => a - b))].filter((n) => n <= 10).slice(0, 4);
     const word = (n) => (footwear ? (n === 1 ? 'par' : 'pares') : (n === 1 ? 'unidade' : 'unidades'));
@@ -675,7 +678,8 @@ function perksList(perks = []) {
 }
 
 function product(p, base, ui = {}, related = [], { perks = [], reviews = null, promo = null, ratings = {}, promos = {}, tags = {}, topbar = null, campaigns = [], premium = false, attributes = [], conversion = { countdown: null, lowStock: null, message: null }, colors = null, customersBlock = '', installments = null } = {}) {
-  const footwear = ui.footwear !== false;
+  const combo = isComboPage(p.slug);
+  const footwear = ui.footwear !== false && !combo;
   const variants = p.variants;
   const prices = variants.map((x) => x.sale ?? x.price);
   const lowest = prices.length ? Math.min(...prices) : null;
@@ -684,10 +688,10 @@ function product(p, base, ui = {}, related = [], { perks = [], reviews = null, p
   const off = list ? discountPercent(list, lowest) : 0;
   const availableSizes = variants.filter((v) => v.available).map((v) => v.size);
   const gallery = p.images.filter((i) => base && i.storage_key);
-  const specs = [...attributes, ['Tipo de piso', p.pitch || categoryStory[p.category_slug]?.surface], ['Material', p.material], ['Fabricação', p.manufacturing_details], ['Categoria', p.category_name], ['Marca', p.brand_name]].filter(([, v]) => v);
+  const specs = [...attributes, ['Tipo de piso', p.pitch || (combo ? '' : categoryStory[p.category_slug]?.surface)], ['Material', p.material], ['Fabricação', p.manufacturing_details], ['Categoria', p.category_name], ['Marca', p.brand_name]].filter(([, v]) => v);
   const desc = p.description?.trim() ?? '';
   const category = categoryGuide.find(([slug, name]) => slug === p.category_slug || name.toLowerCase() === p.category_name?.toLowerCase()) ?? (p.category_slug ? [p.category_slug, p.category_name] : null);
-  const story = categoryStory[category?.[0]];
+  const story = combo ? null : categoryStory[category?.[0]];
   const color = [...new Set(variants.map((v) => v.color))];
   const cover = gallery[0] && base ? new URL(gallery[0].storage_key.split('/').map(encodeURIComponent).join('/'), base).href : null;
   const ends = promo?.show_countdown && promo.ends_at ? new Date(promo.ends_at) : null;
@@ -737,12 +741,13 @@ function product(p, base, ui = {}, related = [], { perks = [], reviews = null, p
       `<details open><summary>Descrição</summary><div class="description">${desc ? `<p>${esc(desc)}</p>` : (footwear ? `<p>${esc(p.product_name)}${p.brand_name ? ' da ' + esc(p.brand_name) : ''}, chuteira de ${esc((p.category_name ?? 'futebol').toLowerCase())}${story ? ' indicada para ' + esc(story.surface.toLowerCase()) : ''}. Fotos reais do modelo e numeração do 32 ao 46 conforme o estoque.</p>` : `<p>${esc(p.product_name)}${p.brand_name ? ' da ' + esc(p.brand_name) : ''}. Fotos reais do produto; tamanhos e estoque conforme a disponibilidade mostrada acima.</p>`)}${story ? `<p>${esc(story.text)}</p>` : ''}</div></details>` +
       (specs.length ? `<details><summary>Características</summary><dl class="specs">${specs.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></details>` : '') +
       (footwear ? `<details><summary>Numerações</summary><div class="description"><p>Disponíveis agora: <strong>${esc(availableSizes.join(', ') || 'nenhuma')}</strong>.</p><p>O ajuste varia por modelo. Meça o pé com a meia de jogo e confira o <a href="/guia#tamanhos">guia de tamanhos</a>.</p></div></details>`
-        : `<details><summary>Tamanhos</summary><div class="description"><p>Disponíveis agora: <strong>${esc(availableSizes.join(', ') || 'nenhum')}</strong>.</p></div></details>`) +
+        : combo ? '' : `<details><summary>Tamanhos</summary><div class="description"><p>Disponíveis agora: <strong>${esc(availableSizes.join(', ') || 'nenhum')}</strong>.</p></div></details>`) +
       `<details><summary>Entrega e trocas</summary><div class="description"><p>${shippingOptions.map((o) => `${esc(o.name)}: ${esc(o.prazo)}${o.cents ? ' (' + esc(brl(o.cents)) + ')' : ''}`).join(' · ')}, contados após a confirmação do pagamento.</p><p>Você pode desistir da compra em até 7 dias após o recebimento. Veja <a href="/trocas-e-devolucoes">Trocas e devoluções</a> e <a href="/entrega">Entrega e envio</a>.</p></div></details>` +
       '</div></div></div></section>' +
       (ui.buy && availableSizes.length ? `<div class="buybar" data-buybar hidden><div class="wrap"><span><small>${esc(p.product_name)}</small><b>${lowest == null ? '' : esc(brl(lowest))}</b></span><a class="button button--primary" href="#comprar" data-buybar-go>${footwear ? 'Escolher numeração' : 'Comprar'}</a></div></div>` : '') +
       reviewsBlock(p, reviews, ui) +
       (related.length ? shelf({ id: 'related-title', kicker: 'Veja também', title: 'Você também pode gostar', href: category ? categoryLink(category[0]) : '/catalogo', linkText: 'Ver todos', products: related, base, ratings, promos, tags }) : '') +
+      (combo && ui.buy ? comboDialog() : '') +
       (footwear ? sizeChartDialog(p, ui.sizeChart, availableSizes) : '') +
       (gallery.length ? `<dialog class="zoom-dialog" data-zoom-dialog aria-label="Foto ampliada"><form method="dialog"><button class="icon-btn" aria-label="Fechar">${icon('close', 22)}</button></form><div class="zoom-stage">${imageFor({ ...gallery[0], alt_text: gallery[0].alt_text }, base, { sizes: '100vw' })}</div></dialog>` : ''),
   });
@@ -1187,6 +1192,7 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
       });
     } catch (error) { next(error); }
   });
+  if (checkout) registerComboRoutes(router, { db, repo, merch, base });
   router.get('/produto/:slug', async (q, r) => {
     const { slug } = q.params;
     if (slug.length > 100 || !slugPattern.test(slug)) return notFound(r);

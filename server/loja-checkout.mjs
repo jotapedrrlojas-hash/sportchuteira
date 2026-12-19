@@ -36,6 +36,7 @@ import { quoteShipping, validCep, shippingCalcBox, deliveryWindow, addDeliveryDa
 import { attributionRecorder } from './atribuicao.mjs';
 import { merchRepository, noBenefits } from './catalogo-comercial.mjs';
 import { faltaTexto, progresso } from '../admin-web/regra-promocao.mjs';
+import { isComboPage } from './combo-pagina.mjs';
 import { savedCoupon, saveCoupon, forgetCoupon } from './cupom-salvo.mjs';
 import { eventIdFrom } from './meta-conversoes.mjs';
 
@@ -562,13 +563,22 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       const slug = text(req.body.slug, 100);
       const [size, ...color] = String(req.body.variante ?? '').split('|');
       const qty = Math.min(MAX_QTY, Math.max(1, Number.parseInt(req.body.quantidade, 10) || 1));
-      const { rows: [v] } = await db.query(
-        'SELECT sku, unit_price_cents, unlimited_stock, available_quantity FROM sports.checkout_catalog WHERE slug = $1 AND size_label = $2 AND color_label = $3',
-        [slug, size, color.join('|')]);
+      const offer = async (productSlug, sizeLabel, colorLabel) => {
+        const { rows: [o] } = await db.query(
+          'SELECT sku, unit_price_cents, unlimited_stock, available_quantity FROM sports.checkout_catalog WHERE slug = $1 AND size_label = $2 AND color_label = $3',
+          [productSlug, sizeLabel, colorLabel]);
+        return o && (o.unlimited_stock || Number(o.available_quantity) > 0) ? o : null;
+      };
+      const v = await offer(slug, size, color.join('|'));
+      // Página de combo (server/combo-pagina.mjs): a chuteira escolhida entra junto; sem ela à venda, nada entra.
+      const extraSlug = isComboPage(slug) ? text(req.body.combo_slug, 100) : '';
+      const [extraSize, ...extraColor] = String(req.body.combo_variante ?? '').split('|');
+      const extra = extraSlug ? await offer(extraSlug, extraSize, extraColor.join('|')) : null;
       // Numeração inexistente ou esgotada: volta ao produto (a reserva definitiva acontece ao criar o pedido).
-      if (!v || (!v.unlimited_stock && !(Number(v.available_quantity) > 0))) return res.redirect(303, '/produto/' + encodeURIComponent(slug) + '?erro=numeracao');
+      if (!v || (extraSlug && !extra)) return res.redirect(303, '/produto/' + encodeURIComponent(slug) + '?erro=numeracao');
       const lines = parseCart(readCookie(req, CART));
       lines.set(v.sku, Math.min(MAX_QTY, (lines.get(v.sku) ?? 0) + qty));
+      if (extra) lines.set(extra.sku, Math.min(MAX_QTY, (lines.get(extra.sku) ?? 0) + 1));
       cookie(res, CART, serializeCart(lines), 60 * 60 * 24 * 30);
       // Meta (servidor): mesmo event_id do Pixel no navegador (campo evento_id do formulário). Em segundo plano.
       conversions?.pageEvent(req, { name: 'AddToCart', eventId: eventIdFrom(req.body.evento_id, 'cart'), url: `${origin}/produto/${encodeURIComponent(slug)}`,
@@ -620,7 +630,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   const summary = (items, subtotal, option = null, coupon = null, extra = '', benefits = noBenefits()) => {
     const campaign = benefits?.discount_cents ?? 0;
     return '<aside class="checkout-summary"><h2>Resumo do pedido</h2><ul class="summary-lines">' +
-    items.map((i) => `<li><span>${esc(i.product_name)} <small>nº ${esc(i.size_label)} · ${i.quantity}×</small></span><b>${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`).join('') +
+    items.map((i) => `<li><span>${esc(i.product_name)} <small>${isComboPage(i.slug) ? '' : `nº ${esc(i.size_label)} · `}${i.quantity}×</small></span><b>${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`).join('') +
     giftLines(benefits) +
     `</ul><dl class="totals"><div><dt>Subtotal</dt><dd>${esc(brl(subtotal))}</dd></div>` +
     (campaign ? `<div class="discount"><dt>${esc(benefits.discount?.campaign ?? 'Promoção')}</dt><dd>− ${esc(brl(campaign))}</dd></div>` : '') +
@@ -650,7 +660,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           (missing ? '<p class="notice">Algum item saiu do catálogo e foi removido do carrinho.</p>' : '') +
           '<div class="checkout-grid"><div class="cart-lines">' + promoProgress(benefits) + items.map((i) =>
             `<article class="cart-line"><a class="cart-thumb" href="/produto/${esc(i.slug)}" tabindex="-1" aria-hidden="true">${thumb({ storage_key: i.storage_key, alt_text: '' })}</a><div><a href="/produto/${esc(i.slug)}"><strong>${esc(i.product_name)}</strong></a>` +
-            `<p class="muted">Numeração ${esc(i.size_label)} · ${esc(i.color_label)}</p><p class="price"><b>${esc(brl(i.unit_price_cents * i.quantity))}</b>${i.quantity > 1 ? ` <small class="muted">${i.quantity} × ${esc(brl(i.unit_price_cents))}</small>` : ''}</p></div>` +
+            `<p class="muted">${isComboPage(i.slug) ? '' : `Numeração ${esc(i.size_label)} · `}${esc(i.color_label)}</p><p class="price"><b>${esc(brl(i.unit_price_cents * i.quantity))}</b>${i.quantity > 1 ? ` <small class="muted">${i.quantity} × ${esc(brl(i.unit_price_cents))}</small>` : ''}</p></div>` +
             '<div class="cart-line-actions">' +
             `<form method="post" action="/carrinho/atualizar" class="qty-form"><input type="hidden" name="sku" value="${esc(i.sku)}">` +
             `<span class="stepper"><button type="button" class="icon-btn" data-step="-1" aria-label="Diminuir quantidade">${icon('minus', 16)}</button>` +
