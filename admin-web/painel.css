@@ -844,12 +844,12 @@ ol.pick-list { list-style: none; padding: 0; margin-inline: 0; }
 .cv-lote-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 84px; gap: 6px; }
 .cv-lote-grid > * { min-width: 0; width: 100%; }
 .cv-lote-grid .input, .cv-lote-grid .select { min-height: 38px; padding: 8px 10px; }
-.cv-lote-grid input[data-k=legenda] { grid-column: span 2; }
+.cv-lote-grid input[data-k=legenda] { grid-column: 1 / -1; }
 .cv-lote-estado { margin: 6px 0 0; min-height: 1em; display: flex; align-items: center; gap: 4px; }
 .cv-lote-estado:empty { display: none; }
 .cv-lote-estado.is-erro { color: var(--red); }
 .cv-lote-estado.is-ok { color: var(--green-700); }
-@media (max-width: 560px) { .cv-lote-item { grid-template-columns: 56px minmax(0, 1fr) auto; } .cv-lote-midia { width: 56px; } .cv-lote-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .cv-lote-grid input[data-k=legenda] { grid-column: 1 / -1; } }
+@media (max-width: 560px) { .cv-lote-item { grid-template-columns: 56px minmax(0, 1fr) auto; } .cv-lote-midia { width: 56px; } .cv-lote-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 .endereco { font-style: normal; line-height: 1.45; }
 /* Vantagens da página do produto (Página inicial) */
 .vantagem-edit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; align-items: center; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
