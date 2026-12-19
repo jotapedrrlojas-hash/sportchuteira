@@ -331,3 +331,18 @@ test('"Leve mais, pague menos": opções clicáveis com os preços das campanhas
   const benefits = await merchRepository(s.db, { log: () => {}, ttl: 0 }).cartBenefits(new Map([['SC-chuteira-campo-40', 3]]));
   assert.equal(60000 - benefits.discount_cents, 45000);
 });
+
+test('combo com preço fechado: carrinho, Pix e pedido cobram o preço do combo', async (t) => {
+  const s = await setup(t);
+  await s.campanha('criar', { nome: 'Combo dupla', beneficio: 'bundle', valor: '29990', escopo: 'products', produtos: ['chuteira-campo', 'chuteira-futsal'], combo_cada: true, ...periodo() });
+  const add = (slug) => s.request('/carrinho/adicionar', { method: 'POST', form: { slug, variante: '40|Preta' } });
+  await add('chuteira-campo');
+  assert.match((await s.request('/carrinho')).html, /Adicione Chuteira Futsal Max para fechar o combo por R\$\s299,90/);
+  await add('chuteira-futsal');
+  assert.match((await s.request('/carrinho')).html, /Combo dupla<\/dt><dd>− R\$\s?100,10/);
+  const done = await s.request('/finalizar', { method: 'POST', form: buyerFor((await s.request('/finalizar')).html) });
+  assert.equal(done.res.status, 303);
+  assert.equal(s.paradise.calls.find((c) => c.path === '/api/v1/transaction').body.amount, 29990);
+  const orderId = done.res.headers.get('location').split('/').pop();
+  assert.deepEqual((await s.db.query('SELECT discount_cents, total_cents FROM sports.orders WHERE id = $1', [orderId])).rows[0], { discount_cents: 10010, total_cents: 29990 });
+});

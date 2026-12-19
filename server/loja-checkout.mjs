@@ -613,8 +613,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     if (won) return `<div class="promo-progress is-done" role="status" data-gift-won="${esc(won.sku)}">${icon('check', 20)}<p><b>Você ganhou ${esc(won.gift || won.product_name)}!</b> <span>Já está no seu carrinho por R$ 0,00.</span></p></div>`;
     const h = (benefits?.hints ?? []).find((x) => x.featured && faltaTexto(x, brl));
     if (!h) return '';
-    return `<div class="promo-progress" role="status">${icon('gift', 20)}<p><b>${esc(faltaTexto(h, brl))}</b> <span>O brinde entra sozinho no carrinho, por R$ 0,00.</span></p>` +
-      `<progress max="100" value="${progresso(h)}" aria-label="Progresso até o brinde">${progresso(h)}%</progress></div>`;
+    return `<div class="promo-progress" role="status">${icon(h.benefit === 'gift' ? 'gift' : 'tag', 20)}<p><b>${esc(faltaTexto(h, brl))}</b> <span>${h.benefit === 'gift' ? 'O brinde entra sozinho no carrinho, por R$ 0,00.' : 'O desconto entra sozinho no carrinho.'}</span></p>` +
+      `<progress max="100" value="${progresso(h)}" aria-label="Progresso até ${h.benefit === 'gift' ? 'o brinde' : 'o desconto'}">${progresso(h)}%</progress></div>`;
   };
   /** Total = produtos − desconto da campanha − cupom + frete (o mesmo cálculo que o banco faz no pedido). */
   const summary = (items, subtotal, option = null, coupon = null, extra = '', benefits = noBenefits()) => {

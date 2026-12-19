@@ -1125,7 +1125,7 @@
       var total = n * unit, d = 0;
       rules.forEach(function (r) {
         if (n < r.q || total < r.s) return;
-        var x = r.b === 'percent' ? Math.floor(total * r.v / 100) : Math.min(r.v, total);
+        var x = r.b === 'bundle' ? Math.floor(n / r.q) * Math.max(0, r.q * unit - r.v) : r.b === 'percent' ? Math.floor(total * r.v / 100) : Math.min(r.v, total);
         if (x > d) d = x;
       });
       return total - Math.min(d, Math.max(total - 1, 0));

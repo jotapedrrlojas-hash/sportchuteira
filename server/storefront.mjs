@@ -173,7 +173,7 @@ function campaignHref(c, firstProduct) {
 
 const promoDate = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 /** Letra miúda da promoção: validade, estoque do brinde e como entra no carrinho (o mesmo texto em toda a loja). */
-const promoFine = (c) => `Válido até ${promoDate(c.ends_at)}` + (c.benefit === 'gift' ? ', enquanto durar o estoque do brinde. O brinde entra sozinho no carrinho, por R$ 0,00.' : '. O desconto aparece no carrinho.');
+const promoFine = (c) => `Válido até ${promoDate(c.ends_at)}` + (c.benefit === 'gift' ? ', enquanto durar o estoque do brinde. O brinde entra sozinho no carrinho, por R$ 0,00.' : c.benefit === 'bundle' ? '. O preço do combo entra sozinho no carrinho.' : '. O desconto aparece no carrinho.');
 
 /**
  * Promoção principal (migração 043): a regra do painel, em destaque logo abaixo do banner da home.
@@ -209,7 +209,7 @@ function campaignCards(campaigns, base, c = {}) {
     `<h2 id="camp-title">${esc(c.title || 'Vantagens em vigor')}</h2>${c.text ? `<p class="sec-lede">${esc(c.text)}</p>` : ''}</div></div><div class="campaign-cards">` +
     campaigns.map((c) => `<a class="campaign-card campaign-card--${c.benefit === 'gift' ? 'gift' : 'off'}" href="${esc(campaignHref(c, c.first_product))}">` +
       (c.benefit === 'gift' && c.gift_image && base ? `<span class="campaign-art">${imageFor({ storage_key: c.gift_image, alt_text: '' }, base, { sizes: '160px' })}</span>` : `<span class="campaign-art campaign-art--icon" aria-hidden="true">${icon(c.benefit === 'gift' ? 'box' : 'tag', 36)}</span>`) +
-      `<span class="campaign-copy"><small>${c.benefit === 'gift' ? 'Brinde' : 'Desconto no carrinho'}</small><b>${esc(c.headline || c.name)}</b>` +
+      `<span class="campaign-copy"><small>${c.benefit === 'gift' ? 'Brinde' : c.benefit === 'bundle' ? 'Combo' : 'Desconto no carrinho'}</small><b>${esc(c.headline || c.name)}</b>` +
       `<span>${esc(fecharFrase(campaignLabel(c, brl)))} ${esc(promoFine(c))}</span>` +
       `<em>Ver produtos ${icon('arrow', 16)}</em></span></a>`).join('') + '</div></section>';
 }
@@ -595,7 +595,7 @@ export function volumeTotal(rules, n, unit) {
   let d = 0;
   for (const r of rules) {
     if (n < r.q || total < r.s) continue;
-    const x = r.b === 'percent' ? Math.floor((total * r.v) / 100) : Math.min(r.v, total);
+    const x = r.b === 'bundle' ? Math.floor(n / r.q) * Math.max(0, r.q * unit - r.v) : r.b === 'percent' ? Math.floor((total * r.v) / 100) : Math.min(r.v, total);
     if (x > d) d = x;
   }
   return total - Math.min(d, Math.max(total - 1, 0));
@@ -605,17 +605,28 @@ export function volumeTotal(rules, n, unit) {
  * Promoções do produto, no formato compacto: card de brinde, "Leve mais, pague menos" clicável (escolhe a
  * quantidade) e as demais campanhas em lista curta. Valores calculados com as campanhas reais do painel.
  */
-function campaignBlock(campaigns, unit = null, footwear = true) {
+function campaignBlock(campaigns, unit = null, footwear = true, current = '', base = null) {
   if (!campaigns.length) return '';
   const gifts = campaigns.filter((c) => c.benefit === 'gift').sort((a, b) => Number(b.featured) - Number(a.featured)).slice(0, 2);
-  const discounts = campaigns.filter((c) => c.benefit !== 'gift' && !c.combo_label);
+  // Combo com preço fechado: card próprio, com os outros produtos que fecham o combo.
+  const bundles = campaigns.filter((c) => c.benefit === 'bundle').sort((a, b) => Number(b.featured) - Number(a.featured)).slice(0, 3);
+  const discounts = campaigns.filter((c) => c.benefit !== 'gift' && !c.combo_label && !c.bundle_each);
   const volume = discounts.filter((c) => c.min_quantity >= 2);
-  const others = campaigns.filter((c) => !gifts.includes(c) && !volume.includes(c));
+  const others = campaigns.filter((c) => !gifts.includes(c) && !bundles.includes(c) && !volume.includes(c));
   const giftCards = gifts.map((c) => {
     const always = c.scope === 'all' && c.min_quantity <= 1 && !c.min_subtotal_cents && !c.combo_label;
     // A regra é sempre o texto gerado dos campos da campanha (o mesmo da home e do carrinho), nunca um texto livre.
     return `<div class="offer-card offer-card--gift${c.featured ? ' offer-card--main' : ''}">${icon('gift', 26)}<div><p class="offer-title">${c.featured ? 'Promoção automática' : always ? 'Brinde em toda compra' : 'Ganhe um brinde'}</p>` +
       `<p>${esc(fecharFrase(campaignLabel(c, brl)))}</p><small>${esc(promoFine(c))}</small></div></div>`;
+  }).join('');
+  const bundleCards = bundles.map((c) => {
+    const rest = (c.bundle_products ?? []).filter((p) => p.slug !== current).slice(0, c.bundle_each ? 9 : 4);
+    return `<div class="offer-card offer-card--bundle${c.featured ? ' offer-card--main' : ''}"><p class="offer-title">${icon('tag', 20)} Combo: ${c.min_quantity} por ${esc(brl(c.value))}</p>` +
+      `<p>${esc(fecharFrase(campaignLabel(c, brl)))}</p>` +
+      (rest.length ? `<p class="bundle-lead">${c.bundle_each ? 'Complete o combo com:' : 'Combine com:'}</p><ul class="bundle-items">` + rest.map((p) => `<li><a href="${esc(route(p.slug))}">` +
+        `${p.storage_key && base ? imageFor({ storage_key: p.storage_key, alt_text: '' }, base, { sizes: '64px' }) : ''}<span>${esc(p.name)}</span>${icon('arrow', 16)}</a></li>`).join('') + '</ul>'
+        : c.scope === 'all' ? '' : `<a class="bundle-more" href="${esc(campaignHref(c))}">Ver produtos do combo ${icon('arrow', 16)}</a>`) +
+      `<small>${esc(promoFine(c))}</small></div>`;
   }).join('');
   let tiers = '';
   if (volume.length && unit) {
@@ -632,7 +643,7 @@ function campaignBlock(campaigns, unit = null, footwear = true) {
   }
   const date = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
   const list = others.length ? '<ul class="offer-list">' + others.map((c) => `<li>${icon('tag', 16)}<span><b>${esc(campaignLabel(c, brl))}</b> <small>até ${esc(date(c.ends_at))}, no carrinho</small></span></li>`).join('') + '</ul>' : '';
-  return `<section class="pdp-offers" aria-label="Promoções deste produto">${giftCards}${tiers}${list}</section>`;
+  return `<section class="pdp-offers" aria-label="Promoções deste produto">${giftCards}${bundleCards}${tiers}${list}</section>`;
 }
 
 /**
@@ -714,7 +725,7 @@ function product(p, base, ui = {}, related = [], { perks = [], reviews = null, p
       (color.length === 1 ? `<p class="product-color">Cor: <strong>${esc(color[0])}</strong></p>` : '') +
       colorSwatches(colors, p.slug, base) +
       priceBlock +
-      campaignBlock(campaigns, lowest, footwear) +
+      campaignBlock(campaigns, lowest, footwear, p.slug, base) +
       (ui.buy ? buyForm(p, variants, ui) + (availableSizes.length ? shippingCalcBox({ origem: 'produto' }) : '')
         : `<p class="product-color">${availableSizes.length ? `Numerações disponíveis: <strong>${esc(availableSizes.join(', '))}</strong>` + (availableSizes.length < variants.length ? ` · Sem estoque: ${esc(variants.filter((v) => !v.available).map((v) => v.size).join(', '))}` : '') : 'Sem estoque no momento.'}</p>` +
           (whatsappLink() ? `<p class="notice">A compra online deste modelo ainda não está disponível. <a href="${esc(whatsappLink(`Olá! Tenho interesse no produto ${p.product_name}.`))}" target="_blank" rel="noopener">Fale com o atendimento</a> para consultar.</p>` : '<p class="notice">A compra online deste modelo ainda não está disponível.</p>')) +
@@ -997,7 +1008,7 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
     for (const s of slugs) {
       const list = [];
       if (members[s]?.includes('premium')) list.push({ label: 'Premium', tone: 'premium' });
-      if (camps[s]?.length) list.push({ label: campaignBadge(camps[s][0]), tone: 'gift' });
+      if (camps[s]?.length) list.push({ label: campaignBadge(camps[s][0], brl), tone: 'gift' });
       if (list.length) tags[s] = list;
     }
     return { ratings, promos, tags };

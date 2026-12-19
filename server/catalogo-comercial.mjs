@@ -103,8 +103,17 @@ export function merchRepository(db, { log = console.error, ttl = 60_000 } = {}) 
     try {
       const { rows } = await db.query('SELECT id, featured, gift_label FROM sports.public_campaign_promo WHERE id = ANY($1::bigint[])', [[...new Set(result.rows.map((r) => r[key]))]]);
       const extra = new Map(rows.map((r) => [String(r.id), r]));
-      return { rows: result.rows.map((r) => ({ ...r, featured: Boolean(extra.get(String(r[key]))?.featured), gift_label: extra.get(String(r[key]))?.gift_label ?? null })) };
-    } catch { return result; }
+      result = { rows: result.rows.map((r) => ({ ...r, featured: Boolean(extra.get(String(r[key]))?.featured), gift_label: extra.get(String(r[key]))?.gift_label ?? null })) };
+    } catch { /* sem a migração 043: nenhuma é a principal */ }
+    // Combo com preço fechado (migração 063): produtos à venda; some da loja se faltar um dos itens obrigatórios.
+    if (!result.rows.some((r) => r.benefit === 'bundle')) return result;
+    const { rows: bundles } = await db.query('SELECT id, bundle_each, complete, products FROM sports.public_campaign_bundles WHERE id = ANY($1::bigint[])', [[...new Set(result.rows.filter((r) => r.benefit === 'bundle').map((r) => r[key]))]]).catch(() => ({ rows: [] }));
+    const byId = new Map(bundles.map((b) => [String(b.id), b]));
+    return { rows: result.rows.flatMap((r) => {
+      if (r.benefit !== 'bundle') return [r];
+      const b = byId.get(String(r[key]));
+      return b?.complete ? [{ ...r, bundle_each: b.bundle_each, bundle_products: b.products, first_product: b.products[0]?.slug ?? null }] : [];
+    }) };
   };
   return {
     isReady,
@@ -184,6 +193,7 @@ export const campaignLabel = (c, brl) => textoRegra(promoShape(c), brl);
 export const fecharFrase = (t) => { const s = String(t ?? '').trim(); return !s || /[.!?…]$/.test(s) ? s : s + '.'; };
 /** Campanha da loja (public_campaigns / campaigns_for_products) no formato de admin-web/regra-promocao.mjs. */
 export const promoShape = (c) => ({ benefit: c.benefit, value: c.value, scope: c.scope, scope_value: c.scope_value, min_quantity: c.min_quantity,
-  min_subtotal_cents: c.min_subtotal_cents, gift: c.gift_label || c.gift_name || '', combo_label: c.combo_label || '' });
+  min_subtotal_cents: c.min_subtotal_cents, gift: c.gift_label || c.gift_name || '', combo_label: c.combo_label || '',
+  bundle_each: Boolean(c.bundle_each), bundle_names: (c.bundle_products ?? []).map((p) => p.name) });
 /** Selo curto para os cards. */
-export const campaignBadge = (c) => (c.combo_label && c.benefit !== 'gift' ? 'Combo com desconto' : c.benefit === 'gift' ? 'Ganhe brinde' : c.benefit === 'percent' ? `−${c.value}% no carrinho` : 'Desconto no carrinho');
+export const campaignBadge = (c, brl) => (c.benefit === 'bundle' ? (c.bundle_each || !brl ? 'Combo com desconto' : `${c.min_quantity} por ${brl(c.value)}`) : c.combo_label && c.benefit !== 'gift' ? 'Combo com desconto' : c.benefit === 'gift' ? 'Ganhe brinde' : c.benefit === 'percent' ? `−${c.value}% no carrinho` : 'Desconto no carrinho');
