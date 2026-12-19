@@ -105,6 +105,12 @@ export function merchRepository(db, { log = console.error, ttl = 60_000 } = {}) 
       const extra = new Map(rows.map((r) => [String(r.id), r]));
       result = { rows: result.rows.map((r) => ({ ...r, featured: Boolean(extra.get(String(r[key]))?.featured), gift_label: extra.get(String(r[key]))?.gift_label ?? null })) };
     } catch { /* sem a migração 043: nenhuma é a principal */ }
+    // Combo com produto escolhido (migração 064): quais levar junto; some da loja se todos esgotarem.
+    if (result.rows.some((r) => r.combo_label)) {
+      const { rows } = await db.query('SELECT id, products FROM sports.public_combo_products WHERE id = ANY($1::bigint[])', [[...new Set(result.rows.filter((r) => r.combo_label).map((r) => r[key]))]]).catch(() => ({ rows: [] }));
+      const extra = new Map(rows.map((r) => [String(r.id), r.products]));
+      result = { rows: result.rows.map((r) => (extra.has(String(r[key])) ? { ...r, combo_products: extra.get(String(r[key])) } : r)).filter((r) => !r.combo_products || r.combo_products.length) };
+    }
     // Combo com preço fechado (migração 063): produtos à venda; some da loja se faltar um dos itens obrigatórios.
     if (!result.rows.some((r) => r.benefit === 'bundle')) return result;
     const { rows: bundles } = await db.query('SELECT id, bundle_each, complete, products FROM sports.public_campaign_bundles WHERE id = ANY($1::bigint[])', [[...new Set(result.rows.filter((r) => r.benefit === 'bundle').map((r) => r[key]))]]).catch(() => ({ rows: [] }));

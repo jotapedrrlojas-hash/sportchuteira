@@ -609,7 +609,7 @@ function campaignBlock(campaigns, unit = null, footwear = true, current = '', ba
   if (!campaigns.length) return '';
   const gifts = campaigns.filter((c) => c.benefit === 'gift').sort((a, b) => Number(b.featured) - Number(a.featured)).slice(0, 2);
   // Combo com preço fechado: card próprio, com os outros produtos que fecham o combo.
-  const bundles = campaigns.filter((c) => c.benefit === 'bundle').sort((a, b) => Number(b.featured) - Number(a.featured)).slice(0, 3);
+  const bundles = campaigns.filter((c) => c.benefit === 'bundle' || (c.benefit !== 'gift' && c.combo_products)).sort((a, b) => Number(b.featured) - Number(a.featured)).slice(0, 3);
   const discounts = campaigns.filter((c) => c.benefit !== 'gift' && !c.combo_label && !c.bundle_each);
   const volume = discounts.filter((c) => c.min_quantity >= 2);
   const others = campaigns.filter((c) => !gifts.includes(c) && !bundles.includes(c) && !volume.includes(c));
@@ -620,10 +620,13 @@ function campaignBlock(campaigns, unit = null, footwear = true, current = '', ba
       `<p>${esc(fecharFrase(campaignLabel(c, brl)))}</p><small>${esc(promoFine(c))}</small></div></div>`;
   }).join('');
   const bundleCards = bundles.map((c) => {
-    const rest = (c.bundle_products ?? []).filter((p) => p.slug !== current).slice(0, c.bundle_each ? 9 : 4);
-    return `<div class="offer-card offer-card--bundle${c.featured ? ' offer-card--main' : ''}"><p class="offer-title">${icon('tag', 20)} Combo: ${c.min_quantity} por ${esc(brl(c.value))}</p>` +
+    // "Qualquer chuteira + produto X": na página do X, o link leva às chuteiras; nas outras, ao X.
+    const second = c.combo_products?.some((p) => p.slug === current);
+    const title = c.benefit === 'bundle' ? `${c.min_quantity} por ${brl(c.value)}` : c.benefit === 'percent' ? `${c.value}% de desconto` : `${brl(c.value)} de desconto`;
+    const rest = (c.bundle_products ?? (second ? [] : c.combo_products) ?? []).filter((p) => p.slug !== current).slice(0, c.bundle_each ? 9 : 4);
+    return `<div class="offer-card offer-card--bundle${c.featured ? ' offer-card--main' : ''}"><p class="offer-title">${icon('tag', 20)} Combo: ${esc(title)}</p>` +
       `<p>${esc(fecharFrase(campaignLabel(c, brl)))}</p>` +
-      (rest.length ? `<p class="bundle-lead">${c.bundle_each ? 'Complete o combo com:' : 'Combine com:'}</p><ul class="bundle-items">` + rest.map((p) => `<li><a href="${esc(route(p.slug))}">` +
+      (rest.length ? `<p class="bundle-lead">${c.bundle_each || c.combo_products ? 'Complete o combo com:' : 'Combine com:'}</p><ul class="bundle-items">` + rest.map((p) => `<li><a href="${esc(route(p.slug))}">` +
         `${p.storage_key && base ? imageFor({ storage_key: p.storage_key, alt_text: '' }, base, { sizes: '64px' }) : ''}<span>${esc(p.name)}</span>${icon('arrow', 16)}</a></li>`).join('') + '</ul>'
         : c.scope === 'all' ? '' : `<a class="bundle-more" href="${esc(campaignHref(c))}">Ver produtos do combo ${icon('arrow', 16)}</a>`) +
       `<small>${esc(promoFine(c))}</small></div>`;

@@ -118,5 +118,63 @@ test('texto do combo e reversão sem apagar campanha', async (t) => {
   assert.deepEqual((await db.query('SELECT benefit, active FROM sports.campaigns')).rows, [{ benefit: 'bundle', active: false }]);
   await assert.rejects(campanha('ativar', { id }), /campaigns_bundle_off/);
   for (let i = 0; i < 2; i++) await db.exec(await readFile(new URL('063_combo_preco_fechado.sql', dir), 'utf8'));
+  await db.exec(await readFile(new URL('064_combo_produto_escolhido.sql', dir), 'utf8'));
+  await campanha('ativar', { id });
+});
+
+// Migração 064: "qualquer chuteira + produto X".
+const maisX = (extra = {}) => combo({ nome: 'Chuteira + X', beneficio: 'percent', valor: 10, escopo: 'department', alvo: 'chuteiras', produtos: [], qtd_minima: 1, combo_escopo: 'products', combo_produtos: ['x'], ...extra });
+async function comX(t) {
+  const s = await setup(t);
+  await s.db.exec(`INSERT INTO sports.products (category_id, slug, name, published_at) SELECT id, 'x', 'Garrafa X', now() FROM sports.categories WHERE slug = 'garrafas-hidratacao';
+    INSERT INTO sports.variants (product_id, sku, size_label, color_label, price_cents, unlimited_stock) SELECT id, 'x-u', 'Único', 'Azul', 5000, true FROM sports.products WHERE slug = 'x'`);
+  return s;
+}
+
+test('qualquer chuteira + produto X: só com os dois no carrinho', async (t) => {
+  const { db, campanha, carrinho } = await comX(t);
+  await campanha('criar', maisX());
+  const off = async (l) => (await carrinho(l)).discount_cents;
+  assert.equal(await off({ 'a-40': 2 }), 0);
+  assert.equal(await off({ 'x-u': 2 }), 0);
+  assert.equal(await off({ 'a-40': 1, 'x-u': 1 }), 2500);
+  assert.equal(await off({ 'fora-40': 1, 'x-u': 1 }), 5500, 'qualquer chuteira');
+  const falta = async (l) => faltaTexto((await carrinho(l)).hints[0], brl);
+  assert.equal(await falta({ 'a-40': 1 }), 'Adicione Garrafa X para liberar o desconto');
+  assert.equal(await falta({ 'x-u': 1 }), 'Falta 1 chuteira para liberar o desconto');
+  await db.exec("UPDATE sports.variants SET active = false WHERE sku = 'x-u'");
+  assert.deepEqual((await carrinho({ 'a-40': 1 })).hints, [], 'X esgotado: a loja não sugere');
+  assert.equal((await merchRepository(db, { log: () => {}, ttl: 0 }).productCampaigns(['a'])).a, undefined);
+});
+
+test('produto X que também é chuteira não conta duas vezes; desconto em reais; validações', async (t) => {
+  const { campanha, carrinho } = await comX(t);
+  await campanha('criar', maisX({ combo_produtos: ['c'], beneficio: 'fixed', valor: 3000, minimo: 3001 }));
+  const off = async (l) => (await carrinho(l)).discount_cents;
+  assert.equal(await off({ 'c-40': 1 }), 0, 'uma unidade sozinha não é combo');
+  assert.equal(faltaTexto((await carrinho({ 'c-40': 1 })).hints[0], brl), 'Falta 1 chuteira para liberar o desconto');
+  assert.equal(await off({ 'c-40': 2 }), 3000);
+  assert.equal(await off({ 'a-40': 1, 'c-40': 1 }), 3000);
+  assert.equal(await off({ 'a-40': 1, 'b-40': 1 }), 0);
+  await assert.rejects(campanha('criar', maisX({ combo_produtos: [] })), /escolha de 1 a 100/);
+  await assert.rejects(campanha('criar', maisX({ combo_produtos: ['nao-existe'] })), /não existe/);
+  assert.equal(textoRegra({ benefit: 'fixed', value: 3000, min_subtotal_cents: 3001, scope: 'department', scope_value: 'chuteiras', min_quantity: 1, combo_label: 'Garrafa X' }, brl), 'Na compra de 1 chuteira levando também Garrafa X, ganhe R$ 30,00 de desconto');
+});
+
+test('loja: chuteira leva ao produto X, e o produto X leva às chuteiras', async (t) => {
+  const { db, campanha } = await comX(t);
+  const { id } = await campanha('criar', maisX());
+  const app = express().use(createStorefront({ db, log: () => {} }));
+  const server = app.listen(0); t.after(() => server.close());
+  await new Promise((ok) => server.once('listening', ok));
+  const get = async (p) => (await fetch(`http://127.0.0.1:${server.address().port}${p}`)).text();
+  const a = await get('/produto/a');
+  assert.match(a, /Combo: 10% de desconto/);
+  assert.match(a, /Na compra de 1 chuteira levando também Garrafa X, ganhe 10% de desconto\./);
+  assert.match(a, /bundle-items"><li><a href="\/produto\/x"/);
+  assert.match(await get('/produto/x'), /class="bundle-more" href="\/catalogo\?departamento=chuteiras"/);
+  await db.exec(await readFile(new URL('../reverter/064_combo_produto_escolhido_down.sql', dir), 'utf8'));
+  await assert.rejects(campanha('ativar', { id }), /campaigns_combo_products_off/);
+  for (let i = 0; i < 2; i++) await db.exec(await readFile(new URL('064_combo_produto_escolhido.sql', dir), 'utf8'));
   await campanha('ativar', { id });
 });
