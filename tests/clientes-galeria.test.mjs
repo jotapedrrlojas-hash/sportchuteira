@@ -169,3 +169,9 @@ test('painel: a CSP deixa abrir o vídeo escolhido (blob:) para tirar capa e dur
     .headers.flatMap((h) => h.headers).find((h) => h.key === 'Content-Security-Policy').value;
   for (const csp of [meta, header]) assert.match(csp, /media-src 'self' blob:/);
 });
+
+test('painel: o envio não pede número de pedido e a edição mantém o vínculo antigo', async () => {
+  const js = await readFile(new URL('../admin-web/clientes-galeria.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(js, /name="pedido"|data-k="pedido"|Pedido #/);
+  assert.match(js, /pedido: item\.pedido \?\? ''/);
+});

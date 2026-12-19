@@ -76,7 +76,7 @@ export async function clientesGaleria(box, ctx) {
   const card = (i, n) => `<article class="card cv-adm">
       <div class="cv-adm-media">${i.tipo === 'video' || i.arquivo ? `<img src="${esc(ctx.imagem(i.tipo === 'video' ? i.poster : i.arquivo, 360))}" alt="" loading="lazy">` : ''}${i.tipo === 'video' ? `<span class="cv-adm-tag">${icon('play', 14)} ${i.duracao ? esc(String(i.duracao).replace('.', ',')) + ' s' : 'Vídeo'}</span>` : ''}</div>
       <div class="card-body"><p><b>${esc(i.nome)}</b> · ${esc(i.cidade)}/${esc(i.uf)} · ${esc(mesAno(i.mes))}</p>
-        <p>${i.status === 'publicado' ? badge('Publicado', 'success') : badge('Rascunho', 'neutral')} ${i.destaque ? badge('Destaque', 'info') : ''} ${i.pedido ? `<small class="muted">Pedido #${esc(i.pedido)}</small>` : ''}</p>
+        <p>${i.status === 'publicado' ? badge('Publicado', 'success') : badge('Rascunho', 'neutral')} ${i.destaque ? badge('Destaque', 'info') : ''}</p>
         ${i.produtos.length ? `<p class="small muted">${i.produtos.map((p) => esc(p.name)).join(', ')}</p>` : '<p class="small muted">Sem produto ligado</p>'}
         ${i.legenda ? `<p class="small">“${esc(i.legenda)}”</p>` : ''}
         <div class="acoes">
@@ -133,7 +133,6 @@ function editor(ctx, item) {
       ${campo('UF', `<select name="uf" required>${opcoesUf(item.uf)}</select>`)}</div>
     ${campo('Produtos (opcional)', `<div data-produtos></div><button type="button" class="btn btn--secondary btn--sm" data-escolher>${icon('search', 14)} Escolher produtos</button>`, 'O envio aparece na página desses produtos.')}
     ${campo('Legenda (opcional)', `<input name="legenda" maxlength="160" value="${esc(item.legenda ?? '')}" placeholder="Ex.: Chegou em 4 dias, perfeita!">`)}
-    ${campo('Pedido relacionado (opcional)', `<input name="pedido" inputmode="numeric" maxlength="12" value="${esc(item.pedido ?? '')}" placeholder="Número do pedido">`, 'Fica só no painel, nunca aparece na loja.')}
     <div class="grid-2">${campo('Situação', `<select name="status"><option value="rascunho"${item.status !== 'publicado' ? ' selected' : ''}>Rascunho</option><option value="publicado"${item.status === 'publicado' ? ' selected' : ''}>Publicado</option></select>`)}
       <label class="check mt-2"><input type="checkbox" name="destaque"${item.destaque ? ' checked' : ''}> Destaque (aparece primeiro na página inicial)</label></div>
     <p class="field-error" role="alert" data-erro></p>
@@ -152,7 +151,8 @@ function editor(ctx, item) {
     if (!v('nome') || !v('cidade') || !v('uf') || !v('mes')) return erro('Preencha nome, cidade, UF e mês.');
     carregando(d.corpo.querySelector('[data-salvar]'), async () => {
       try {
-        await call(ctx, 'salvar', { id: item.id, nome: v('nome'), cidade: v('cidade'), uf: v('uf'), mes: v('mes'), legenda: v('legenda'), pedido: v('pedido'),
+        await call(ctx, 'salvar', { id: item.id, nome: v('nome'), cidade: v('cidade'), uf: v('uf'), mes: v('mes'), legenda: v('legenda'),
+          pedido: item.pedido ?? '', // sem campo na tela: mantém o vínculo de envios antigos
           status: v('status'), destaque: f.elements.destaque.checked, produtos: produtos.map((p) => p.slug) });
         ctx.aviso('Alterações salvas.');
         d.fechar(); ctx.recarregar();
@@ -168,7 +168,7 @@ const MAX_LOTE = 20;
 
 /**
  * Envio em lote: escolhe (ou arrasta) vários arquivos de uma vez; cada arquivo vira um envio.
- * Mês, produtos, situação e destaque valem para todos; nome, cidade, UF, legenda e pedido são de cada linha.
+ * Mês, produtos, situação e destaque valem para todos; nome, cidade, UF e legenda são de cada linha.
  * Salva um por vez: o que falhar fica na lista (com o motivo) para corrigir e tentar de novo, sem duplicar o que já entrou.
  */
 function envioEmLote(ctx) {
@@ -230,7 +230,6 @@ function envioEmLote(ctx) {
           <input class="input" name="nome" data-k="nome" maxlength="30" placeholder="Nome" aria-label="Primeiro nome do cliente" autocomplete="off">
           <input class="input" name="cidade" data-k="cidade" maxlength="60" placeholder="Cidade" aria-label="Cidade">
           <select class="select" name="uf" data-k="uf" aria-label="UF">${opcoesUf()}</select>
-          <input class="input" name="pedido" data-k="pedido" inputmode="numeric" maxlength="12" placeholder="Pedido" aria-label="Número do pedido (opcional)">
           <input class="input" name="legenda" data-k="legenda" maxlength="160" placeholder="Legenda (opcional)" aria-label="Legenda">
         </div>
         <p data-estado class="small cv-lote-estado"></p>
@@ -313,7 +312,7 @@ function envioEmLote(ctx) {
       const enviados = [];
       try {
         const m = l.midia;
-        const dados = { ...comuns, id: null, nome: t(l, 'nome'), cidade: t(l, 'cidade'), uf: t(l, 'uf'), legenda: t(l, 'legenda'), pedido: t(l, 'pedido'),
+        const dados = { ...comuns, id: null, nome: t(l, 'nome'), cidade: t(l, 'cidade'), uf: t(l, 'uf'), legenda: t(l, 'legenda'),
           tipo: m.tipo, largura: m.largura, altura: m.altura };
         dados.arquivo = await ctx.enviarArquivoCliente(m.arquivo); enviados.push(dados.arquivo);
         if (m.tipo === 'video') { dados.poster = await ctx.enviarArquivoCliente(m.capa); enviados.push(dados.poster); dados.duracao = m.duracao; }
