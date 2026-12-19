@@ -1727,6 +1727,18 @@ body:has(.card-box) .whatsapp { display: none; }
 .offer-card--gift p { margin: 0; color: var(--ink-soft); line-height: 1.45; }
 .offer-card--gift p.offer-title { color: var(--ink); }
 .offer-card--gift small { display: block; margin-top: 4px; font-size: .74rem; color: var(--ink-soft); opacity: .85; }
+.offer-card--bundle p { margin: 0; color: var(--ink-soft); line-height: 1.45; }
+.offer-card--bundle p.offer-title { margin-bottom: 4px; color: var(--ink); }
+.offer-card--bundle .offer-title svg { flex: none; color: var(--blue); }
+.offer-card--bundle > small { display: block; margin-top: 10px; font-size: .74rem; color: var(--ink-soft); }
+.offer-card--bundle p.bundle-lead { margin-top: 10px; font-size: .82rem; font-weight: 700; color: var(--ink); }
+.bundle-items { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.bundle-items a { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); font-size: .86rem; font-weight: 600; text-decoration: none; }
+.bundle-items a:hover { border-color: var(--ink); }
+.bundle-items img { flex: none; width: 48px; height: 48px; object-fit: contain; }
+.bundle-items span { flex: 1; min-width: 0; }
+.bundle-items svg, .bundle-more svg { flex: none; }
+.bundle-more { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 700; color: var(--ink); }
 .offer-card--volume .offer-title svg { color: var(--go-2, #16a34a); }
 .vol-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 10px; }
 .vol-options--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }

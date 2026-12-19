@@ -2,8 +2,9 @@
 // (prévia "Como aparece na loja") e pela loja (home, página do produto e carrinho), para que a regra nunca seja
 // descrita de dois jeitos. Sem dependências: roda no navegador e no Node.
 //
-// Campanha: { benefit: 'gift'|'percent'|'fixed', value, scope: 'all'|'department'|'category'|'collection'|'products',
-//   scope_value, min_quantity, min_subtotal_cents, gift (nome curto do brinde, ex.: "a Society"), combo_label }
+// Campanha: { benefit: 'gift'|'percent'|'fixed'|'bundle' (combo: value é o preço final), value, scope: 'all'|'department'|'category'|'collection'|'products',
+//   scope_value, min_quantity, min_subtotal_cents, gift (nome curto do brinde, ex.: "a Society"), combo_label,
+//   bundle_each (combo com um de cada produto), bundle_names (nomes dos produtos desse combo) }
 
 const ITEM = {
   chuteiras: ['chuteira', 'chuteiras'], bolas: ['bola', 'bolas'], bolsas: ['bolsa ou mochila', 'bolsas ou mochilas'],
@@ -32,6 +33,11 @@ export function premio(c, brl) {
  * "Na compra de 2 chuteiras participantes, a partir de R$ 300,00, ganhe a Society".
  */
 export function textoRegra(c, brl) {
+  if (c.benefit === 'bundle') {
+    const nomes = (c.bundle_names ?? []).filter(Boolean);
+    if (c.bundle_each) return `Leve ${nomes.length > 1 ? nomes.join(' + ') : 'um de cada produto do combo'} por ${brl(Number(c.value) || 0)}`;
+    return `Leve ${itens(c)} por ${brl(Number(c.value) || 0)}`;
+  }
   const qtd = itens(c);
   const valor = Number(c.min_subtotal_cents) > 0 ? brl(Number(c.min_subtotal_cents)) : '';
   const combo = c.combo_label ? ` levando também ${c.combo_label}` : '';
@@ -48,7 +54,7 @@ export function textoRegra(c, brl) {
  * Devolve '' quando nada falta.
  */
 export function faltaTexto(h, brl) {
-  const ganhar = h.benefit === 'gift' ? 'ganhar ' + (h.gift || 'o brinde') : 'liberar o desconto';
+  const ganhar = h.benefit === 'bundle' ? `fechar o combo${h.missing_combo ? '' : ` de ${h.min_quantity}`} por ${brl(Number(h.value) || 0)}` : h.benefit === 'gift' ? 'ganhar ' + (h.gift || 'o brinde') : 'liberar o desconto';
   const q = Number(h.missing_quantity) || 0, cents = Number(h.missing_cents) || 0;
   const partes = [q ? `${q} ${q === 1 ? 'item' : 'itens'}` : '', cents ? `${brl(cents)} em produtos participantes` : ''].filter(Boolean);
   if (h.missing_combo) partes.push(h.missing_combo);
