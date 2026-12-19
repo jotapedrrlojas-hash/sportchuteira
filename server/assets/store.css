@@ -1873,3 +1873,36 @@ body:has(.card-box) .whatsapp { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .quiz-cat, .quiz-size span { transition: none; } .quiz-cat:hover { transform: none; } }
 .check--lembrete small { display: block; margin-top: 2px; }
+
+/* Página de combo: escolher uma chuteira para levar junto (server/combo-pagina.mjs). */
+.combo-pick { display: grid; gap: 12px; padding: 16px; margin-bottom: 16px; border: 1.5px solid var(--ink); border-radius: 14px; background: var(--white); }
+.combo-pick h2 { margin: 0; font: 800 1.1rem/1.2 var(--display); }
+.combo-pick p { margin: 0; color: var(--ink-soft); line-height: 1.45; }
+.combo-pick > .button { width: 100%; }
+.combo-chosen { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.combo-chosen b, .combo-chosen small { display: block; }
+.combo-chosen small, .combo-item small { color: var(--ink-soft); font-size: .78rem; }
+.combo-chosen .link-button { min-height: 44px; }
+.combo-photo { display: block; aspect-ratio: 1; border-radius: 10px; background: var(--stage); overflow: hidden; }
+.combo-photo img { width: 100%; height: 100%; object-fit: contain; }
+.combo-sizes { margin: 14px 0; padding: 0; border: 0; min-width: 0; }
+.combo-sizes legend { padding: 0; margin-bottom: 8px; font-weight: 700; }
+.combo-pick .combo-total { font-size: 1rem; color: var(--ink); }
+.combo-total del { color: var(--ink-soft); }
+.combo-total b { font-size: 1.3rem; }
+.combo-dialog { width: min(760px, 96vw); height: min(820px, 92dvh); padding: 0 16px 16px; border: 0; border-radius: var(--r-lg); background: var(--white); color: var(--ink); overscroll-behavior: contain; }
+.combo-dialog::backdrop { background: rgb(10 11 13 / 70%); }
+.combo-dialog-head { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; padding: 14px 0 12px; background: var(--white); }
+.combo-dialog-head h2 { margin: 0; font: 800 1.2rem/1.2 var(--display); }
+.combo-dialog-head input { grid-column: 1 / -1; width: 100%; min-height: 48px; padding: 0 14px; border: 1.5px solid var(--line-strong); border-radius: 12px; font: inherit; font-size: 1rem; }
+.combo-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.combo-item { display: grid; gap: 4px; align-content: start; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); color: var(--ink); font: inherit; font-size: .88rem; text-align: left; cursor: pointer; }
+.combo-item:hover, .combo-item:focus-visible { border-color: var(--ink); }
+.combo-item[aria-busy="true"] { opacity: .55; }
+.combo-price { font-weight: 800; }
+.combo-status { margin: 12px 0; text-align: center; color: var(--ink-soft); }
+.combo-status:empty { display: none; }
+.combo-dialog > .button { width: 100%; margin-top: 12px; }
+@media (max-width: 560px) {
+  .combo-dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+}
