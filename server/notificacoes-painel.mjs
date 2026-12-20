@@ -9,12 +9,16 @@
  *   avaliacao  — avaliação de produto enviada pela loja, aguardando moderação
  *   resumo     — resumos agendados (manhã, tarde e noite) com dados reais do banco
  *
- * Rotas do painel (token de sessão do Supabase + perfil ativo em sports.admins):
+ * Rotas do painel (token de sessão do Supabase; só o superadmin, menos /acesso, que vale para todo admin ativo):
  *   GET  /api/painel/notificacoes/estado        → chave pública VAPID, tipos do perfil, aparelhos e histórico
  *   POST /api/painel/notificacoes/inscrever     { inscricao, tipos?, aparelho? } → ativa este aparelho
  *   POST /api/painel/notificacoes/preferencias  { endpoint, tipos }            → muda o que o aparelho recebe
  *   POST /api/painel/notificacoes/remover       { endpoint | id }              → desativa um aparelho
- *   POST /api/painel/notificacoes/teste         { endpoint?, resumo? }         → envia um teste (ou o resumo agora) só para quem pediu
+ *   POST /api/painel/notificacoes/teste         { endpoint?, resumo?, modelo? } → envia um teste, o resumo agora ou um exemplo de texto, só para quem pediu
+ *   POST /api/painel/notificacoes/config        { modelo?, resumo? }           → textos dos avisos e IA dos resumos (migração 065)
+ *   POST /api/painel/notificacoes/icone         { imagem }                     → ícone do app do painel (base64; null = padrão)
+ *   GET  /api/painel/notificacoes/icone/:lado   (180 | 192 | 512)              → PNG do ícone, público (o celular busca ao instalar)
+ *   POST /api/painel/notificacoes/previa-resumo { turno, estilo? }             → resumo escrito pela IA, sem enviar
  * Agendamento (Vercel Cron, Authorization: Bearer CRON_SECRET):
  *   GET  /api/cron/resumo-painel/:turno          (manha | tarde | noite)
  *
@@ -23,13 +27,16 @@
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { parseSubscription } from './web-push.mjs';
 import { aalDoToken } from './mfa-painel.mjs';
+import { TEXTOS, montarAviso, validarTexto } from '../admin-web/textos-aviso.mjs';
 
 const SP = 'America/Sao_Paulo';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VENDAS = ['superadmin', 'store_admin', 'gerente', 'atendimento', 'financeiro'];
 const VITRINE = ['superadmin', 'store_admin', 'gerente', 'marketing', 'atendimento'];
+const ICONE_PADRAO = new URL('../admin-web/icone-512.png', import.meta.url);
 const TODOS = ['superadmin', 'store_admin', 'gerente', 'atendimento', 'marketing', 'estoque', 'financeiro'];
 
 /** Tipos de notificação e perfis que podem recebê-los (conferido de novo a cada envio). */
@@ -61,6 +68,12 @@ const corta = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim();
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 const codigo = (e) => (/^[A-Za-z0-9_]{1,40}$/.test(e?.code ?? '') ? e.code : 'SEM_CODIGO');
 
+const FALHA_IA = {
+  chave_invalida: 'A chave da Anthropic (ANTHROPIC_API_KEY) foi recusada. Confira na Vercel.',
+  api_400: 'A Anthropic recusou o pedido. Confira se a conta tem créditos em platform.claude.com.',
+  limite: 'Muitos pedidos à IA em pouco tempo. Aguarde um minuto.',
+  numero_inventado: 'A IA usou um número que não está nos dados e o texto foi descartado. Tente de novo.',
+};
 const DICAS = [
   'Poste hoje um vídeo curto da chuteira mais vendida nos stories e no TikTok.',
   'Responda o WhatsApp em até 5 minutos: velocidade fecha venda.',
@@ -71,7 +84,7 @@ const DICAS = [
   'Destaque frete e prazo no atendimento: é a dúvida que mais trava a compra.',
 ];
 
-export function createNotificacoesPainel({ db, push = null, pushMotivo = null, verifyToken, allowedOrigins = [], cronSecret = '', log = console.error, now = () => new Date() }) {
+export function createNotificacoesPainel({ db, push = null, pushMotivo = null, verifyToken, allowedOrigins = [], cronSecret = '', resumoIa = null, iaMotivo = null, log = console.error, now = () => new Date() }) {
   let pronto = null, prontoEm = 0;
   async function migracaoOk() {
     if (pronto || (pronto === false && Date.now() - prontoEm < 60_000)) return Boolean(pronto);
@@ -81,6 +94,14 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
     return pronto;
   }
   const existe = async (tabela) => (await db.query('SELECT to_regclass($1) IS NOT NULL AS ok', [tabela])).rows[0]?.ok === true;
+
+  /** Textos e opções da migração 065. Sem a tabela (ou com erro), tudo segue no padrão: o aviso não pode deixar de sair. */
+  async function config() {
+    const { rows: [c] } = await db.query('SELECT modelos, resumo_ia, resumo_estilo, icone IS NOT NULL AS tem_icone FROM sports.push_config').catch(() => ({ rows: [] }));
+    return { existe: Boolean(c), modelos: c?.modelos ?? {}, ia: c?.resumo_ia === true, estilo: c?.resumo_estilo ?? '', icone: c?.tem_icone === true };
+  }
+  const texto = async (tipo, dados) => montarAviso(tipo, dados, (await config()).modelos[tipo]);
+  const hojeTexto = (h) => ({ vendas_hoje: h ? plural(h.n, 'venda', 'vendas') : '', total_hoje: h ? brl(h.total) : '' });
 
   /**
    * Registra (com trava pela chave) e envia para os aparelhos que querem o tipo, de admins ativos com perfil permitido.
@@ -153,16 +174,14 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
       if (!o) return null;
       const h = await vendasHoje().catch(() => null);
       return notificar({ tipo: 'venda', chave: 'venda:' + orderId, url: '#/pedidos', tag: 'venda-' + o.numero,
-        titulo: `💰 Venda paga · ${brl(o.total_cents)}`,
-        corpo: [`Pedido #${o.numero}${o.metodo ? ' · ' + o.metodo : ''}`, o.principal, h ? `Hoje: ${plural(h.n, 'venda', 'vendas')} · ${brl(h.total)}` : ''].filter(Boolean).join('\n') });
+        ...await texto('venda', { valor: brl(o.total_cents), pedido: o.numero, metodo: o.metodo, produto: o.principal, ...hojeTexto(h) }) });
     },
     async pagamento({ orderId, metodo }) {
       const o = await pedido(orderId);
       if (!o) return null;
       const cartao = metodo === 'cartao';
       return notificar({ tipo: 'pagamento', chave: `pagamento:${orderId}:${cartao ? 'cartao' : 'pix'}`, url: '#/pedidos', tag: 'pedido-' + o.numero,
-        titulo: `${cartao ? '💳 Cartão iniciado' : '🧾 Pix gerado'} · ${brl(o.total_cents)}`,
-        corpo: [`Pedido #${o.numero} aguardando pagamento`, o.principal].filter(Boolean).join('\n') });
+        ...await texto('pagamento', { situacao: cartao ? '💳 Cartão iniciado' : '🧾 Pix gerado', valor: brl(o.total_cents), pedido: o.numero, produto: o.principal }) });
     },
     async revisao({ orderId }) {
       const o = await pedido(orderId);
@@ -191,8 +210,7 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
     async pix_avulso({ id, cents }) {
       const h = await vendasHoje().catch(() => null);
       return notificar({ tipo: 'venda', chave: 'pixavulso:' + id, url: '#/gerar-pix', tag: 'pixavulso-' + id,
-        titulo: `💰 Pix avulso pago · ${brl(cents)}`,
-        corpo: ['Cobrança gerada no painel (Vendas → Gerar Pix).', h ? `Pedidos da loja hoje: ${plural(h.n, 'venda', 'vendas')} · ${brl(h.total)}` : ''].filter(Boolean).join('\n') });
+        ...await texto('pix_avulso', { valor: brl(cents), ...hojeTexto(h) }) });
     },
   };
   /** Dispara um evento sem esperar (nunca lança erro; devolve a promessa para os testes). */
@@ -270,10 +288,23 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
     linhas.push('💡 ' + dica);
     return { tipo: 'resumo', chave: `resumo:${hoje}:${turno}`, url: '#/resumo', tag: 'resumo', titulo, corpo: linhas.filter(Boolean).join('\n'), dados: d };
   }
+  /** Resumo do turno na voz da IA; qualquer falha vira erro (quem chama decide entre avisar e usar o texto fixo). */
+  async function escreverComIa(turno, base, estilo) {
+    const { rows: anteriores } = await db.query("SELECT titulo, corpo FROM sports.push_envios WHERE tipo = 'resumo' ORDER BY criado_em DESC LIMIT 9");
+    return resumoIa({ turno, base, anteriores, estilo });
+  }
+  async function resumoPronto(turno) {
+    const base = await montarResumo(turno), c = await config();
+    if (!c.ia || !resumoIa) return base;
+    try { return { ...base, ...await escreverComIa(turno, base, c.estilo) }; } catch (error) { log('notificacoes.resumo_ia', codigo(error)); return base; }
+  }
   async function enviarResumo(turno) {
     if (!(await migracaoOk().catch(() => false))) return { enviados: 0, falhas: 0, motivo: 'migracao' };
     await db.query("DELETE FROM sports.push_envios WHERE criado_em < now() - interval '90 days'").catch(() => {});
-    return notificar(await montarResumo(turno));
+    // A Vercel pode repetir o agendamento: confere antes para não pagar a IA de novo (a trava de verdade é a chave única).
+    const { rows } = await db.query('SELECT 1 FROM sports.push_envios WHERE chave = $1', [`resumo:${ymd(now())}:${turno}`]);
+    if (rows.length) return { enviados: 0, falhas: 0, duplicado: true };
+    return notificar(await resumoPronto(turno));
   }
 
   // ------------------------------------------------------------------ rotas
@@ -281,6 +312,17 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
   const base = '/api/painel/notificacoes';
   const origins = new Set(allowedOrigins.filter(Boolean));
   const erro = (res, status, mensagem, extra = {}) => res.status(status).json({ erro: mensagem, ...extra });
+  // Público: o celular busca o ícone ao instalar o painel na tela de início, sem sessão.
+  router.get(base + '/icone/:lado', async (req, res) => {
+    const lado = Number(req.params.lado);
+    if (![180, 192, 512].includes(lado)) return res.status(404).end();
+    try {
+      const { rows: [c] } = await db.query('SELECT icone FROM sports.push_config').catch(() => ({ rows: [] }));
+      const { default: sharp } = await import('sharp');
+      const png = await sharp(c?.icone ? Buffer.from(c.icone) : await readFile(ICONE_PADRAO)).resize(lado, lado).png().toBuffer();
+      res.set({ 'Cache-Control': 'public, max-age=60', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'cross-origin' }).type('png').send(png);
+    } catch (error) { log('notificacoes.icone', codigo(error)); res.status(502).end(); }
+  });
   router.use(base, (req, res, next) => {
     res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex', Vary: 'Origin' });
     const origin = req.get('origin');
@@ -294,6 +336,7 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
   });
   router.use(base, rateLimit({ windowMs: 60_000, limit: 40, standardHeaders: 'draft-8', legacyHeaders: false,
     handler: (_, res) => erro(res, 429, 'Muitas requisições. Aguarde um minuto.') }));
+  router.use(base + '/icone', express.json({ limit: '1mb' }));
   router.use(base, express.json({ limit: '4kb' }));
   router.use(base, async (req, res, next) => {
     try {
@@ -341,13 +384,22 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
     } catch (e) { next(e); }
   });
 
+  // Daqui para baixo, só o superadmin: ninguém mais vê nem muda as notificações.
+  router.use(base, (req, res, next) => (req.admin.role === 'superadmin' ? next() : erro(res, 403, 'Só o superadministrador acessa as notificações.')));
+
   router.get(base + '/estado', async (req, res, next) => {
     try {
       const migracao = await migracaoOk();
       const tipos = req.admin.tipos.map((id) => ({ id, titulo: TIPOS[id].titulo, descricao: TIPOS[id].descricao }));
       const out = { configurado: Boolean(push), motivo: push ? null : pushMotivo, migracao, chavePublica: push?.publicKey ?? null, perfil: req.admin.role, tipos, aparelhos: [], historico: [] };
+      const c = await config();
+      out.textos = { migracao: c.existe, modelos: c.modelos, icone: c.icone };
+      out.resumo = { ia: c.ia, estilo: c.estilo, disponivel: Boolean(resumoIa), motivo: resumoIa ? null : iaMotivo || 'Falta a chave da IA: crie em platform.claude.com, cadastre ANTHROPIC_API_KEY na Vercel e publique a loja de novo.' };
       if (migracao) {
-        out.aparelhos = (await db.query('SELECT * FROM sports.push_inscricoes WHERE admin_id = $1 ORDER BY criado_em DESC', [req.admin.id])).rows.map(aparelho);
+        // Os da equipe também aparecem: só aqui dá para desligar um aparelho antigo de outro admin.
+        const { rows } = await db.query('SELECT * FROM sports.push_inscricoes ORDER BY admin_id = $1 DESC, criado_em DESC', [req.admin.id]);
+        out.aparelhos = await Promise.all(rows.map(async (r) => ({ ...aparelho(r), dono: r.admin_id === req.admin.id ? null
+          : await db.query('SELECT sports.email_admin($1) AS email', [r.admin_id]).then((x) => x.rows[0].email).catch(() => null) ?? 'Outro admin' })));
         out.historico = (await db.query(`SELECT tipo, titulo, corpo, url, enviados, falhas, criado_em AS criado FROM sports.push_envios
           WHERE tipo = ANY($1::text[]) ORDER BY criado_em DESC LIMIT 30`, [req.admin.tipos])).rows;
       }
@@ -397,10 +449,58 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
     try {
       if (!(await exigir(res))) return;
       const id = UUID.test(String(req.body?.id ?? '')) ? req.body.id : null;
-      const { rowCount } = await db.query('DELETE FROM sports.push_inscricoes WHERE admin_id = $1 AND (id = $2::uuid OR endpoint = $3)',
+      const { rowCount } = await db.query('DELETE FROM sports.push_inscricoes WHERE id = $2::uuid OR (admin_id = $1 AND endpoint = $3)',
         [req.admin.id, id, id ? null : String(req.body?.endpoint ?? '')]);
       if (rowCount) await auditar(req, 'notificacoes.remover', id);
       res.json({ ok: true, removidos: rowCount });
+    } catch (e) { next(e); }
+  });
+
+  router.post(base + '/icone', async (req, res, next) => {
+    try {
+      if (!(await config()).existe) return erro(res, 409, 'Rode db/migrations/065_textos_notificacoes.sql no SQL Editor do Supabase.', { codigo: 'MIGRACAO' });
+      const { imagem } = req.body ?? {};
+      let png = null;
+      if (imagem !== null) {
+        if (typeof imagem !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(imagem)) return erro(res, 400, 'Envie uma imagem JPG, PNG ou WebP.');
+        const { default: sharp } = await import('sharp');
+        // Sempre regravado em PNG quadrado e sem transparência (o iPhone pinta o transparente de preto).
+        try {
+          const img = sharp(Buffer.from(imagem, 'base64'), { limitInputPixels: 4096 * 4096 });
+          const m = await img.metadata();
+          if (!['jpeg', 'png', 'webp'].includes(m.format) || Math.min(m.width, m.height) < 180) return erro(res, 400, 'Use uma imagem JPG, PNG ou WebP com pelo menos 180 × 180.');
+          png = await img.rotate().resize(512, 512, { fit: 'cover' }).flatten({ background: '#05070D' }).png().toBuffer();
+        } catch { return erro(res, 400, 'Não foi possível ler esta imagem. Use JPG, PNG ou WebP.'); }
+      }
+      await db.query('UPDATE sports.push_config SET icone = $1, atualizado_em = now(), atualizado_por = $2', [png, req.admin.id]);
+      await auditar(req, 'notificacoes.config', 'icone');
+      res.json({ ok: true });
+    } catch (e) { next(e); }
+  });
+  router.post(base + '/config', async (req, res, next) => {
+    try {
+      if (!(await config()).existe) return erro(res, 409, 'Rode db/migrations/065_textos_notificacoes.sql no SQL Editor do Supabase.', { codigo: 'MIGRACAO' });
+      const { modelo, resumo } = req.body ?? {};
+      if (modelo) {
+        const v = validarTexto(modelo.tipo, modelo);
+        if (v.erro) return erro(res, 400, v.erro);
+        await db.query('UPDATE sports.push_config SET modelos = modelos || $1::jsonb, atualizado_em = now(), atualizado_por = $2',
+          [JSON.stringify({ [modelo.tipo]: v.texto }), req.admin.id]);
+      } else if (typeof resumo?.ia === 'boolean' && typeof resumo.estilo === 'string') {
+        await db.query('UPDATE sports.push_config SET resumo_ia = $1, resumo_estilo = $2, atualizado_em = now(), atualizado_por = $3', [resumo.ia, corta(resumo.estilo, 300), req.admin.id]);
+      } else return erro(res, 400, 'Nada para salvar.');
+      await auditar(req, 'notificacoes.config', modelo ? modelo.tipo : 'resumo');
+      res.json({ ok: true });
+    } catch (e) { next(e); }
+  });
+  router.post(base + '/previa-resumo', async (req, res, next) => {
+    try {
+      if (!(await exigir(res))) return;
+      if (!resumoIa) return erro(res, 409, 'Cadastre ANTHROPIC_API_KEY na Vercel e publique a loja de novo.', { codigo: 'SEM_CHAVE' });
+      if (!TURNOS.includes(req.body?.turno)) return erro(res, 400, 'Turno inválido.');
+      const r = await escreverComIa(req.body.turno, await montarResumo(req.body.turno), corta(req.body.estilo, 300)).catch((e) => ({ falha: codigo(e) }));
+      if (r.falha) return erro(res, 502, FALHA_IA[r.falha] ?? 'A IA não respondeu agora. Tente de novo. Nos horários, se isso acontecer, vai o resumo de sempre.', { codigo: r.falha });
+      res.json(r);
     } catch (e) { next(e); }
   });
 
@@ -411,10 +511,15 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
       const endpoint = typeof req.body?.endpoint === 'string' && req.body.endpoint ? req.body.endpoint : null;
       const turno = req.body?.resumo;
       let msg;
-      if (turno !== undefined) {
+      if (req.body?.modelo !== undefined) {
+        const m = req.body.modelo, v = validarTexto(m?.tipo, m);
+        if (v.erro) return erro(res, 400, v.erro);
+        const exemplo = montarAviso(m.tipo, TEXTOS[m.tipo].exemplo, v.texto);
+        msg = { ...exemplo, titulo: exemplo.titulo + ' (exemplo)', tipo: m.tipo === 'pagamento' ? 'pagamento' : 'venda', url: '#/notificacoes', tag: 'exemplo' };
+      } else if (turno !== undefined) {
         if (!TURNOS.includes(turno)) return erro(res, 400, 'Turno inválido.');
         if (!req.admin.tipos.includes('resumo')) return erro(res, 403, 'Seu perfil não recebe os resumos de faturamento.');
-        msg = { ...(await montarResumo(turno)), chave: null };
+        msg = { ...(await resumoPronto(turno)), chave: null };
       } else {
         msg = { tipo: 'teste', url: '#/notificacoes', tag: 'teste', titulo: '✅ Notificações ativadas',
           corpo: 'Este aparelho vai receber os avisos da SportsChuteiras. O futebol começa nos seus pés.' };

@@ -12,19 +12,43 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(fetch(event.request).catch(() => new Response(OFFLINE, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } })));
 });
 
+// Venda paga com o painel aberto: uma aba toca o som de caixa registradora (sons-avisos.mjs) e a notificação sai muda.
+// Nos outros casos vale o som padrão do aparelho: a web não permite escolher o som da notificação.
+const RECENTE = 5 * 60_000; // aviso que ficou preso (aparelho desligado, sem internet) não toca no painel
+const ESPERA = 900;
+/** Pergunta a uma aba se ela tocou. Aba congelada ou versão antiga do painel não responde: conta como não. */
+function tocarNaAba(aba, id) {
+  return new Promise((ok) => {
+    const canal = new MessageChannel();
+    const limite = setTimeout(() => ok(false), ESPERA);
+    canal.port1.onmessage = (e) => { clearTimeout(limite); ok(e.data?.tocou === true); };
+    aba.postMessage({ venda: { id, ate: Date.now() + ESPERA - 150 } }, [canal.port2]);
+  });
+}
+async function tocarNoPainel(d) {
+  const em = Number(d.em);
+  if (d.tipo !== 'venda' || !em || Math.abs(Date.now() - em) > RECENTE) return false;
+  const abas = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+    .filter((c) => new URL(c.url).pathname.replace(/\/$/, '') === '/admin')
+    .sort((a, b) => (b.focused - a.focused) || ((b.visibilityState === 'visible') - (a.visibilityState === 'visible')));
+  for (const aba of abas.slice(0, 3)) if (await tocarNaAba(aba, `${d.tag || ''}:${em}`)) return true;
+  return false;
+}
+
 self.addEventListener('push', (event) => {
   let d = {};
   try { d = event.data ? event.data.json() : {}; } catch { d = { corpo: event.data ? event.data.text() : '' }; }
   const url = typeof d.url === 'string' && d.url.startsWith('#/') ? d.url : '#/';
-  event.waitUntil(self.registration.showNotification(String(d.titulo || 'SportsChuteiras'), {
+  event.waitUntil(tocarNoPainel(d).catch(() => false).then((tocou) => self.registration.showNotification(String(d.titulo || 'SportsChuteiras'), {
     body: String(d.corpo || ''),
     icon: '/admin/icone-192.png',
     badge: '/admin/icone-badge-96.png',
     tag: typeof d.tag === 'string' ? d.tag : undefined,
     renotify: Boolean(d.tag),
     timestamp: Number(d.em) || Date.now(),
+    silent: tocou,
     data: { url },
-  }));
+  })));
 });
 
 self.addEventListener('notificationclick', (event) => {

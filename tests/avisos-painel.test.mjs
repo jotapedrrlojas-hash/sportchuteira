@@ -1,0 +1,184 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import vm from 'node:vm';
+import express from 'express';
+import sharp from 'sharp';
+import { PGlite } from '@electric-sql/pglite';
+import { atender } from '../admin-web/sons-avisos.mjs';
+import { TEXTOS, preencher, montarAviso, validarTexto } from '../admin-web/textos-aviso.mjs';
+import { createResumoIA, numerosInventados } from '../server/resumo-ia.mjs';
+import { createNotificacoesPainel } from '../server/notificacoes-painel.mjs';
+
+// ------------------------------------------------------------------ som de venda
+test('open panel: the sale sound plays once per notice, never when off, locked or late', async () => {
+  let tocou = 0, memoria = null;
+  const d = { agora: () => 1000, pronto: async () => true, tocar: () => { tocou++; }, ligado: true, ler: () => memoria, gravar: (_, v) => { memoria = v; } };
+  assert.equal(await atender({ id: 'a', ate: 1500 }, d), true);
+  assert.equal(await atender({ id: 'a', ate: 1500 }, d), true, 'delivered twice: handled, not replayed');
+  assert.equal(tocou, 1);
+  assert.equal(await atender({ id: 'b', ate: 1500 }, { ...d, ligado: false }), false);
+  assert.equal(await atender({ id: 'b', ate: 1500 }, { ...d, pronto: async () => false }), false, 'browser has not released audio');
+  assert.equal(await atender({ id: 'b', ate: 900 }, d), false, 'frozen tab that woke up late');
+  assert.equal(tocou, 1);
+  memoria = 'x{';
+  assert.equal(await atender({ id: 'b', ate: 1500 }, d), true);
+});
+
+const codigo = await readFile(new URL('../admin-web/sw.js', import.meta.url), 'utf8');
+/** Service worker real, com navegador simulado. */
+async function push(dados, abas = []) {
+  const ouvintes = {}, mostradas = [], perguntas = [];
+  const clientes = abas.map(({ url = 'https://p.test/admin#/', focused = false, visibilityState = 'visible', responde }, i) => ({ url, focused, visibilityState,
+    postMessage: (_msg, [porta]) => { perguntas.push(i); if (responde !== undefined) porta.postMessage({ tocou: responde }); porta.close(); } }));
+  const self = { addEventListener: (n, f) => { ouvintes[n] = f; }, clients: { matchAll: async () => clientes }, registration: { showNotification: async (titulo, o) => { mostradas.push({ titulo, ...o }); } } };
+  vm.runInNewContext(codigo, { self, MessageChannel, setTimeout, clearTimeout, URL, Date });
+  let fim;
+  ouvintes.push({ data: { json: () => dados }, waitUntil: (p) => { fim = p; } });
+  await fim;
+  assert.equal(mostradas.length, 1, 'the notification is always shown (userVisibleOnly)');
+  return { silent: mostradas[0].silent, perguntas };
+}
+const aviso = (extra = {}) => ({ titulo: 'T', corpo: 'C', url: '#/pedidos', tag: 'venda-1', tipo: 'venda', em: Date.now(), ...extra });
+
+test('push: only a paid sale uses the panel sound, in one tab; everything else keeps the phone default sound', async () => {
+  assert.deepEqual(await push(aviso(), [{ responde: true, visibilityState: 'hidden' }, { responde: true, focused: true }]), { silent: true, perguntas: [1] });
+  assert.deepEqual(await push(aviso(), [{ responde: false, focused: true }, { responde: true }]), { silent: true, perguntas: [0, 1] }, 'locked tab: asks the next one');
+  for (const tipo of ['pagamento', 'lead', 'resumo', 'revisao', 'teste']) assert.deepEqual(await push(aviso({ tipo }), [{ responde: true }]), { silent: false, perguntas: [] }, tipo);
+  assert.deepEqual(await push(aviso()), { silent: false, perguntas: [] }, 'panel closed');
+  assert.equal((await push(aviso(), [{}])).silent, false, 'frozen tab: default sound after the wait');
+  assert.deepEqual(await push(aviso({ em: Date.now() - 10 * 60_000 }), [{ responde: true }]), { silent: false, perguntas: [] }, 'old notice');
+  assert.deepEqual((await push(aviso(), [{ url: 'https://p.test/produto/x', responde: true }])).perguntas, []);
+});
+
+// ------------------------------------------------------------------ textos
+test('texts: fields are filled, parts without a value disappear and every ready-made style is valid', () => {
+  assert.equal(preencher('Pedido #{pedido} · {metodo}\n{produto}\nHoje: {vendas_hoje}', { pedido: '7', metodo: null, produto: '', vendas_hoje: '1 venda' }), 'Pedido #7\nHoje: 1 venda');
+  assert.equal(preencher('{produto}', { produto: '{valor} $& x' }), '{valor} $& x', 'values are never read as templates');
+  assert.deepEqual(montarAviso('venda', { valor: 'R$ 10,00' }, { titulo: '{metodo}', corpo: 'ok' }), { titulo: '💰 Venda paga · R$ 10,00', corpo: 'ok' }, 'empty title falls back');
+  for (const [tipo, t] of Object.entries(TEXTOS)) {
+    assert.deepEqual(Object.keys(t.exemplo).sort(), Object.keys(t.campos).sort());
+    for (const e of Object.values(t.estilos)) {
+      assert.deepEqual(validarTexto(tipo, e), { texto: e });
+      assert.ok(!/[{}]/.test(Object.values(montarAviso(tipo, t.exemplo, e)).join()));
+    }
+  }
+  assert.match(validarTexto('venda', { titulo: 'Oi {cliente}', corpo: '' }).erro, /\{cliente\} não existe/);
+  assert.match(validarTexto('venda', { titulo: ' ', corpo: 'x' }).erro, /título/);
+  assert.match(validarTexto('venda', { titulo: 'x'.repeat(121), corpo: '' }).erro, /longo/);
+  assert.ok(validarTexto('constructor', { titulo: 'x' }).erro);
+});
+
+// ------------------------------------------------------------------ IA dos resumos
+const resposta = (titulo, corpo, stop_reason = 'end_turn') => ({ stop_reason, content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: JSON.stringify({ titulo, corpo }) }] });
+test('AI summary: only numbers from the data pass; refusal, cut-off and API errors become errors', async () => {
+  const base = { titulo: '🌙 Fechamento: 3 vendas · R$ 1.049,70', corpo: 'ticket médio R$ 349,90' };
+  assert.deepEqual(numerosInventados('3 vendas, R$ 1.049,70 e 15% off', base.titulo), ['15']);
+  const pedidos = [];
+  const ia = (r) => createResumoIA({ client: { beta: { messages: { create: async (...a) => { pedidos.push(a); if (r instanceof Error) throw r; return r; } } } } });
+  assert.deepEqual(await ia(resposta(' 3  no placar ', 'R$ 1.049,70.'))({ turno: 'noite', base, anteriores: [{ titulo: 'Ontem', corpo: 'foi assim' }], estilo: 'narrador' }), { titulo: '3 no placar', corpo: 'R$ 1.049,70.' });
+  const [corpo, opcoes] = pedidos[0];
+  assert.match(corpo.messages[0].content, /R\$ 1\.049,70[\s\S]*Ontem\nfoi assim[\s\S]*narrador/);
+  assert.deepEqual(opcoes, { timeout: 18_000, maxRetries: 0 });
+  const falha = (r) => ia(r)({ turno: 'noite', base }).then(() => null, (e) => e.code);
+  assert.equal(await falha(resposta('4 vendas', 'x')), 'numero_inventado');
+  assert.equal(await falha(resposta('a', 'b', 'refusal')), 'recusado');
+  assert.equal(await falha(resposta('a', 'b', 'max_tokens')), 'incompleto');
+  assert.equal(await falha(resposta('', 'b')), 'tamanho');
+  assert.equal(await falha(Object.assign(new Error('x'), { status: 401 })), 'chave_invalida');
+  assert.equal(await falha(new Error('timeout')), 'sem_resposta');
+});
+
+// ------------------------------------------------------------------ servidor com banco real (PGlite)
+test('server: admins edit texts and AI; events and summaries use them; without migration 065 or with AI down, defaults go out', async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec('create role anon; create role authenticated; create schema auth; create function auth.uid() returns uuid language sql as $$select null::uuid$$;');
+  const dir = new URL('../db/migrations/', import.meta.url);
+  const sql = (f) => readFile(new URL(f, dir), 'utf8');
+  for (const f of (await readdir(dir)).filter((n) => n.endsWith('.sql') && n < '065').sort()) await db.exec(await sql(f));
+  const ids = { dono: randomUUID(), gerente: randomUUID() };
+  await db.query("INSERT INTO sports.admins (subject_id, role, active) VALUES ($1, 'superadmin', true), ($2, 'gerente', true)", [ids.dono, ids.gerente]);
+  for (const id of Object.values(ids)) await db.query("INSERT INTO sports.push_inscricoes (admin_id, endpoint, p256dh, auth, tipos) VALUES ($1, $2, $3, $4, '{venda,resumo}')", [id, 'https://web.push.apple.com/' + id, 'A'.repeat(87), 'B'.repeat(22)]);
+  const enviados = []; let ia = async () => ({ titulo: 'IA', corpo: 'texto' }), chamadasIa = 0;
+  const logs = [];
+  const n = createNotificacoesPainel({ db, push: { publicKey: 'k', send: async (_s, m) => { enviados.push(m); return { ok: true }; } }, verifyToken: async (x) => ids[x], cronSecret: 'segredo',
+    resumoIa: (p) => { chamadasIa++; return ia(p); }, log: (...a) => logs.push(a), now: () => new Date('2026-12-13T18:00:00Z') });
+  const s = express().use(n.router).listen(0, '127.0.0.1');
+  t.after(() => s.close());
+  await new Promise((ok) => s.once('listening', ok));
+  const call = async (path, body, token = 'dono') => {
+    const r = await fetch(`http://127.0.0.1:${s.address().port}/api/painel/notificacoes${path}`, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, json: await r.json() };
+  };
+  const modelo = { tipo: 'pix_avulso', titulo: 'Pix recebido!', corpo: 'Valor: {valor}' };
+
+  // Sem a 065: texto padrão e aviso para rodar a migração.
+  assert.equal((await call('/estado')).json.textos.migracao, false);
+  assert.equal((await call('/config', { modelo })).status, 409);
+  await n.evento({ tipo: 'pix_avulso', id: 1, cents: 15000 });
+  assert.equal(enviados[0].titulo, '💰 Pix avulso pago · R$ 150,00');
+
+  for (let i = 0; i < 2; i++) await db.exec(await sql('065_textos_notificacoes.sql')); // pode repetir
+  assert.equal((await call('/config', { modelo }, 'gerente')).status, 403);
+  assert.equal((await call('/estado', null, 'gerente')).status, 403);
+  assert.equal((await call('/config', { modelo: { ...modelo, corpo: '{cliente}' } })).status, 400);
+  assert.equal((await call('/config', {})).status, 400);
+  assert.equal((await call('/config', { modelo })).status, 200);
+  assert.equal((await call('/config', { modelo: { tipo: 'venda', titulo: 'Venda aprovada!', corpo: '' } })).status, 200);
+  assert.deepEqual(Object.keys((await call('/estado')).json.textos.modelos).sort(), ['pix_avulso', 'venda'], 'saving one keeps the other');
+  enviados.length = 0;
+  await n.evento({ tipo: 'pix_avulso', id: 2, cents: 15000 });
+  assert.deepEqual([enviados[0].titulo, enviados[0].corpo, enviados[0].tipo], ['Pix recebido!', 'Valor: R$ 150,00', 'venda']);
+
+  // Ícone do app: público, regravado em PNG quadrado; imagem inválida não troca nada; nulo volta ao padrão.
+  const icone = async (lado) => { const r = await fetch(`http://127.0.0.1:${s.address().port}/api/painel/notificacoes/icone/${lado}`); return { status: r.status, dados: Buffer.from(await r.arrayBuffer()) }; };
+  const cor = async (png) => [...(await sharp(png).resize(1, 1).removeAlpha().raw().toBuffer())];
+  const original = (await icone(180)).dados;
+  assert.equal((await sharp(original).metadata()).width, 180);
+  const vermelho = await sharp({ create: { width: 400, height: 300, channels: 3, background: '#ff0000' } }).jpeg().toBuffer();
+  assert.equal((await call('/icone', { imagem: vermelho.toString('base64') }, 'gerente')).status, 403);
+  assert.equal((await call('/icone', { imagem: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"/>').toString('base64') })).status, 400);
+  assert.equal((await call('/icone', { imagem: 'não é base64' })).status, 400);
+  assert.equal((await call('/icone', {})).status, 400);
+  assert.equal((await call('/icone', { imagem: vermelho.toString('base64') + '' })).status, 200);
+  const m = await sharp((await icone(512)).dados).metadata();
+  assert.deepEqual([m.format, m.width, m.height], ['png', 512, 512]);
+  const [r, g] = await cor((await icone(180)).dados);
+  assert.ok(r > 240 && g < 15);
+  assert.equal((await call('/estado')).json.textos.icone, true);
+  const grande = await sharp(Buffer.from(Array.from({ length: 400 * 400 * 3 }, (_, i) => (i * 7919) % 251)), { raw: { width: 400, height: 400, channels: 3 } }).png({ compressionLevel: 0 }).toBuffer();
+  assert.equal((await call('/icone', { imagem: grande.toString('base64') })).status, 200, 'bigger than the 4 kB limit of the other routes');
+  assert.equal((await call('/icone', { imagem: null })).status, 200);
+  assert.deepEqual((await icone(180)).dados, original);
+  assert.equal((await icone(999)).status, 404);
+
+  // Exemplo: só para quem pediu, marcado como exemplo.
+  enviados.length = 0;
+  assert.equal((await call('/teste', { modelo, endpoint: 'https://web.push.apple.com/' + ids.dono })).status, 200);
+  assert.deepEqual(enviados.map((m) => m.titulo), ['Pix recebido! (exemplo)']);
+  assert.equal((await call('/teste', { modelo }, 'gerente')).status, 403);
+
+  // IA desligada (padrão): resumo fixo, sem chamada paga. Ligada: texto da IA; repetido não paga de novo.
+  await n.enviarResumo('manha');
+  assert.match(enviados.at(-1).titulo, /Bom dia/);
+  assert.equal(chamadasIa, 0);
+  assert.equal((await call('/config', { resumo: { ia: true, estilo: 'narrador' } })).status, 200);
+  await n.enviarResumo('tarde');
+  assert.equal(enviados.at(-1).titulo, 'IA');
+  assert.equal((await n.enviarResumo('tarde')).duplicado, true);
+  assert.equal(chamadasIa, 1);
+  ia = async (p) => ({ titulo: p.estilo, corpo: String(p.anteriores.length) });
+  assert.deepEqual((await call('/previa-resumo', { turno: 'noite', estilo: 'seco' })).json, { titulo: 'seco', corpo: '2' });
+  assert.equal((await call('/previa-resumo', { turno: 'noite' }, 'gerente')).status, 403);
+  ia = async () => { throw Object.assign(new Error('x'), { code: 'chave_invalida' }); };
+  assert.match((await call('/previa-resumo', { turno: 'noite' })).json.erro, /recusada/);
+  await n.enviarResumo('noite');
+  assert.match(enviados.at(-1).titulo, /Fechamento do dia/, 'AI down: the fixed summary still goes out');
+  assert.deepEqual(logs.at(-1), ['notificacoes.resumo_ia', 'chave_invalida']);
+
+  await db.exec(await readFile(new URL('../reverter/065_textos_notificacoes_down.sql', dir), 'utf8'));
+  await n.evento({ tipo: 'pix_avulso', id: 3, cents: 15000 });
+  assert.equal(enviados.at(-1).titulo, '💰 Pix avulso pago · R$ 150,00', 'rollback: back to the default text');
+});

@@ -29,6 +29,7 @@ import { gmailConfig, createGmail } from './gmail.mjs';
 import { createRecuperacaoEmail } from './recuperacao-email.mjs';
 import { vapidConfig, createWebPush } from './web-push.mjs';
 import { createNotificacoesPainel } from './notificacoes-painel.mjs';
+import { createResumoIA } from './resumo-ia.mjs';
 import { configurarLimiteBanco, limitar } from './limite-banco.mjs';
 import { criarChecagemMfa, getUserComMfa } from './mfa-painel.mjs';
 
@@ -114,8 +115,12 @@ export async function createServerApp(env = process.env) {
   };
   // Motivo (sem valores) mostrado no painel quando as notificações não ligam: facilita achar a variável que falta.
   const pushMotivo = vapid?.error ?? (vapid ? null : 'O servidor da loja não encontrou VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY nem VAPID_SUBJECT neste deploy. Confira se foram cadastradas no projeto da Vercel que tem o domínio da loja, em Production, e faça um Redeploy.');
+  // IA (ANTHROPIC_API_KEY): escreve os resumos do dia e ajuda nas avaliações.
+  const iaCfg = avaliacoesIaConfig(env);
+  if (iaCfg?.error) console.error('IA desligada:', iaCfg.error);
   const notificacoes = createNotificacoesPainel({ db, push: vapid && !vapid.error ? createWebPush({ vapid }) : null, pushMotivo,
-    verifyToken, allowedOrigins: [APP_ORIGIN, ...panelOrigins], cronSecret: env.CRON_SECRET || '' });
+    verifyToken, allowedOrigins: [APP_ORIGIN, ...panelOrigins], cronSecret: env.CRON_SECRET || '',
+    resumoIa: iaCfg && !iaCfg.error ? createResumoIA({ client: createAnthropicClient(iaCfg), model: iaCfg.model }) : null, iaMotivo: iaCfg?.error ?? null });
   app.use(notificacoes.router);
   const notify = (ev) => notificacoes.evento(ev);
   // Checkout da loja (criado mais abaixo): o painel usa para conferir pagamentos no gateway.
@@ -223,8 +228,6 @@ export async function createServerApp(env = process.env) {
       clients: tiktokAds.advertiserIds.map((advertiserId) => createTikTokAdsClient({ token: tiktokAds.token, advertiserId })) }));
   } else if (tiktokAds?.error) console.error(tiktokAds.error);
   // Avaliações reais (Fase 5, migração 052): IA do painel (ANTHROPIC_API_KEY) e pedidos de avaliação pelo WhatsApp (cron diário).
-  const iaCfg = avaliacoesIaConfig(env);
-  if (iaCfg?.error) console.error('IA das avaliações desligada:', iaCfg.error);
   app.use(createAvaliacoesPainel({ db, express, verifyToken, allowedOrigins: [APP_ORIGIN, ...panelOrigins], cronSecret: env.CRON_SECRET || '',
     ia: iaCfg && !iaCfg.error ? createAvaliacoesIA({ client: createAnthropicClient(iaCfg), model: iaCfg.model }) : null, iaMotivo: iaCfg?.error ?? null,
     whatsapp: whats && !whats.error ? createWhatsAppCloudClient(whats) : null, origem: publicOrigin || APP_ORIGIN }));

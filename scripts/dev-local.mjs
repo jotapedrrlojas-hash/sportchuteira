@@ -36,6 +36,7 @@ import { mercadoPagoSettings, createMercadoPagoCardClient } from '../server/merc
 import { createInstallments, maxInstallments } from '../server/parcelas.mjs';
 import { vapidConfig, generateVapidKeys, createWebPush } from '../server/web-push.mjs';
 import { createNotificacoesPainel } from '../server/notificacoes-painel.mjs';
+import { createResumoIA } from '../server/resumo-ia.mjs';
 import { createAvaliacoesPainel } from '../server/avaliacoes-painel.mjs';
 import { avaliacoesIaConfig, createAvaliacoesIA, createAnthropicClient } from '../server/avaliacoes-ia.mjs';
 
@@ -285,6 +286,7 @@ app.get('/admin/:file', async (req, res) => {
   const ext = req.params.file.split('.').pop();
   if (req.params.file === 'sw.js') res.set('Service-Worker-Allowed', '/admin');
   const binario = ext === 'ico' || ext === 'png';
+  if (ext === 'webmanifest') return res.type('application/manifest+json').send((await readFile(new URL(req.params.file, adminDir), 'utf8')).replaceAll('https://www.sportschuteiras.com/', ORIGIN + '/'));
   try { res.type({ css: 'text/css', ico: 'image/x-icon', png: 'image/png', webmanifest: 'application/manifest+json' }[ext] || 'application/javascript').send(await readFile(new URL(req.params.file, adminDir), binario ? undefined : 'utf8')); }
   catch { res.status(404).end(); }
 });
@@ -443,14 +445,15 @@ app.use(createRastrocodePainel({
 // (as inscrições locais somem ao reiniciar). O envio é real, pelo serviço de push do navegador.
 const chavesLocais = process.env.VAPID_PUBLIC_KEY ? null : generateVapidKeys();
 const vapidLocal = vapidConfig(chavesLocais ? { VAPID_PUBLIC_KEY: chavesLocais.publicKey, VAPID_PRIVATE_KEY: chavesLocais.privateKey, VAPID_SUBJECT: 'mailto:dev@local.test' } : process.env);
-const notificacoes = createNotificacoesPainel({ db, push: vapidLocal && !vapidLocal.error ? createWebPush({ vapid: vapidLocal }) : null,
+const iaLocal = avaliacoesIaConfig(process.env); // IA só com ANTHROPIC_API_KEY no .env (chamadas reais, cobradas)
+const notificacoes = createNotificacoesPainel({ resumoIa: iaLocal && !iaLocal.error ? createResumoIA({ client: createAnthropicClient(iaLocal), model: iaLocal.model }) : null,
+  db, push: vapidLocal && !vapidLocal.error ? createWebPush({ vapid: vapidLocal }) : null,
   allowedOrigins: [ORIGIN, `http://localhost:${PORT}`], cronSecret: process.env.CRON_SECRET || '',
   verifyToken: async (token) => sessaoLocal(token)?.sub ?? null });
 app.use(notificacoes.router);
 const notify = (ev) => notificacoes.evento(ev);
 
 // Avaliações (Fase 5): IA só com ANTHROPIC_API_KEY no .env (chamadas reais, cobradas). Sem WhatsApp local: o cron só registra "desligado".
-const iaLocal = avaliacoesIaConfig(process.env);
 app.use(createAvaliacoesPainel({ db, express, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`], cronSecret: process.env.CRON_SECRET || '', origem: ORIGIN,
   ia: iaLocal && !iaLocal.error ? createAvaliacoesIA({ client: createAnthropicClient(iaLocal), model: iaLocal.model }) : null, iaMotivo: iaLocal?.error ?? null,
   verifyToken: async (token) => sessaoLocal(token)?.sub ?? null }));

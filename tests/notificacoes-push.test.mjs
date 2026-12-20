@@ -106,7 +106,7 @@ const call = async (path, { token = 'tok-a', body, headers = {} } = {}) => {
   return { status: r.status, json: await r.json().catch(() => null), headers: r.headers };
 };
 
-test('permissions: session required, inactive admins refused, each profile sees only its types', async () => {
+test('permissions: session required and only the superadmin gets in; each profile still receives only its types', async () => {
   assert.equal((await call('/estado', { token: null })).status, 401);
   assert.equal((await call('/estado', { token: 'tok-falso' })).status, 401);
   assert.equal((await call('/estado', { token: 'tok-off' })).status, 403);
@@ -118,7 +118,11 @@ test('permissions: session required, inactive admins refused, each profile sees 
   assert.equal(e.migracao, true);
   assert.equal(e.chavePublica, chaves.publicKey);
   assert.deepEqual(e.tipos.map((t) => t.id), Object.keys(TIPOS));
-  assert.deepEqual((await call('/estado', { token: 'tok-mkt' })).json.tipos.map((t) => t.id), ['lead', 'avaliacao', 'trafego']);
+  for (const token of ['tok-b', 'tok-mkt']) {
+    assert.equal((await call('/estado', { token })).status, 403);
+    for (const rota of ['/inscrever', '/preferencias', '/remover', '/teste', '/config', '/previa-resumo', '/icone']) assert.equal((await call(rota, { token, body: {} })).status, 403, token + rota);
+  }
+  assert.deepEqual(tiposDoPerfil('marketing'), ['lead', 'avaliacao', 'trafego']);
   assert.deepEqual(tiposDoPerfil('estoque'), []);
   assert.deepEqual(tiposDoPerfil('atendimento'), ['venda', 'pagamento', 'revisao', 'lead', 'avaliacao']);
 });
@@ -130,19 +134,20 @@ test('subscribe: validates the subscription, stores per admin, keeps one row per
   assert.deepEqual(r.json.tipos, Object.keys(TIPOS), 'no choice = everything the profile can receive');
   assert.equal(r.json.aparelho, 'Android · Chrome b');
   assert.equal((await call('/inscrever', { body: { inscricao: aparelhos.a.json } })).status, 200, 'same device again = update');
-  assert.equal((await call('/inscrever', { token: 'tok-b', body: { inscricao: aparelhos.b.json, tipos: ['venda', 'resumo', 'inventado'] } })).json.tipos.join(), 'venda,resumo');
-  const m = await call('/inscrever', { token: 'tok-mkt', body: { inscricao: aparelhos.mkt.json, tipos: ['venda', 'lead'] } });
-  assert.deepEqual(m.json.tipos, ['lead'], 'marketing cannot pick sales');
-  await db.query("INSERT INTO sports.push_inscricoes (admin_id, endpoint, p256dh, auth, tipos) VALUES ($1, $2, $3, $4, '{venda,pagamento,lead}')",
-    [ids.off, aparelhos.off.json.endpoint, aparelhos.off.json.keys.p256dh, aparelhos.off.json.keys.auth]);
+  assert.deepEqual((await call('/inscrever', { body: { inscricao: aparelhos.a.json, tipos: ['venda', 'inventado'] } })).json.tipos, ['venda']);
+  // Aparelhos que a equipe ativou antes de a aba ficar só para o superadmin.
+  for (const [quem, tipos] of [['b', '{venda,resumo}'], ['mkt', '{venda,lead}'], ['off', '{venda,pagamento,lead}']]) {
+    await db.query('INSERT INTO sports.push_inscricoes (admin_id, endpoint, p256dh, auth, tipos) VALUES ($1, $2, $3, $4, $5)',
+      [ids[quem], aparelhos[quem].json.endpoint, aparelhos[quem].json.keys.p256dh, aparelhos[quem].json.keys.auth, tipos]);
+  }
   assert.equal((await db.query('SELECT count(*)::int AS n FROM sports.push_inscricoes')).rows[0].n, 4);
-  const est = (await call('/estado', { token: 'tok-b' })).json;
-  assert.equal(est.aparelhos.length, 1, 'each admin only sees their own devices');
-  assert.equal((await db.query("SELECT count(*)::int AS n FROM sports.admin_audit WHERE action = 'notificacoes.ativar'")).rows[0].n, 3);
+  const est = (await call('/estado')).json;
+  assert.deepEqual(est.aparelhos.map((a) => Boolean(a.dono)), [false, true, true, true], 'own device first, then the team');
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM sports.admin_audit WHERE action = 'notificacoes.ativar'")).rows[0].n, 1);
 
   // Preferências: só tipos do perfil e só o próprio aparelho.
   assert.equal((await call('/preferencias', { body: { endpoint: aparelhos.a.json.endpoint, tipos: ['venda', 'pagamento', 'revisao', 'lead', 'resumo'] } })).status, 200);
-  assert.equal((await call('/preferencias', { token: 'tok-b', body: { endpoint: aparelhos.a.json.endpoint, tipos: ['venda'] } })).status, 404);
+  assert.equal((await call('/preferencias', { body: { endpoint: aparelhos.b.json.endpoint, tipos: ['venda'] } })).status, 404);
   assert.equal((await call('/preferencias', { body: { endpoint: aparelhos.a.json.endpoint } })).status, 400);
 });
 
@@ -159,7 +164,6 @@ test('"Enviar teste": encrypted, VAPID-signed push only to the device that asked
   assert.equal(p.headers.TTL, String(24 * 3600));
   assert.equal(p.msg.titulo, '✅ Notificações ativadas');
   assert.equal(p.msg.url, '#/notificacoes');
-  assert.equal((await call('/teste', { token: 'tok-mkt', body: { resumo: 'tarde' } })).status, 403, 'marketing does not get revenue summaries');
   assert.equal((await call('/teste', { body: { resumo: 'madrugada' } })).status, 400);
 });
 
@@ -200,7 +204,6 @@ test('events: paid sale reaches every admin who wants it, once; dead devices are
   const hist = (await call('/estado')).json.historico;
   assert.equal(hist[0].titulo, '💰 Venda paga · R$ 349,90');
   assert.equal(hist[0].enviados, 1);
-  assert.equal((await call('/estado', { token: 'tok-mkt' })).json.historico.length, 0, 'marketing does not see sales history');
 
   // Pagamento gerado e lead.
   const pendente = await pedidoPago({ total: 19990, tam: '42' });
@@ -268,10 +271,10 @@ test('daily summary: real numbers, goal and tip; cron needs CRON_SECRET and runs
   assert.equal(recebidos[0].msg.titulo, '🌙 Fechamento do dia: 1 venda · R$ 349,90');
 });
 
-test('remove: an admin can turn off only their own devices', async () => {
+test('remove: the superadmin can turn off any device, including the team\'s', async () => {
   const { rows: [mkt] } = await db.query('SELECT id FROM sports.push_inscricoes WHERE admin_id = $1', [ids.mkt]);
-  assert.equal((await call('/remover', { body: { id: mkt.id } })).json.removidos, 0);
-  assert.equal((await call('/remover', { token: 'tok-mkt', body: { id: mkt.id } })).json.removidos, 1);
+  assert.equal((await call('/remover', { body: { endpoint: aparelhos.mkt.json.endpoint } })).json.removidos, 0, 'by address: own devices only');
+  assert.equal((await call('/remover', { body: { id: mkt.id } })).json.removidos, 1);
   assert.equal((await call('/remover', { body: { endpoint: aparelhos.a.json.endpoint } })).json.removidos, 1);
   assert.equal((await call('/teste', { body: {} })).status, 502, 'nothing left to receive');
 });
