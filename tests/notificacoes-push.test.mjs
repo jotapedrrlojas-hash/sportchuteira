@@ -120,7 +120,7 @@ test('permissions: session required and only the superadmin gets in; each profil
   assert.deepEqual(e.tipos.map((t) => t.id), Object.keys(TIPOS));
   for (const token of ['tok-b', 'tok-mkt']) {
     assert.equal((await call('/estado', { token })).status, 403);
-    for (const rota of ['/inscrever', '/preferencias', '/remover', '/teste', '/config', '/previa-resumo', '/icone']) assert.equal((await call(rota, { token, body: {} })).status, 403, token + rota);
+    for (const rota of ['/inscrever', '/preferencias', '/remover', '/teste', '/disparar', '/config', '/previa-resumo', '/icone']) assert.equal((await call(rota, { token, body: {} })).status, 403, token + rota);
   }
   assert.deepEqual(tiposDoPerfil('marketing'), ['lead', 'avaliacao', 'trafego']);
   assert.deepEqual(tiposDoPerfil('estoque'), []);
@@ -242,6 +242,7 @@ test('daily summary: real numbers, goal and tip; cron needs CRON_SECRET and runs
     { vendas: 1, receita: 34990, antes: 10000, pendentes: 1, leads: 1, visitantes: 2, meta: 15000 });
   assert.equal(r.corpo, [
     '↗️ +R$ 249,90 vs ontem no mesmo horário · ticket médio R$ 349,90',
+    '💰 lucro indisponível: 1 venda sem custo cadastrado',
     '⏳ 1 aguardando pagamento (R$ 199,90) · 📦 3 a preparar',
     '📲 1 lead · 👀 2 visitantes (50% conversão)',
     '🔥 Mais vendido: Chuteira Campo Teste · 👁️ Mais visto: Chuteira Campo Teste',

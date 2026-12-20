@@ -78,3 +78,12 @@ Como funciona: preços e frete são recalculados no servidor; o pedido é criado
 Resumos automáticos: `vercel.json` agenda `/api/cron/resumo-painel/{manha,tarde,noite}` às 12h, 18h e 0h UTC
 (9h, 15h e 21h em Brasília). No plano Hobby a Vercel pode disparar em qualquer minuto daquela hora.
 Trocar as chaves VAPID desativa os aparelhos inscritos: é preciso ativar de novo.
+
+### Som de venda com o painel fechado (Pushover, opcional)
+
+1. No iPhone, instale o Pushover e crie a conta (30 dias grátis; depois, compra única).
+2. Em pushover.net, crie um aplicativo ("Create an Application/API Token") e copie a chave dele.
+3. No projeto da **loja** na Vercel, em Production: `PUSHOVER_TOKEN` (chave do aplicativo) e `PUSHOVER_USER` (chave do usuário).
+   Para usar um som próprio, envie o arquivo no site do Pushover e cadastre o nome dele em `PUSHOVER_SOM`.
+4. Publique a loja de novo e, no painel, desmarque "Venda paga" no iPhone para não receber em dobro. Se o Pushover falhar,
+   a venda chega pelo painel mesmo assim.

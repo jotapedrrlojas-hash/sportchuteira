@@ -9,6 +9,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { atender } from '../admin-web/sons-avisos.mjs';
 import { TEXTOS, preencher, montarAviso, validarTexto } from '../admin-web/textos-aviso.mjs';
 import { createResumoIA, numerosInventados } from '../server/resumo-ia.mjs';
+import { pushoverConfig, createPushover } from '../server/pushover.mjs';
 import { createNotificacoesPainel } from '../server/notificacoes-painel.mjs';
 
 // ------------------------------------------------------------------ som de venda
@@ -88,6 +89,46 @@ test('AI summary: only numbers from the data pass; refusal, cut-off and API erro
   assert.equal(await falha(resposta('', 'b')), 'tamanho');
   assert.equal(await falha(Object.assign(new Error('x'), { status: 401 })), 'chave_invalida');
   assert.equal(await falha(new Error('timeout')), 'sem_resposta');
+});
+
+// ------------------------------------------------------------------ lucro, ROAS e ROI no resumo
+test('summary: ad spend, profit and ROI match the dashboard, and doubtful numbers are left out', async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec('create role anon; create role authenticated; create schema auth; create function auth.uid() returns uuid language sql as $$select null::uuid$$;');
+  const dir = new URL('../db/migrations/', import.meta.url);
+  for (const f of (await readdir(dir)).filter((n) => n.endsWith('.sql')).sort()) await db.exec(await readFile(new URL(f, dir), 'utf8'));
+  const n = createNotificacoesPainel({ db, verifyToken: async () => null, now: () => new Date('2026-12-13T18:00:00Z') });
+  const linha = async (turno = 'tarde') => (await n.montarResumo(turno)).corpo.split('\n').find((l) => /Anúncios|lucro|prejuízo|Lucro/.test(l)) ?? '';
+  const sinc = (em, ok = true) => db.query(`INSERT INTO sports.ads_sincronizacao (plataforma, ok, sincronizado_em) VALUES ('tiktok', $1, $2)
+    ON CONFLICT (plataforma) DO UPDATE SET ok = excluded.ok, sincronizado_em = excluded.sincronizado_em`, [ok, em]);
+  assert.equal(await linha(), '', 'nothing sold, nothing spent');
+  await db.query("INSERT INTO sports.pix_avulso (amount_cents, description, payer_email, status, paid_at) VALUES (30000, 'Troca', 'a@x.test', 'paid', '2026-12-13T15:00:00Z')");
+  assert.equal(await linha(), '💰 lucro estimado R$ 300,00', 'no ads: no ROAS or ROI');
+  await db.query("INSERT INTO sports.ads_gastos_manuais (plataforma, campanha, dia, valor_cents) VALUES ('meta', 'c', '2026-12-13', 12000), ('meta', 'c', '2026-12-12', 5000)");
+  assert.equal(await linha(), '💸 Anúncios R$ 120,00 · ROAS 2,5 · lucro estimado R$ 180,00 · ROI 150%');
+  assert.equal(await linha('manha'), '💸 Anúncios R$ 50,00 · ROAS 0 · prejuízo estimado R$ 50,00 · ROI negativo de 100%');
+  // TikTok: sem o gasto atualizado, nada de lucro.
+  const velho = '💸 Lucro e ROI indisponíveis: gasto do TikTok desatualizado';
+  await sinc('2026-12-13T09:00:00Z');
+  assert.equal(await linha(), velho, 'only the 6 am sync: today is incomplete');
+  assert.match(await linha('manha'), /prejuízo/, 'yesterday was already closed at 6 am');
+  await sinc('2026-12-13T17:45:00Z');
+  assert.match(await linha(), /ROI 150%/);
+  await sinc('2026-12-13T17:45:00Z', false);
+  assert.equal(await linha(), velho, 'failed sync');
+  // Venda sem custo cadastrado: ROAS sim, lucro não.
+  await sinc('2026-12-13T17:45:00Z');
+  await db.exec(`create or replace function sports.dashboard_resultado(inicio date, fim date) returns jsonb language sql as
+    $$ select '{"pedidos_valor": 30000, "anuncios": 12000, "custo_incompleto": 1}'::jsonb $$`);
+  assert.equal(await linha(), '💸 Anúncios R$ 120,00 · ROAS 2,5 · lucro indisponível: 1 venda sem custo cadastrado');
+  await db.exec('drop function sports.dashboard_resultado(date, date)');
+  assert.equal(await linha(), '', 'without migration 058 the summary still goes out');
+});
+
+test('vercel.json refreshes the TikTok spend shortly before the afternoon and evening summaries', async () => {
+  const { crons } = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
+  assert.deepEqual(crons.filter((c) => c.path === '/api/cron/tiktok-ads').map((c) => c.schedule), ['0 9 * * *', '45 17 * * *', '45 23 * * *']);
 });
 
 // ------------------------------------------------------------------ servidor com banco real (PGlite)
@@ -181,4 +222,79 @@ test('server: admins edit texts and AI; events and summaries use them; without m
   await db.exec(await readFile(new URL('../reverter/065_textos_notificacoes_down.sql', dir), 'utf8'));
   await n.evento({ tipo: 'pix_avulso', id: 3, cents: 15000 });
   assert.equal(enviados.at(-1).titulo, '💰 Pix avulso pago · R$ 150,00', 'rollback: back to the default text');
+});
+
+// ------------------------------------------------------------------ Pushover e disparo manual
+test('Pushover: config never shows values; documented request; errors become codes', async () => {
+  const token = 'a'.repeat(30), user = 'u'.repeat(30);
+  assert.equal(pushoverConfig({}), null);
+  assert.match(pushoverConfig({ PUSHOVER_TOKEN: token }).error, /Falta PUSHOVER_USER/);
+  const curto = pushoverConfig({ PUSHOVER_TOKEN: 'segredo', PUSHOVER_USER: user }).error;
+  assert.ok(/PUSHOVER_TOKEN inválido/.test(curto) && !curto.includes('segredo'));
+  assert.ok(pushoverConfig({ PUSHOVER_TOKEN: token, PUSHOVER_USER: user, PUSHOVER_SOM: 'meu som' }).error);
+  const cfg = pushoverConfig({ PUSHOVER_TOKEN: token, PUSHOVER_USER: user });
+  assert.deepEqual(cfg, { token, user, som: 'cashregister' });
+  const pedidos = [];
+  const com = (status, json) => createPushover(cfg, { fetch: async (url, o) => { pedidos.push([url, o]); if (!status) throw Error('rede'); return new Response(JSON.stringify(json), { status }); } });
+  assert.deepEqual(await com(200, { status: 1 }).send({ titulo: 'Só título', corpo: '' }), { ok: true });
+  assert.equal(pedidos[0][0], 'https://api.pushover.net/1/messages.json');
+  assert.deepEqual(JSON.parse(pedidos[0][1].body), { token, user, sound: 'cashregister', title: 'Só título', message: 'Só título' });
+  assert.equal((await com(400, { status: 0, user: 'invalid' }).send({ titulo: 't', corpo: 'c' })).codigo, 'usuario_invalido');
+  assert.equal((await com(429, {}).send({ titulo: 't', corpo: 'c' })).codigo, 'limite');
+  assert.equal((await com(0).send({ titulo: 't', corpo: 'c' })).codigo, 'sem_resposta');
+});
+
+test('manual notice and sales: right devices, no duplicates with Pushover, and nothing is lost when it fails', async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec('create role anon; create role authenticated; create schema auth; create function auth.uid() returns uuid language sql as $$select null::uuid$$;');
+  const dir = new URL('../db/migrations/', import.meta.url);
+  for (const f of (await readdir(dir)).filter((n) => n.endsWith('.sql')).sort()) await db.exec(await readFile(new URL(f, dir), 'utf8'));
+  const ids = { dono: randomUUID(), gerente: randomUUID() };
+  await db.query("INSERT INTO sports.admins (subject_id, role, active) VALUES ($1, 'superadmin', true), ($2, 'gerente', true)", [ids.dono, ids.gerente]);
+  // O dono desmarcou "Venda paga" no painel, para não receber em dobro com o Pushover.
+  for (const [quem, tipos] of [['dono', '{resumo}'], ['gerente', '{venda}']]) await db.query('INSERT INTO sports.push_inscricoes (admin_id, endpoint, p256dh, auth, tipos) VALUES ($1, $2, $3, $4, $5)', [ids[quem], 'https://web.push.apple.com/' + quem, 'A'.repeat(87), 'B'.repeat(22), tipos]);
+  let web = [], cel = [], estado = { ok: true };
+  const montar = async (pushover) => {
+    const n = createNotificacoesPainel({ db, push: { publicKey: 'k', send: async (s, m) => { web.push([s.endpoint.split('/').pop(), m]); return { ok: true }; } }, verifyToken: async (x) => ids[x], log: () => {}, pushover });
+    const s = express().use(n.router).listen(0, '127.0.0.1');
+    t.after(() => s.close());
+    await new Promise((ok) => s.once('listening', ok));
+    return { n, disparar: async (body, token = 'dono') => {
+      web = []; cel = [];
+      const r = await fetch(`http://127.0.0.1:${s.address().port}/api/painel/notificacoes/disparar`, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return { status: r.status, json: await r.json(), web: web.map(([q]) => q).sort().join(), cel: cel.length };
+    } };
+  };
+  const msg = { titulo: 'Bora vender! 🔥', corpo: 'Linha 1\nlinha {livre}' };
+  const sem = await montar(null);
+  assert.equal((await sem.disparar(msg, 'gerente')).status, 403);
+  assert.equal((await sem.disparar({ titulo: ' ' })).status, 400);
+  let r = await sem.disparar(msg);
+  assert.deepEqual([r.status, r.web, r.json.enviados], [200, 'dono', 1]);
+  assert.deepEqual([web[0][1].titulo, web[0][1].corpo, web[0][1].tipo], [msg.titulo, msg.corpo, 'aviso']);
+  r = await sem.disparar({ ...msg, equipe: true, cash: true });
+  assert.equal(r.web, 'dono,gerente', 'everyone, whatever they chose to receive');
+  assert.equal(web[0][1].tipo, 'venda', 'sale sound when the panel is open');
+
+  const com = await montar({ send: async (m) => { cel.push(m); return estado; } });
+  r = await com.disparar(msg);
+  assert.deepEqual([r.web, r.cel], ['dono', 0], 'no sale sound: normal notice');
+  r = await com.disparar({ ...msg, cash: true });
+  assert.deepEqual([r.web, r.cel, r.json.enviados], ['', 1, 1]);
+  r = await com.disparar({ ...msg, cash: true, equipe: true });
+  assert.deepEqual([r.web, r.cel], ['gerente', 1]);
+  web = []; cel = [];
+  await com.n.evento({ tipo: 'pix_avulso', id: 1, cents: 15000 });
+  assert.deepEqual([web.map(([q]) => q).join(), cel.length, cel[0].titulo], ['gerente', 1, '💰 Pix avulso pago · R$ 150,00']);
+  await com.n.evento({ tipo: 'pix_avulso', id: 1, cents: 15000 });
+  assert.equal(cel.length, 1, 'repeated event: not sent twice');
+
+  estado = { ok: false, codigo: 'token_invalido' };
+  r = await com.disparar({ ...msg, cash: true });
+  assert.deepEqual([r.status, r.web, r.json.pushover], [200, 'dono', 'token_invalido']);
+  web = [];
+  await com.n.evento({ tipo: 'pix_avulso', id: 2, cents: 15000 });
+  assert.equal(web.map(([q]) => q).sort().join(), 'dono,gerente', 'Pushover down: the owner still gets the sale');
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM sports.push_envios WHERE tipo = 'aviso'")).rows[0].n, 6, 'kept in the history');
 });

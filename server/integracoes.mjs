@@ -6,6 +6,7 @@
 import { site, rastrocode, analytics, consentMode, shippingOptions } from './store-config.mjs';
 import { tiktokAdsConfig } from './tiktok-ads.mjs';
 import { tiktokEventsConfig } from './tiktok-eventos.mjs';
+import { pushoverConfig } from './pushover.mjs';
 
 const item = (id, nome, grupo, estado, detalhe, extra = {}) => ({ id, nome, grupo, estado, detalhe, ...extra });
 
@@ -24,6 +25,7 @@ export function integrationStatus({ env = process.env, checkout = {}, stripe = {
   const pix = checkout.error ? item('pix', 'Pix', 'Pagamentos', 'desligado', 'Checkout desligado: ' + checkout.error + '.')
     : !schemaOk ? item('pix', 'Pix', 'Pagamentos', 'atencao', 'Gateway configurado, mas o banco não tem as migrações do checkout (004, 006 e 013).')
     : item('pix', 'Pix', 'Pagamentos', 'ligado', 'Gateway principal: ' + nomes[gateways[0]] + (gateways.length > 1 ? ' (reserva: ' + gateways.slice(1).map((g) => nomes[g]).join(', ') + ')' : '') + '. Confirmação automática pelo aviso (webhook) do gateway.');
+  const pushover = pushoverConfig(env);
   const mode = stripe.publishableKey?.startsWith('pk_live_') ? 'produção' : 'teste';
   const mpLigado = !checkout.error && mercadopago.publicKey && !mercadopago.error;
   const cartao = mpLigado
@@ -70,6 +72,9 @@ export function integrationStatus({ env = process.env, checkout = {}, stripe = {
         : item('cpf', 'CPF dos clientes (criptografado)', 'Loja', 'desligado', 'Falta CPF_ENCRYPTION_KEY (32+ caracteres) no servidor: o CPF vai só para o gateway e não fica salvo.'),
       env.ANTHROPIC_API_KEY ? item('ia_avaliacoes', 'IA (Anthropic)', 'Loja', 'ligado', 'Resumos do dia nas notificações. Em Avaliações: correção de ortografia, leitura de prints, sugestão de resposta e resumo no painel. A IA nunca escreve avaliação.')
         : item('ia_avaliacoes', 'IA (Anthropic)', 'Loja', 'desligado', 'Opcional. Para usar a IA nos resumos do dia e em Avaliações, cadastre ANTHROPIC_API_KEY na Vercel e publique a loja de novo.'),
+      !pushover ? item('pushover', 'Pushover (som de venda no iPhone)', 'Loja', 'desligado', 'Opcional. Para a venda tocar com o painel fechado, cadastre PUSHOVER_TOKEN e PUSHOVER_USER na Vercel e publique a loja de novo.')
+        : pushover.error ? item('pushover', 'Pushover (som de venda no iPhone)', 'Loja', 'atencao', pushover.error + '.')
+        : item('pushover', 'Pushover (som de venda no iPhone)', 'Loja', 'ligado', 'Vendas pagas e Pix avulsos chegam no iPhone do dono com som próprio.'),
       item('catalogo', 'Catálogo (Google Drive)', 'Loja', 'atencao', 'Sem sincronização automática: os produtos são cadastrados no painel ou importados por CSV.'),
     ],
   };
