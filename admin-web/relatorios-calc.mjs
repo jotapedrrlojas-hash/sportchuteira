@@ -13,9 +13,19 @@ export function resultado(g) {
   };
 }
 
-/** Taxas do funil (cada etapa sobre a anterior), com os pedidos pagos no fim. */
+/**
+ * Taxas do funil (cada etapa sobre a anterior), com os pedidos pagos no fim. Pedidos pagos ficam sem taxa: as visitas são
+ * anônimas, sem vínculo com o pedido, e não dá para dizer que são a mesma turma.
+ */
 export function etapasFunil(f, pagos) {
   const etapas = [['Visitantes', f?.visitantes], ['Viram um produto', f?.produto], ['Adicionaram ao carrinho', f?.carrinho], ['Iniciaram o checkout', f?.checkout], ['Pedidos pagos', pagos]]
+    .map(([t, v]) => [t, Number(v || 0)]);
+  return etapas.map(([t, v], i) => ({ etapa: t, quantidade: v, taxa: i && i < etapas.length - 1 && etapas[i - 1][1] ? v / etapas[i - 1][1] : null }));
+}
+
+/** Turma de pedidos criados no período (sc_diagnostico_pagamento 'resumo'). Sem denominador, a taxa é null ("—"). */
+export function etapasPedidos(d) {
+  const etapas = [['Pedidos criados', d?.criados], ['Pedidos com Iniciate checkout', d?.com_checkout], ['Pedidos com pagamento aprovado', d?.aprovados]]
     .map(([t, v]) => [t, Number(v || 0)]);
   return etapas.map(([t, v], i) => ({ etapa: t, quantidade: v, taxa: i && etapas[i - 1][1] ? v / etapas[i - 1][1] : null }));
 }

@@ -56,6 +56,7 @@ from (values
   ('062_apagar_pedidos', to_regprocedure('public.sc_pedidos_apagar(text,jsonb)') is not null),
   ('063_combo_preco_fechado', to_regclass('sports.public_campaign_bundles') is not null),
   ('064_combo_produto_escolhido', to_regclass('sports.public_combo_products') is not null),
-  ('065_textos_notificacoes', to_regclass('sports.push_config') is not null)
+  ('065_textos_notificacoes', to_regclass('sports.push_config') is not null),
+  ('066_diagnostico_pagamento', to_regprocedure('public.sc_diagnostico_pagamento(text,jsonb)') is not null)
 ) as m(migracao, aplicada)
 order by migracao;

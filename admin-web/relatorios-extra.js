@@ -6,7 +6,7 @@ import { exportar } from './relatorios.js';
 import { resultado, etapasFunil, origemReceita } from './relatorios-calc.mjs';
 import { whatsappDe } from './clientes.js';
 
-const PESSOAIS = ['superadmin', 'store_admin', 'gerente', 'atendimento'];
+export const PESSOAIS = ['superadmin', 'store_admin', 'gerente', 'atendimento'];
 const pct = (v) => (v == null || !Number.isFinite(v) ? '—' : (v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%');
 const FORMAS = { pix: 'Pix', cartao: 'Cartão', dinheiro: 'Dinheiro', transferencia: 'Transferência', link: 'Link de pagamento' };
 const rel = (ctx, acao, dados = {}) => ctx.request('/rest/v1/rpc/sc_relatorios', { acao, dados });
@@ -68,7 +68,7 @@ export async function vendasExtras(alvo, ctx, ini, fim) {
       { nota: 'Pela UTM do link (último clique). Sem UTM = direto ou orgânico.' }) +
     cartao(blocos, 'Formas de pagamento', ['Forma', 'Pedidos pagos', 'Valor'], g.formas.map((f) => [FORMAS[f.forma] || f.forma, f.pedidos, brl(f.valor)])) +
     cartao(blocos, 'Funil de conversão', ['Etapa', 'Quantidade', 'Taxa sobre a etapa anterior'], funil.map((e) => [e.etapa, e.quantidade, pct(e.taxa)]),
-      { nota: 'Visitantes únicos por dia, somados no período (funil anônimo da loja). Pedidos pagos vêm do banco.' }) +
+      { nota: 'Visitantes únicos por dia, somados no período (funil anônimo da loja). Pedidos pagos vêm do banco e não têm taxa: as visitas não são ligadas aos pedidos.' }) +
     '</div>';
   ligarCsv(alvo, blocos, ini, fim);
 }
@@ -117,8 +117,17 @@ export async function renderAba(alvo, ctx, aba, ini, fim) {
   ligarCsv(alvo, blocos, ini, fim);
 }
 
+const msgNaoPago = (a) => `Olá${a.nome ? ', ' + a.nome.split(' ')[0] : ''}! Aqui é da SportsChuteiras. Vi que o seu pedido #${a.numero} ficou sem pagamento. Posso te ajudar a finalizar?`;
+/** Tabela de pedidos não pagos (Pedidos não pagos e diagnóstico do funil). situacao: selo próprio; chamar: mostra o WhatsApp. */
+export const tabelaNaoPagos = (lista, { situacao = null, chamar = true } = {}) => tabela([
+  { chave: 'numero', titulo: 'Pedido', html: (a) => `<b>#${esc(a.numero)}</b><br><small class="muted">${esc(relativo(a.criado))}</small>`, sort: false },
+  { chave: 'nome', titulo: 'Cliente', html: (a) => `${esc(a.nome || '—')}<br><small class="muted">${esc(a.itens || '')}</small>`, sort: false },
+  { chave: 'total', titulo: 'Valor', classe: 'num', html: (a) => `<b>${esc(brl(a.total))}</b>`, sort: false },
+  { chave: 'status', titulo: 'Situação', html: (a) => a.recuperado ? badge('recuperado', 'success') : situacao ? situacao(a) : badge(a.status === 'cancelled' ? 'cancelado' : 'aguardando', a.status === 'cancelled' ? 'neutral' : 'warning'), sort: false },
+  { chave: 'acao', titulo: '', classe: 'actions-col', sort: false, html: (a) => { const w = chamar && whatsappDe(a.telefone); return w && !a.recuperado ? `<a class="btn btn--secondary btn--sm" href="https://wa.me/${w}?text=${encodeURIComponent(msgNaoPago(a))}" target="_blank" rel="noopener">${icon('whatsapp', 15)} Chamar</a>` : ''; } },
+], lista);
+
 function abandonadosHtml(d, blocos, kpi) {
-  const msg = (a) => `Olá${a.nome ? ', ' + a.nome.split(' ')[0] : ''}! Aqui é da SportsChuteiras. Vi que o seu pedido #${a.numero} ficou sem pagamento. Posso te ajudar a finalizar?`;
   return `<section class="kpis kpis--compacto mt-2">${kpi('Pedidos não pagos', num(d.quantidade), esc(brl(d.valor)) + ' que poderiam ter entrado', d.quantidade ? 'amber' : '')}` +
     kpi('Recuperados', num(d.recuperados), esc(brl(d.valor_recuperado)) + ' · ' + pct(d.quantidade ? d.recuperados / d.quantidade : null), 'green') + '</section>' +
     `<div class="notice notice--info mt-2">${icon('info', 18)}<div>Pedido criado e não pago (Pix vencido, cancelado ou aberto há mais de 30 minutos). O cliente informou o contato para esta compra: chame com uma mensagem curta e sem insistência. ` +
@@ -126,13 +135,7 @@ function abandonadosHtml(d, blocos, kpi) {
     cartao(blocos, 'Pedidos não pagos', ['Pedido', 'Criado em', 'Cliente', 'Telefone', 'E-mail', 'Itens', 'Valor', 'Situação', 'Recuperado'],
       d.lista.map((a) => ['#' + a.numero, dataHora(a.criado), a.nome, a.telefone, a.email, a.itens, brl(a.total), a.status === 'cancelled' ? 'Cancelado' : 'Aguardando', a.recuperado ? 'Sim' : 'Não']),
       { vazio: 'Nenhum pedido sem pagamento no período.', nota: 'Os 300 mais recentes. Recuperado = o cliente pagou outro pedido em até 7 dias.',
-        html: d.lista.length ? tabela([
-          { chave: 'numero', titulo: 'Pedido', html: (a) => `<b>#${esc(a.numero)}</b><br><small class="muted">${esc(relativo(a.criado))}</small>`, sort: false },
-          { chave: 'nome', titulo: 'Cliente', html: (a) => `${esc(a.nome || '—')}<br><small class="muted">${esc(a.itens || '')}</small>`, sort: false },
-          { chave: 'total', titulo: 'Valor', classe: 'num', html: (a) => `<b>${esc(brl(a.total))}</b>`, sort: false },
-          { chave: 'status', titulo: 'Situação', html: (a) => a.recuperado ? badge('recuperado', 'success') : badge(a.status === 'cancelled' ? 'cancelado' : 'aguardando', a.status === 'cancelled' ? 'neutral' : 'warning'), sort: false },
-          { chave: 'acao', titulo: '', classe: 'actions-col', sort: false, html: (a) => { const w = whatsappDe(a.telefone); return w && !a.recuperado ? `<a class="btn btn--secondary btn--sm" href="https://wa.me/${w}?text=${encodeURIComponent(msg(a))}" target="_blank" rel="noopener">${icon('whatsapp', 15)} Chamar</a>` : ''; } },
-        ], d.lista) : null }) + '</div>';
+        html: d.lista.length ? tabelaNaoPagos(d.lista) : null }) + '</div>';
 }
 
 /** Tela própria (Vendas → Pedidos não pagos), para o atendimento que não vê os relatórios financeiros. */

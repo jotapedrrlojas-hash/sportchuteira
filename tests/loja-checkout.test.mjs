@@ -1023,6 +1023,28 @@ test('card (Mercado Pago): Brick token pays exactly the order total; a refusal a
   assert.match((await s.request(orderPath)).html, /Pagamento com cartão aprovado/);
 });
 
+test('card (Mercado Pago): an instant refusal is recorded for the admin funnel without changing the charge, and never breaks the answer', async (t) => {
+  const mp = fakeMercadoPago();
+  const s = await setup({ mp });
+  t.after(s.close);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '39|Preta, branca' } });
+  const path = (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor((await s.request('/finalizar')).html), pagamento: 'cartao' } })).res.headers.get('location');
+  const pagar = () => s.request(path + '/cartao/pagar', { method: 'POST', json: brick(), headers: { origin } });
+  const eventos = async () => (await s.db.query(`SELECT e.event_type, p.status, p.provider_charge_id LIKE 'mp-pendente:%' AS aguardando
+    FROM sports.payment_events e JOIN sports.payments p ON p.id = e.payment_id WHERE p.order_id = $1`, [path.split('/').pop()])).rows;
+  mp.set('rejected');
+  assert.equal((await pagar()).res.status, 402);
+  assert.deepEqual(await eventos(), [{ event_type: 'card_refused:insufficient_amount', status: 'pending', aguardando: true }]);
+  // O registro falhando, o cliente recebe a mesma resposta e ainda consegue pagar.
+  await s.db.query("ALTER TABLE sports.payment_events ADD CONSTRAINT falha_teste CHECK (event_type NOT LIKE 'card_refused:%') NOT VALID");
+  const r = await pagar();
+  assert.equal(r.res.status, 402);
+  assert.match(JSON.parse(r.html).erro, /limite suficiente/);
+  mp.set('approved');
+  assert.deepEqual(JSON.parse((await pagar()).html), { status: 'aprovado' });
+  assert.equal((await eventos()).filter((e) => e.event_type === 'paid').length, 1);
+});
+
 test('card (Mercado Pago): a lost response is recovered with the same idempotency key, and the webhook adopts a paid order', async (t) => {
   const mp = fakeMercadoPago();
   const s = await setup({ mp });
