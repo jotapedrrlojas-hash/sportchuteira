@@ -282,12 +282,12 @@ const localOrigin = (req) => (req.get('host') === `localhost:${PORT}` ? `http://
 app.get('/admin/conexao.js', (req, res) => res.type('application/javascript').send(
   `export const endpoint=${JSON.stringify(localOrigin(req) + '/local-supabase')};\nexport const loja=${JSON.stringify(localOrigin(req))};\nexport const key="local";\n`));
 app.get('/admin/:file', async (req, res) => {
-  if (!/^[a-z0-9-]+\.(m?js|css|ico|png|webmanifest)$/.test(req.params.file)) return res.status(404).end();
+  if (!/^[a-z0-9-]+\.(m?js|css|ico|png|mp3|webmanifest)$/.test(req.params.file)) return res.status(404).end();
   const ext = req.params.file.split('.').pop();
   if (req.params.file === 'sw.js') res.set('Service-Worker-Allowed', '/admin');
-  const binario = ext === 'ico' || ext === 'png';
+  const binario = ext === 'ico' || ext === 'png' || ext === 'mp3';
   if (ext === 'webmanifest') return res.type('application/manifest+json').send((await readFile(new URL(req.params.file, adminDir), 'utf8')).replaceAll('https://www.sportschuteiras.com/', ORIGIN + '/'));
-  try { res.type({ css: 'text/css', ico: 'image/x-icon', png: 'image/png', webmanifest: 'application/manifest+json' }[ext] || 'application/javascript').send(await readFile(new URL(req.params.file, adminDir), binario ? undefined : 'utf8')); }
+  try { res.type({ css: 'text/css', ico: 'image/x-icon', png: 'image/png', mp3: 'audio/mpeg', webmanifest: 'application/manifest+json' }[ext] || 'application/javascript').send(await readFile(new URL(req.params.file, adminDir), binario ? undefined : 'utf8')); }
   catch { res.status(404).end(); }
 });
 const api = express.Router();

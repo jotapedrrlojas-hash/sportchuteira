@@ -123,7 +123,7 @@ export async function notificacoes(box, ctx) {
   if (!pronto) return;
   ligarTextos(box, ctx, estado, meu);
   box.querySelector('[data-som]')?.addEventListener('change', (e) => ligarSom(e.target.checked));
-  box.querySelector('[data-ouvir]')?.addEventListener('click', async () => { if (!(await ouvirVenda())) toast('O navegador não liberou o som. Toque de novo em "Ouvir".', 'error'); });
+  box.querySelector('[data-ouvir]')?.addEventListener('click', async () => { if (!(await ouvirVenda())) toast('Não foi possível tocar o som. Confira a internet e toque de novo em "Ouvir".', 'error'); });
 
   const form = box.querySelector('[data-prefs]');
   const tipos = () => [...form.querySelectorAll('input[name="tipos"]:checked')].map((i) => i.value);
