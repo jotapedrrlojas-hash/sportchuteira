@@ -1,4 +1,4 @@
-// Som de venda com o painel aberto: caixa registradora gerada na hora pelo Web Audio (sem arquivo de áudio).
+// Som de venda com o painel aberto: caixa registradora (som-venda.mp3, arquivo escolhido pelo dono).
 // Só a venda paga tem som próprio; os outros avisos usam o som padrão do iPhone, que já vem em toda notificação.
 // O service worker (sw.js) pergunta a uma aba por vez se ela consegue tocar. Se conseguir, a notificação sai sem som,
 // para não tocar em dobro; se não, vale o som padrão. Com o painel fechado o navegador não deixa escolher o som.
@@ -8,7 +8,7 @@ const guardar = (chave, valor) => { try { localStorage.setItem(chave, valor); } 
 export const somLigado = () => guardado(CHAVE) !== '0';
 export const ligarSom = (sim) => guardar(CHAVE, sim ? '1' : '0');
 
-let audio = null, livreEm = 0, descanso = null;
+let audio = null, livreEm = 0, descanso = null, som = null, baixando = null;
 export const suportaSom = () => typeof AudioContext === 'function';
 
 /** Acorda o áudio. Antes do primeiro toque na página o navegador recusa (ou nunca responde): daí o limite de tempo. */
@@ -16,6 +16,14 @@ async function acordar(ms = 400) {
   if (!audio) return false;
   if (audio.state !== 'running') await Promise.race([audio.resume().catch(() => {}), new Promise((ok) => setTimeout(ok, ms))]);
   return audio.state === 'running';
+}
+/** Baixa o som uma vez, já no primeiro toque, para a venda tocar sem espera. Se falhar, tenta de novo no próximo toque. */
+function carregarSom() {
+  baixando ||= fetch('/admin/som-venda.mp3')
+    .then((r) => { if (!r.ok) throw Error('som ' + r.status); return r.arrayBuffer(); })
+    .then((b) => audio.decodeAudioData(b)).then((b) => { som = b; })
+    .catch(() => { baixando = null; });
+  return baixando;
 }
 /** Parado, o áudio dorme, para não gastar bateria. */
 function dormirDepois(segundos) {
@@ -26,43 +34,26 @@ function dormirDepois(segundos) {
 export async function liberarSom() {
   if (!suportaSom()) return false;
   audio ||= new AudioContext();
+  carregarSom();
   if (audio.state === 'running') return true;
   const ok = await acordar();
   if (ok) dormirDepois(Math.max(0, livreEm - audio.currentTime));
   return ok;
 }
-/** "Tchi-tching": dois estalos da gaveta e o sino. Vendas juntas tocam em fila, sem embolar. */
+/** Toca a caixa registradora. Vendas juntas tocam em fila, sem embolar. */
 function caixaRegistradora() {
-  const t0 = Math.max(audio.currentTime + .03, livreEm);
-  const envelope = (t, dur, pico) => {
-    const g = audio.createGain();
-    g.gain.setValueAtTime(.0001, t);
-    g.gain.exponentialRampToValueAtTime(pico, t + .006);
-    g.gain.exponentialRampToValueAtTime(.0001, t + dur);
-    g.connect(audio.destination);
-    return g;
-  };
-  const ruido = audio.createBuffer(1, Math.ceil(audio.sampleRate * .08), audio.sampleRate);
-  const onda = ruido.getChannelData(0);
-  for (let i = 0; i < onda.length; i++) onda[i] = Math.random() * 2 - 1;
-  for (const quando of [0, .09]) {
-    const s = audio.createBufferSource(), f = audio.createBiquadFilter();
-    s.buffer = ruido; f.type = 'bandpass'; f.frequency.value = 3200; f.Q.value = .8;
-    s.connect(f).connect(envelope(t0 + quando, .07, .5));
-    s.start(t0 + quando);
-  }
-  for (const [hz, quando, dur, pico] of [[2093, .17, .9, .28], [2637, .17, .7, .2], [4186, .17, .4, .1], [2637, .29, 1, .22], [3136, .29, .9, .18]]) {
-    const o = audio.createOscillator(), t = t0 + quando;
-    o.type = 'sine'; o.frequency.value = hz;
-    o.connect(envelope(t, dur, pico));
-    o.start(t); o.stop(t + dur + .02);
-  }
-  livreEm = t0 + 1.35;
+  const t0 = Math.max(audio.currentTime + .03, livreEm), s = audio.createBufferSource();
+  s.buffer = som;
+  s.connect(audio.destination);
+  s.start(t0);
+  livreEm = t0 + som.duration;
   dormirDepois(livreEm - audio.currentTime);
 }
 /** Botão "Ouvir": toca mesmo com o som desligado. */
 export async function ouvirVenda() {
   if (!(await liberarSom())) return false;
+  await carregarSom();
+  if (!som) return false;
   livreEm = 0;
   caixaRegistradora();
   return true;
@@ -72,7 +63,7 @@ export async function ouvirVenda() {
  * Pedido do service worker { id, ate }: devolve true se o som saiu (ou já tinha saído) neste navegador.
  * `ate` é o limite: aba congelada que acorda depois não toca aviso velho, porque o sistema já avisou.
  */
-export async function atender({ id, ate }, { agora = Date.now, pronto = acordar, tocar = caixaRegistradora, ligado = somLigado(), ler = guardado, gravar = guardar } = {}) {
+export async function atender({ id, ate }, { agora = Date.now, pronto = async () => Boolean(som) && acordar(), tocar = caixaRegistradora, ligado = somLigado(), ler = guardado, gravar = guardar } = {}) {
   if (!ligado || agora() > ate) return false;
   if (!(await pronto()) || agora() > ate) return false;
   let tocados = [];
