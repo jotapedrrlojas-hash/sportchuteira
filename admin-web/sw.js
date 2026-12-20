@@ -15,7 +15,7 @@ self.addEventListener('fetch', (event) => {
 // Venda paga com o painel aberto: uma aba toca o som de caixa registradora (sons-avisos.mjs) e a notificação sai muda.
 // Nos outros casos vale o som padrão do aparelho: a web não permite escolher o som da notificação.
 const RECENTE = 5 * 60_000; // aviso que ficou preso (aparelho desligado, sem internet) não toca no painel
-const ESPERA = 900;
+const ESPERA = 2000; // acordar o áudio do aparelho pode levar perto de 1 s
 /** Pergunta a uma aba se ela tocou. Aba congelada ou versão antiga do painel não responde: conta como não. */
 function tocarNaAba(aba, id) {
   return new Promise((ok) => {

@@ -120,7 +120,7 @@ test('permissions: session required and only the superadmin gets in; each profil
   assert.deepEqual(e.tipos.map((t) => t.id), Object.keys(TIPOS));
   for (const token of ['tok-b', 'tok-mkt']) {
     assert.equal((await call('/estado', { token })).status, 403);
-    for (const rota of ['/inscrever', '/preferencias', '/remover', '/teste', '/config', '/previa-resumo', '/icone']) assert.equal((await call(rota, { token, body: {} })).status, 403, token + rota);
+    for (const rota of ['/inscrever', '/preferencias', '/remover', '/teste', '/disparar', '/config', '/previa-resumo', '/icone']) assert.equal((await call(rota, { token, body: {} })).status, 403, token + rota);
   }
   assert.deepEqual(tiposDoPerfil('marketing'), ['lead', 'avaliacao', 'trafego']);
   assert.deepEqual(tiposDoPerfil('estoque'), []);

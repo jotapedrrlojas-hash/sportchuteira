@@ -2,7 +2,7 @@
 // O servidor da loja guarda a inscrição (migração 039) e envia com as chaves VAPID, que ficam só na Vercel.
 import { esc, icon, badge, dataHora, cabecalho, empty, toast, carregando, confirmar } from './ui.js';
 import { somLigado, ligarSom, ouvirVenda, suportaSom } from './sons-avisos.mjs';
-import { cartoesTextos, ligarTextos } from './notificacoes-textos.js';
+import { cartaoDisparar, cartoesTextos, ligarTextos } from './notificacoes-textos.js';
 
 const API = '/api/painel/notificacoes';
 const SW = '/admin/sw.js';
@@ -63,10 +63,11 @@ export async function sincronizarAparelho(ctx) {
   } catch { /* sem conexão ou sem permissão: tenta de novo no próximo acesso */ }
 }
 
-const cartaoSom = () => `<section class="card aviso-som"><div class="card-head"><h3>${icon('play', 18)} Som de venda</h3></div><div class="card-body">` +
+const cartaoSom = (pushover) => `<section class="card aviso-som"><div class="card-head"><h3>${icon('play', 18)} Som de venda</h3></div><div class="card-body">` +
   (suportaSom() ? `<div class="row"><label class="switch"><input type="checkbox" data-som${somLigado() ? ' checked' : ''}> Caixa registradora quando cair uma venda</label>` +
     `<button type="button" class="btn btn--secondary" data-ouvir>${icon('play', 14)} Ouvir</button></div>` : '') +
-  '<p class="muted"><small>Toca com o painel <b>aberto na tela</b>, depois do primeiro toque nele. Com o painel fechado, a Apple só permite o som padrão do iPhone, que já vem em todos os avisos.</small></p></div></section>';
+  '<p class="muted"><small>Toca com o painel <b>aberto na tela</b>, depois do primeiro toque nele, até com o iPhone no silencioso. Com o painel fechado ou a tela bloqueada, a Apple só permite o som padrão do iPhone, que já vem em todos os avisos.</small></p>' +
+  (pushover?.ligado ? '<p class="muted"><small><b>Pushover ligado:</b> as vendas também chegam por ele, com som, mesmo com o painel fechado. Para não receber em dobro, desmarque "Venda paga" em Este aparelho. Se o Pushover falhar, a venda vem pelo painel.</small></p>' : '') + '</div></section>';
 
 export async function notificacoes(box, ctx) {
   let estado;
@@ -115,7 +116,7 @@ export async function notificacoes(box, ctx) {
         `<button type="button" class="btn btn--ghost btn--sm" data-remover="${esc(a.id)}" aria-label="Remover ${esc(a.aparelho || 'aparelho')}">${icon('trash', 15)}</button></li>`).join('') + '</ul>'
         : '<p class="muted">Nenhum aparelho ativado ainda. Abra este painel no celular e toque em "Ativar notificações".</p>') +
       '<p class="muted"><small>Só você, superadministrador, vê esta aba. Os avisos chegam mesmo com o painel fechado.</small></p></div></section></div>' +
-      cartaoSom() + cartoesTextos(estado, TURNOS, ctx.loja) +
+      cartaoDisparar(estado, ctx.loja) + cartaoSom(estado.pushover) + cartoesTextos(estado, TURNOS) +
       `<section class="card"><div class="card-head"><h3>${icon('history', 18)} Últimas notificações</h3></div><div class="card-body">` +
       (estado.historico.length ? '<ul class="list-plain notif-hist">' + estado.historico.map((h) => `<li><b>${esc(h.titulo)}</b> <small class="muted">${esc(dataHora(h.criado))} · ${h.enviados} aparelho(s)${h.falhas ? ` · ${h.falhas} falha(s)` : ''}</small>` +
         `<p class="notif-corpo">${esc(h.corpo)}</p>${h.url ? `<a href="${esc(h.url)}" class="btn btn--ghost btn--sm">Abrir ${icon('chevron', 14)}</a>` : ''}</li>`).join('') + '</ul>'
@@ -123,7 +124,10 @@ export async function notificacoes(box, ctx) {
   if (!pronto) return;
   ligarTextos(box, ctx, estado, meu);
   box.querySelector('[data-som]')?.addEventListener('change', (e) => ligarSom(e.target.checked));
-  box.querySelector('[data-ouvir]')?.addEventListener('click', async () => { if (!(await ouvirVenda())) toast('Não foi possível tocar o som. Confira a internet e toque de novo em "Ouvir".', 'error'); });
+  box.querySelector('[data-ouvir]')?.addEventListener('click', async () => {
+    if (await ouvirVenda()) toast('Som tocado. Se não ouviu, aumente o volume do iPhone e confira se não está em um fone.', 'success');
+    else toast('Não foi possível tocar o som. Toque de novo em "Ouvir".', 'error');
+  });
 
   const form = box.querySelector('[data-prefs]');
   const tipos = () => [...form.querySelectorAll('input[name="tipos"]:checked')].map((i) => i.value);

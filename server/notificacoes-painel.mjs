@@ -15,6 +15,7 @@
  *   POST /api/painel/notificacoes/preferencias  { endpoint, tipos }            → muda o que o aparelho recebe
  *   POST /api/painel/notificacoes/remover       { endpoint | id }              → desativa um aparelho
  *   POST /api/painel/notificacoes/teste         { endpoint?, resumo?, modelo? } → envia um teste, o resumo agora ou um exemplo de texto, só para quem pediu
+ *   POST /api/painel/notificacoes/disparar      { titulo, corpo?, cash?, equipe? } → aviso escrito na hora, para o dono ou todos os aparelhos
  *   POST /api/painel/notificacoes/config        { modelo?, resumo? }           → textos dos avisos e IA dos resumos (migração 065)
  *   POST /api/painel/notificacoes/icone         { imagem }                     → ícone do app do painel (base64; null = padrão)
  *   GET  /api/painel/notificacoes/icone/:lado   (180 | 192 | 512)              → PNG do ícone, público (o celular busca ao instalar)
@@ -31,7 +32,7 @@ import { readFile } from 'node:fs/promises';
 import { parseSubscription } from './web-push.mjs';
 import { aalDoToken } from './mfa-painel.mjs';
 import { resultado } from '../admin-web/relatorios-calc.mjs';
-import { TEXTOS, montarAviso, validarTexto } from '../admin-web/textos-aviso.mjs';
+import { TEXTOS, montarAviso, validarTexto, limparAviso } from '../admin-web/textos-aviso.mjs';
 
 const SP = 'America/Sao_Paulo';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -85,7 +86,7 @@ const DICAS = [
   'Destaque frete e prazo no atendimento: é a dúvida que mais trava a compra.',
 ];
 
-export function createNotificacoesPainel({ db, push = null, pushMotivo = null, verifyToken, allowedOrigins = [], cronSecret = '', resumoIa = null, iaMotivo = null, log = console.error, now = () => new Date() }) {
+export function createNotificacoesPainel({ db, push = null, pushMotivo = null, verifyToken, allowedOrigins = [], cronSecret = '', resumoIa = null, iaMotivo = null, pushover = null, pushoverMotivo = null, log = console.error, now = () => new Date() }) {
   let pronto = null, prontoEm = 0;
   async function migracaoOk() {
     if (pronto || (pronto === false && Date.now() - prontoEm < 60_000)) return Boolean(pronto);
@@ -107,9 +108,12 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
   /**
    * Registra (com trava pela chave) e envia para os aparelhos que querem o tipo, de admins ativos com perfil permitido.
    * Com `para` (admin) e/ou `endpoint`, envia só ali, sem conferir a preferência (teste/resumo pedido no painel).
+   * `todos`: todos os aparelhos ativados, sem conferir a preferência (aviso disparado pelo dono).
+   * Venda (ou msg.cash) sai também pelo Pushover, se ligado, com som próprio. Se ele falhar, o aviso vai para os
+   * aparelhos do superadmin mesmo com "Venda paga" desmarcada: quem desmarcou para não receber em dobro não perde a venda.
    * Nunca lança erro.
    */
-  async function notificar(msg, { para = null, endpoint = null, registrar = true } = {}) {
+  async function notificar(msg, { para = null, endpoint = null, registrar = true, todos = null } = {}) {
     try {
       if (!(await migracaoOk())) return { enviados: 0, falhas: 0, motivo: 'migracao' };
       let envioId = null;
@@ -119,15 +123,18 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
         if (!rows.length) return { enviados: 0, falhas: 0, duplicado: true };
         envioId = rows[0].id;
       }
-      if (!push) return { enviados: 0, falhas: 0, motivo: 'sem_vapid' };
+      const celular = pushover && (msg.cash || (msg.tipo === 'venda' && !para)) ? await pushover.send(msg) : null;
+      if (celular && !celular.ok) log('notificacoes.pushover', celular.codigo);
+      if (!push && !celular) return { enviados: 0, falhas: 0, motivo: 'sem_vapid' };
       const perfis = TIPOS[msg.tipo]?.perfis ?? TODOS;
-      const { rows: subs } = await db.query(`SELECT i.id, i.endpoint, i.p256dh, i.auth FROM sports.push_inscricoes i
+      const { rows: subs } = !push || (celular?.ok && para) ? { rows: [] } : await db.query(`SELECT i.id, i.endpoint, i.p256dh, i.auth FROM sports.push_inscricoes i
         JOIN sports.admins a ON a.subject_id = i.admin_id AND a.active
-        WHERE a.role::text = ANY($1::text[]) AND ($2::uuid IS NOT NULL OR $3::text = ANY(i.tipos))
-          AND ($2::uuid IS NULL OR i.admin_id = $2) AND ($4::text IS NULL OR i.endpoint = $4)`, [perfis, para, msg.tipo, endpoint]);
-      const conteudo = { titulo: corta(msg.titulo, 120), corpo: String(msg.corpo).slice(0, 1000), url: msg.url ?? '#/', tag: msg.tag ?? msg.tipo, tipo: msg.tipo, em: now().getTime() };
-      const opcoes = { ttl: msg.tipo === 'resumo' ? 6 * 3600 : 24 * 3600, urgency: ['venda', 'revisao'].includes(msg.tipo) ? 'high' : 'normal' };
-      let enviados = 0, falhas = 0, removidas = 0;
+        WHERE a.role::text = ANY($1::text[]) AND ($2::uuid IS NOT NULL OR $5::uuid IS NOT NULL OR $3::text = ANY(i.tipos) OR ($6 AND a.role = 'superadmin'))
+          AND ($2::uuid IS NULL OR i.admin_id = $2) AND ($4::text IS NULL OR i.endpoint = $4)
+          AND NOT ($7 AND $5::uuid IS NOT NULL AND i.admin_id = $5)`, [perfis, para, msg.tipo, endpoint, todos, celular?.ok === false, celular?.ok === true]);
+      const conteudo = { titulo: corta(msg.titulo, 120), corpo: String(msg.corpo).slice(0, 1000), url: msg.url ?? '#/', tag: msg.tag ?? msg.tipo, tipo: msg.cash ? 'venda' : msg.tipo, em: now().getTime() };
+      const opcoes = { ttl: msg.tipo === 'resumo' ? 6 * 3600 : 24 * 3600, urgency: ['venda', 'revisao', 'aviso'].includes(msg.tipo) ? 'high' : 'normal' };
+      let enviados = celular?.ok ? 1 : 0, falhas = celular?.ok === false ? 1 : 0, removidas = 0;
       await Promise.all(subs.map(async (s) => {
         const r = await push.send(s, conteudo, opcoes).catch(() => ({ ok: false }));
         if (r.ok) {
@@ -142,7 +149,7 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
         }
       }));
       if (envioId) await db.query('UPDATE sports.push_envios SET enviados = $2, falhas = $3 WHERE id = $1', [envioId, enviados, falhas]).catch(() => {});
-      return { enviados, falhas, removidas };
+      return { enviados, falhas, removidas, ...(celular && !celular.ok ? { pushover: celular.codigo } : {}) };
     } catch (error) {
       log('notificacoes.enviar', codigo(error));
       return { enviados: 0, falhas: 0, erro: true };
@@ -417,6 +424,7 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
       const out = { configurado: Boolean(push), motivo: push ? null : pushMotivo, migracao, chavePublica: push?.publicKey ?? null, perfil: req.admin.role, tipos, aparelhos: [], historico: [] };
       const c = await config();
       out.textos = { migracao: c.existe, modelos: c.modelos, icone: c.icone };
+      out.pushover = { ligado: Boolean(pushover), motivo: pushoverMotivo };
       out.resumo = { ia: c.ia, estilo: c.estilo, disponivel: Boolean(resumoIa), motivo: resumoIa ? null : iaMotivo || 'Falta a chave da IA: crie em platform.claude.com, cadastre ANTHROPIC_API_KEY na Vercel e publique a loja de novo.' };
       if (migracao) {
         // Os da equipe também aparecem: só aqui dá para desligar um aparelho antigo de outro admin.
@@ -424,7 +432,7 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
         out.aparelhos = await Promise.all(rows.map(async (r) => ({ ...aparelho(r), dono: r.admin_id === req.admin.id ? null
           : await db.query('SELECT sports.email_admin($1) AS email', [r.admin_id]).then((x) => x.rows[0].email).catch(() => null) ?? 'Outro admin' })));
         out.historico = (await db.query(`SELECT tipo, titulo, corpo, url, enviados, falhas, criado_em AS criado FROM sports.push_envios
-          WHERE tipo = ANY($1::text[]) ORDER BY criado_em DESC LIMIT 30`, [req.admin.tipos])).rows;
+          WHERE tipo = ANY($1::text[]) ORDER BY criado_em DESC LIMIT 30`, [[...req.admin.tipos, 'aviso']])).rows;
       }
       res.json(out);
     } catch (e) { next(e); }
@@ -524,6 +532,20 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
       const r = await escreverComIa(req.body.turno, await montarResumo(req.body.turno), corta(req.body.estilo, 300)).catch((e) => ({ falha: codigo(e) }));
       if (r.falha) return erro(res, 502, FALHA_IA[r.falha] ?? 'A IA não respondeu agora. Tente de novo. Nos horários, se isso acontecer, vai o resumo de sempre.', { codigo: r.falha });
       res.json(r);
+    } catch (e) { next(e); }
+  });
+
+  router.post(base + '/disparar', async (req, res, next) => {
+    try {
+      if (!(await exigir(res))) return;
+      const v = limparAviso(req.body);
+      if (v.erro) return erro(res, 400, v.erro);
+      const cash = req.body.cash === true, equipe = req.body.equipe === true;
+      const r = await notificar({ ...v.texto, tipo: 'aviso', cash, url: '#/notificacoes', tag: 'aviso-' + now().getTime() },
+        equipe ? { todos: req.admin.id } : { para: req.admin.id });
+      await auditar(req, 'notificacoes.disparar', equipe ? 'equipe' : 'dono');
+      if (!r.enviados) return erro(res, 502, 'Nenhum aparelho recebeu. Ative as notificações no iPhone e tente de novo.', r);
+      res.json({ ok: true, ...r });
     } catch (e) { next(e); }
   });
 

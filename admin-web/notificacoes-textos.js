@@ -1,6 +1,6 @@
 // Textos dos avisos (venda paga, Pix avulso, pagamento pendente), ícone do app e resumos do dia com IA: cartões da tela Notificações.
-import { esc, icon, badge, toast, carregando, campo } from './ui.js';
-import { TEXTOS, LIMITE, padrao, montarAviso, validarTexto } from './textos-aviso.mjs';
+import { esc, icon, badge, toast, carregando, campo, confirmar } from './ui.js';
+import { TEXTOS, LIMITE, padrao, montarAviso, validarTexto, limparAviso } from './textos-aviso.mjs';
 
 const API = '/api/painel/notificacoes';
 let icone = '';
@@ -27,8 +27,49 @@ const cartaoIcone = (temIcone) => `<section class="card aviso-som" data-icone><d
   (temIcone ? '<button type="button" class="btn btn--ghost" data-icone-padrao>Voltar ao padrão</button>' : '') + '</div></div>' +
   '<p class="muted"><small>O iPhone usa na notificação o mesmo ícone do app e guarda a imagem quando você instala. Depois de trocar: <b>1.</b> apague o app SC Painel da Tela de Início; <b>2.</b> abra o painel no Safari; <b>3.</b> toque em Compartilhar → Adicionar à Tela de Início; <b>4.</b> entre e ative as notificações de novo.</small></p></div></section>';
 
-export function cartoesTextos({ textos, resumo }, turnos, loja) {
+const EMOJIS = ['🔥', '💰', '🚀', '🎯', '⚡', '🏆', '👟', '📦', '⏰', '✅', '😎', '🤑'];
+/** Aviso escrito na hora, para o próprio dono ou para todos os aparelhos ativados. */
+export function cartaoDisparar({ pushover }, loja) {
   icone = `${loja}${API}/icone/192?v=${Date.now()}`; // sem cache: mostra a troca na hora
+  return `<section class="card aviso-som" data-disparar><div class="card-head"><h3>${icon('bell', 18)} Disparar notificação</h3></div><div class="card-body"><form class="form">` +
+    campo('Título', `<input name="titulo" maxlength="${LIMITE.titulo}" placeholder="Ex.: Bora vender! 🔥" required>`) +
+    campo('Mensagem (opcional)', `<textarea name="corpo" rows="3" maxlength="${LIMITE.corpo}"></textarea>`) +
+    `<div class="row aviso-chips" role="group" aria-label="Incluir emoji">${EMOJIS.map((e) => `<button type="button" class="btn btn--secondary btn--sm" data-emoji="${e}">${e}</button>`).join('')}</div>` +
+    campo('Para quem', '<select class="select" name="para"><option value="">Só para mim</option><option value="equipe">Todos os aparelhos ativados (eu e a equipe)</option></select>') +
+    '<label class="switch"><input type="checkbox" name="cash"> Com o som de venda</label>' +
+    `<p class="muted"><small>${pushover?.ligado ? 'O som de venda sai pelo Pushover, no seu iPhone, mesmo com o painel fechado.'
+      : 'O som de venda só toca com o painel aberto na tela. Para tocar com ele fechado, ligue o Pushover.' + (pushover?.motivo ? ` <b>${esc(pushover.motivo)}.</b>` : '')}</small></p>` +
+    '<div><span class="field-label">Como vai aparecer</span><div data-previa></div></div>' +
+    `<div class="row"><button class="btn btn--primary">${icon('bell', 16)} Disparar agora</button></div></form></div></section>`;
+}
+function ligarDisparar(box, ctx) {
+  const form = box.querySelector('[data-disparar] form'), { titulo, corpo, para, cash } = form.elements;
+  let foco = titulo;
+  const previa = () => { form.querySelector('[data-previa]').innerHTML = balao({ titulo: titulo.value || 'Título', corpo: corpo.value }); };
+  for (const c of [titulo, corpo]) { c.addEventListener('focus', () => { foco = c; }); c.oninput = previa; }
+  form.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-emoji]');
+    if (!b || foco.value.length + b.dataset.emoji.length > foco.maxLength) return;
+    foco.setRangeText(b.dataset.emoji, foco.selectionStart, foco.selectionEnd, 'end');
+    previa();
+  });
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = limparAviso({ titulo: titulo.value, corpo: corpo.value });
+    if (v.erro) { toast(v.erro, 'error'); return; }
+    if (para.value && !(await confirmar({ titulo: 'Enviar para todos os aparelhos?', texto: 'Você e toda a equipe com notificações ativas recebem agora. Não dá para desfazer.', ok: 'Disparar' }))) return;
+    carregando(form.querySelector('button.btn--primary'), async () => {
+      try {
+        const r = await ctx.servidor(API + '/disparar', { ...v.texto, cash: cash.checked, equipe: para.value === 'equipe' });
+        if (r.pushover) toast(`Enviada pelo painel, mas o Pushover falhou (${r.pushover}). Confira as chaves na Vercel.`, 'error');
+        else toast(`Notificação enviada para ${r.enviados} aparelho(s).`, 'success');
+      } catch (err) { ctx.falha(err); }
+    });
+  };
+  previa();
+}
+
+export function cartoesTextos({ textos, resumo }, turnos) {
   if (!textos.migracao) return `<div class="notice notice--warning">${icon('alert', 18)}<div>Para editar os textos, trocar o ícone e usar a IA nos resumos, rode <span class="mono">db/migrations/065_textos_notificacoes.sql</span> no SQL Editor do Supabase.</div></div>`;
   return cartaoIcone(textos.icone) + `<div class="grid-2 aviso-cartoes"><section class="card" data-textos><div class="card-head"><h3>${icon('edit', 18)} Textos dos avisos</h3></div><div class="card-body"><form class="form">` +
     campo('Aviso', `<select class="select" name="tipo">${Object.entries(TEXTOS).map(([id, t]) => `<option value="${id}">${esc(t.nome)}</option>`).join('')}</select>`) +
@@ -49,6 +90,7 @@ export function cartoesTextos({ textos, resumo }, turnos, loja) {
 }
 
 export function ligarTextos(box, ctx, { textos }, meu) {
+  ligarDisparar(box, ctx);
   const form = box.querySelector('[data-textos] form');
   if (!form) return;
   const trocarIcone = async (preparar) => {

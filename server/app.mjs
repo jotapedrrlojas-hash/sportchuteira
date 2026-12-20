@@ -30,6 +30,7 @@ import { createRecuperacaoEmail } from './recuperacao-email.mjs';
 import { vapidConfig, createWebPush } from './web-push.mjs';
 import { createNotificacoesPainel } from './notificacoes-painel.mjs';
 import { createResumoIA } from './resumo-ia.mjs';
+import { pushoverConfig, createPushover } from './pushover.mjs';
 import { configurarLimiteBanco, limitar } from './limite-banco.mjs';
 import { criarChecagemMfa, getUserComMfa } from './mfa-painel.mjs';
 
@@ -118,9 +119,13 @@ export async function createServerApp(env = process.env) {
   // IA (ANTHROPIC_API_KEY): escreve os resumos do dia e ajuda nas avaliações.
   const iaCfg = avaliacoesIaConfig(env);
   if (iaCfg?.error) console.error('IA desligada:', iaCfg.error);
+  // Pushover: som de venda no iPhone do dono com o painel fechado.
+  const pushoverCfg = pushoverConfig(env);
+  if (pushoverCfg?.error) console.error('Pushover desligado:', pushoverCfg.error);
   const notificacoes = createNotificacoesPainel({ db, push: vapid && !vapid.error ? createWebPush({ vapid }) : null, pushMotivo,
     verifyToken, allowedOrigins: [APP_ORIGIN, ...panelOrigins], cronSecret: env.CRON_SECRET || '',
-    resumoIa: iaCfg && !iaCfg.error ? createResumoIA({ client: createAnthropicClient(iaCfg), model: iaCfg.model }) : null, iaMotivo: iaCfg?.error ?? null });
+    resumoIa: iaCfg && !iaCfg.error ? createResumoIA({ client: createAnthropicClient(iaCfg), model: iaCfg.model }) : null, iaMotivo: iaCfg?.error ?? null,
+    pushover: pushoverCfg && !pushoverCfg.error ? createPushover(pushoverCfg) : null, pushoverMotivo: pushoverCfg?.error ?? null });
   app.use(notificacoes.router);
   const notify = (ev) => notificacoes.evento(ev);
   // Checkout da loja (criado mais abaixo): o painel usa para conferir pagamentos no gateway.

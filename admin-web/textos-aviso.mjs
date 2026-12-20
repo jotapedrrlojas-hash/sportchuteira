@@ -46,15 +46,21 @@ export function montarAviso(tipo, dados, salvo = null) {
   const m = salvo?.titulo ? salvo : padrao(tipo);
   return { titulo: preencher(m.titulo, dados) || preencher(padrao(tipo).titulo, dados), corpo: preencher(m.corpo ?? '', dados) };
 }
-/** Confere o texto antes de salvar ou enviar: { texto } limpo ou { erro } para mostrar. */
-export function validarTexto(tipo, entrada) {
-  if (typeof tipo !== 'string' || !Object.hasOwn(TEXTOS, tipo)) return { erro: 'Tipo de aviso inválido.' };
+/** Título e mensagem escritos à mão: { texto } limpo ou { erro } para mostrar. */
+export function limparAviso(entrada) {
   if (typeof entrada?.titulo !== 'string' || typeof (entrada.corpo ?? '') !== 'string') return { erro: 'Texto inválido.' };
   const titulo = entrada.titulo.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
   const corpo = (entrada.corpo ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, ' ').trim();
   if (!titulo) return { erro: 'Escreva o título.' };
   if (titulo.length > LIMITE.titulo || corpo.length > LIMITE.corpo) return { erro: `Texto longo demais (título até ${LIMITE.titulo} letras, mensagem até ${LIMITE.corpo}).` };
-  const errado = [...(titulo + '\n' + corpo).matchAll(/\{([^{}\n]*)\}/g)].find(([, c]) => !Object.hasOwn(TEXTOS[tipo].campos, c));
-  if (errado) return { erro: `O campo ${errado[0]} não existe neste aviso.` };
   return { texto: { titulo, corpo } };
+}
+/** Igual, para os textos com campos ({valor}, {pedido}...) que o dono salva. */
+export function validarTexto(tipo, entrada) {
+  if (typeof tipo !== 'string' || !Object.hasOwn(TEXTOS, tipo)) return { erro: 'Tipo de aviso inválido.' };
+  const v = limparAviso(entrada);
+  if (v.erro) return v;
+  const errado = [...(v.texto.titulo + '\n' + v.texto.corpo).matchAll(/\{([^{}\n]*)\}/g)].find(([, c]) => !Object.hasOwn(TEXTOS[tipo].campos, c));
+  if (errado) return { erro: `O campo ${errado[0]} não existe neste aviso.` };
+  return v;
 }
