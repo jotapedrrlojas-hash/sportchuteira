@@ -611,6 +611,7 @@ output { overflow-wrap: anywhere; display: block; font-size: 14px; }
 .funil li{display:grid;grid-template-columns:200px 1fr 80px 170px;gap:12px;align-items:center}
 .funil .barra{height:12px;background:var(--track);border-radius:6px;overflow:hidden}.funil .barra i{display:block;height:100%;background:var(--blue-solid);border-radius:6px}
 .funil small{color:var(--muted)}
+:root[data-tema] .kpi--link[aria-expanded=true]{border-color:var(--blue-solid);box-shadow:0 0 0 1px var(--blue-solid)}
 @media (max-width:700px){.funil li{grid-template-columns:1fr 60px}.funil .barra,.funil small{grid-column:1/-1}}
 
 /* Compatibilidade com telas no formato antigo (.panel, .tabela, .actions) dentro do novo layout */

@@ -1316,6 +1316,12 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         return reply(200, { status: charge.status === 'paid' ? 'aprovado' : 'em_analise' });
       }
       log('checkout.cartao.recusado', charge.statusDetail || charge.status, o.id);
+      // Só registro para o painel (diagnóstico do funil): a cobrança local continua pendente, para o cliente tentar de novo.
+      // Falha aqui nunca muda a resposta ao cliente.
+      if (charge.status === 'refused') await db.query(
+        'INSERT INTO sports.payment_events (provider, event_id, payment_id, event_type) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING',
+        ['mercadopago', `recusa:${charge.chargeId}`.slice(0, 200), o.pay.id, `card_refused:${charge.statusDetail || ''}`.slice(0, 80)])
+        .catch((e) => log('checkout.cartao.registro', e?.code ?? 'SEM_CODIGO'));
       return reply(402, { status: 'recusado', erro: rejectionMessage(charge.statusDetail) });
     } catch (error) {
       log('checkout.cartao.erro', error?.code ?? 'SEM_CODIGO', error?.detail || '', req.params.id);

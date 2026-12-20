@@ -161,6 +161,16 @@ if (withSamples) {
     WITH o AS (INSERT INTO sports.orders (status, subtotal_cents, shipping_cents, created_at) VALUES ('preparing', 31990, 0, now() - interval '1 day') RETURNING id)
       INSERT INTO sports.shipments (order_id, service_label, carrier, estimated_business_days, tracking_code, aceito_em)
       SELECT id, 'Frete grátis', 'RastroCode', 10, 'RC000123456BR', now() - interval '3 hours' FROM o;`);
+  // Migração 066 (exemplo local): um pedido para cada situação do diagnóstico em Funil e conversão.
+  for (const [status, metodo, pagamento, charge] of [['confirmed', 'pix', 'paid'], ['confirmed', 'cartao', 'paid'], ['confirmed', 'pix', 'refunded'],
+    ['awaiting_payment', 'cartao', 'refused'], ['awaiting_payment', 'cartao', 'pending', 'mp-pendente:exemplo-local'], ['awaiting_payment', null]]) {
+    const { rows: [o] } = await db.query(`INSERT INTO sports.orders (status, subtotal_cents, shipping_cents, created_at) VALUES ($1, 25990, 0, now() - interval '3 hours') RETURNING id, total_cents`, [status]);
+    await db.query(`INSERT INTO sports.order_private_details (order_id, buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, neighborhood, city, state)
+      VALUES ($1, 'Cliente exemplo', 'exemplo@local.test', '11900000000', '01010000', 'Rua Exemplo', '1', 'Centro', 'São Paulo', 'SP')`, [o.id]);
+    if (metodo) await db.query(`INSERT INTO sports.payments (order_id, provider, provider_charge_id, idempotency_key, amount_cents, status, expires_at, paid_at, method)
+      VALUES ($1, 'mercadopago', $2, gen_random_uuid(), $3, $4, now() - interval '2 hours', CASE WHEN $5 THEN now() - interval '170 minutes' END, $6)`,
+    [o.id, charge ?? 'local-diag-' + o.id, o.total_cents, pagamento, ['paid', 'refunded'].includes(pagamento), metodo]);
+  }
   // Migração 059 (exemplo local): um contato para cada situação da Recuperação por e-mail. Endereços .test não existem.
   await db.exec(`
     INSERT INTO sports.leads (nome, email, whatsapp, origem, pagina, consentimento_em, status) VALUES
