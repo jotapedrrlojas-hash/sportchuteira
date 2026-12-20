@@ -895,6 +895,18 @@ ol.pick-list { list-style: none; padding: 0; margin-inline: 0; }
 .notif-tipos { border: 0; padding: 0; margin: 0 0 1rem; min-inline-size: 0; }
 .notif-tipos legend { padding: 0; margin-bottom: .5rem; }
 .notif-tipos .check { align-items: flex-start; }
+.aviso-som, .aviso-cartoes { margin-block: 18px; }
+.aviso-som .row { justify-content: space-between; margin-bottom: 8px; }
+.aviso-cartoes { align-items: start; }
+.aviso-icone { display: flex; align-items: center; gap: 16px; margin-bottom: 10px; }
+.aviso-icone img { flex: none; border-radius: 17px; border: 1px solid var(--border); }
+.aviso-chips { gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+.aviso-previa { display: flex; gap: 11px; align-items: center; margin-top: 6px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 20px; background: var(--seg-bg); font-size: 14.5px; line-height: 1.35; }
+.aviso-previa img { flex: none; border-radius: 9px; }
+.aviso-previa > div { min-width: 0; overflow-wrap: anywhere; }
+.aviso-previa p { margin: 1px 0 0; white-space: pre-line; }
+.aviso-erro { margin: 6px 0 0; color: var(--red); font-size: 13.5px; }
+@media (pointer: coarse) { .aviso-chips .btn, .aviso-som .btn { min-height: 44px; } }
 /* Logos das marcas (Página inicial): quadro escuro igual ao do menu da loja. */
 .marca-logos { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; }
 .marca-logo { display: grid; gap: 8px; }

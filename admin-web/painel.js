@@ -5,6 +5,7 @@ import { esc, icon, toast, skeleton, confirmar, empty } from './ui.js';
 import { perfis } from './gestao.js';
 import { VIEWS, GRUPOS, GRUPO_LEGADO, ESQUELETOS } from './rotas.js';
 import { registrarServiceWorker, sincronizarAparelho } from './notificacoes.js';
+import { iniciarSons } from './sons-avisos.mjs';
 import { criarCache } from './cache-painel.mjs';
 import { criarSessao, lerSessao, precisaRenovar, inativo, aalDoToken, lerRetornoEmail, mensagemAuth } from './sessao.mjs';
 
@@ -230,7 +231,7 @@ async function openPanel() {
   montarMenu();
   await show();
   atualizarContadores();
-  sincronizarAparelho(ctx);
+  if (role === 'superadmin') sincronizarAparelho(ctx);
   adiantarTelas();
 }
 
@@ -574,6 +575,7 @@ else if (retorno?.tipo === 'erro') etapa('esqueci', retorno.vencido ? 'O link ve
 else if (token) posLogin().catch((e) => { clearSession(); ctx.falha(e); });
 // App instalável e notificações push: o service worker abre a tela da notificação tocada.
 registrarServiceWorker();
+iniciarSons();
 // Instalar como app (Android/Chrome/Edge): o botão só aparece quando o navegador oferece a instalação.
 let pedidoInstalacao = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); pedidoInstalacao = e; el('instalarApp').hidden = false; });

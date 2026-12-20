@@ -1,6 +1,8 @@
 // Notificações no celular (Web Push): cada admin ativa no próprio aparelho e escolhe o que quer receber.
 // O servidor da loja guarda a inscrição (migração 039) e envia com as chaves VAPID, que ficam só na Vercel.
 import { esc, icon, badge, dataHora, cabecalho, empty, toast, carregando, confirmar } from './ui.js';
+import { somLigado, ligarSom, ouvirVenda, suportaSom } from './sons-avisos.mjs';
+import { cartoesTextos, ligarTextos } from './notificacoes-textos.js';
 
 const API = '/api/painel/notificacoes';
 const SW = '/admin/sw.js';
@@ -61,6 +63,11 @@ export async function sincronizarAparelho(ctx) {
   } catch { /* sem conexão ou sem permissão: tenta de novo no próximo acesso */ }
 }
 
+const cartaoSom = () => `<section class="card aviso-som"><div class="card-head"><h3>${icon('play', 18)} Som de venda</h3></div><div class="card-body">` +
+  (suportaSom() ? `<div class="row"><label class="switch"><input type="checkbox" data-som${somLigado() ? ' checked' : ''}> Caixa registradora quando cair uma venda</label>` +
+    `<button type="button" class="btn btn--secondary" data-ouvir>${icon('play', 14)} Ouvir</button></div>` : '') +
+  '<p class="muted"><small>Toca com o painel <b>aberto na tela</b>, depois do primeiro toque nele. Com o painel fechado, a Apple só permite o som padrão do iPhone, que já vem em todos os avisos.</small></p></div></section>';
+
 export async function notificacoes(box, ctx) {
   let estado;
   try { estado = await ctx.servidor(API + '/estado'); }
@@ -73,7 +80,7 @@ export async function notificacoes(box, ctx) {
   const ok = suporta();
   const reg = ok ? await registrarServiceWorker() : null;
   const sub = reg && estado.chavePublica ? await inscricao(reg, estado.chavePublica, false).catch(() => null) : null;
-  const meu = sub ? estado.aparelhos.find((a) => a.endpoint === sub.endpoint) : null;
+  const meu = sub ? estado.aparelhos.find((a) => a.endpoint === sub.endpoint && !a.dono) : null;
   const permissao = ok ? Notification.permission : 'indisponivel';
   if (!ctx.ativo()) return;
 
@@ -102,17 +109,21 @@ export async function notificacoes(box, ctx) {
       (meu && recebeResumo ? `<hr><div class="row"><select class="select" data-turno aria-label="Qual resumo">${TURNOS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select><button type="button" class="btn btn--secondary" data-resumo>${icon('chart', 16)} Receber o resumo agora</button></div>` +
         '<p class="muted"><small>Os resumos automáticos chegam às 9h (como foi ontem e a meta de hoje), 15h (parcial) e 21h (fechamento), horário de Brasília.</small></p>' : '') +
       '</div></section>' +
-      `<section class="card"><div class="card-head"><h3>${icon('monitor', 18)} Seus aparelhos</h3></div><div class="card-body">` +
+      `<section class="card"><div class="card-head"><h3>${icon('monitor', 18)} Aparelhos que recebem</h3></div><div class="card-body">` +
       (estado.aparelhos.length ? '<ul class="list-plain">' + estado.aparelhos.map((a) => `<li class="row" data-id="${esc(a.id)}"><span><b>${esc(a.aparelho || 'Aparelho')}</b>${sub && a.endpoint === sub.endpoint ? ' ' + badge('este', 'info') : ''}<br>` +
-        `<small class="muted">${a.tipos.length} tipo(s) · ativado em ${esc(dataHora(a.criado))}${a.ultimoEnvio ? ' · último aviso ' + esc(dataHora(a.ultimoEnvio)) : ''}${a.falhas ? ` · ${a.falhas} falha(s) seguidas` : ''}</small></span>` +
+        `<small class="muted">${a.dono ? esc(a.dono) + ' · ' : ''}${a.tipos.length} tipo(s) · ativado em ${esc(dataHora(a.criado))}${a.ultimoEnvio ? ' · último aviso ' + esc(dataHora(a.ultimoEnvio)) : ''}${a.falhas ? ` · ${a.falhas} falha(s) seguidas` : ''}</small></span>` +
         `<button type="button" class="btn btn--ghost btn--sm" data-remover="${esc(a.id)}" aria-label="Remover ${esc(a.aparelho || 'aparelho')}">${icon('trash', 15)}</button></li>`).join('') + '</ul>'
         : '<p class="muted">Nenhum aparelho ativado ainda. Abra este painel no celular e toque em "Ativar notificações".</p>') +
-      '<p class="muted"><small>Cada admin ativa no próprio celular, entrando com a própria conta. Os avisos chegam mesmo com o painel fechado.</small></p></div></section></div>' +
+      '<p class="muted"><small>Só você, superadministrador, vê esta aba. Os avisos chegam mesmo com o painel fechado.</small></p></div></section></div>' +
+      cartaoSom() + cartoesTextos(estado, TURNOS, ctx.loja) +
       `<section class="card"><div class="card-head"><h3>${icon('history', 18)} Últimas notificações</h3></div><div class="card-body">` +
       (estado.historico.length ? '<ul class="list-plain notif-hist">' + estado.historico.map((h) => `<li><b>${esc(h.titulo)}</b> <small class="muted">${esc(dataHora(h.criado))} · ${h.enviados} aparelho(s)${h.falhas ? ` · ${h.falhas} falha(s)` : ''}</small>` +
         `<p class="notif-corpo">${esc(h.corpo)}</p>${h.url ? `<a href="${esc(h.url)}" class="btn btn--ghost btn--sm">Abrir ${icon('chevron', 14)}</a>` : ''}</li>`).join('') + '</ul>'
         : '<p class="muted">Nenhuma notificação enviada ainda.</p>') + '</div></section>' : '');
   if (!pronto) return;
+  ligarTextos(box, ctx, estado, meu);
+  box.querySelector('[data-som]')?.addEventListener('change', (e) => ligarSom(e.target.checked));
+  box.querySelector('[data-ouvir]')?.addEventListener('click', async () => { if (!(await ouvirVenda())) toast('O navegador não liberou o som. Toque de novo em "Ouvir".', 'error'); });
 
   const form = box.querySelector('[data-prefs]');
   const tipos = () => [...form.querySelectorAll('input[name="tipos"]:checked')].map((i) => i.value);

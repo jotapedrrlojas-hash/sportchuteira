@@ -65,6 +65,7 @@ export const MIGRACOES = [
   ['062_apagar_pedidos', 'Apagar pedidos de teste', "to_regprocedure('public.sc_pedidos_apagar(text,jsonb)') is not null"],
   ['063_combo_preco_fechado', 'Combo com preço fechado', "to_regclass('sports.public_campaign_bundles') is not null"],
   ['064_combo_produto_escolhido', 'Combo: qualquer chuteira + produto escolhido', "to_regclass('sports.public_combo_products') is not null"],
+  ['065_textos_notificacoes', 'Notificações: textos editáveis e resumos com IA', "to_regclass('sports.push_config') is not null"],
 ];
 
 const NOME = /^\d{3}_[a-z0-9_]+$/;
