@@ -1688,8 +1688,6 @@ body:has(.card-box) .whatsapp { display: none; }
 /* Comprar pelo WhatsApp. */
 .button--whats { --bg: #EAF8EF; --fg: #0F5132; --bd: #A7E3BD; width: 100%; justify-content: center; margin-top: 10px; font-weight: 700; }
 .button--whats:hover { --bg: #25D366; --fg: var(--ink); --bd: #25D366; }
-.button--whats svg { color: #128C4A; }
-.button--whats:hover svg { color: var(--ink); }
 
 /* Vantagens logo abaixo da compra. */
 .pdp-trust { list-style: none; display: grid; gap: 10px; margin: 18px 0; padding: 16px 18px; border-radius: 14px; background: var(--white); border: 1px solid var(--line); }
@@ -1757,9 +1755,11 @@ body:has(.card-box) .whatsapp { display: none; }
 .offer-list svg { flex: none; margin-top: 2px; color: var(--blue); }
 .offer-list small { color: var(--ink-soft); }
 
-/* Botão flutuante do WhatsApp: só o logo, em círculo (o nome vai no aria-label). */
-.whatsapp { width: 58px; height: 58px; padding: 0; gap: 0; justify-content: center; }
-.whatsapp svg { stroke-width: 2; }
+/* Logo do WhatsApp com as cores do app, em círculo. */
+.wa-logo { flex: none; border-radius: 50%; background: linear-gradient(#00FF66 10%, #00D21C); }
+/* Botão flutuante do WhatsApp: só o logo (o nome vai no aria-label). */
+.whatsapp { width: 58px; height: 58px; padding: 0; gap: 0; justify-content: center; background: none; }
+.whatsapp svg { width: 100%; height: 100%; }
 @media (max-width: 760px) { .whatsapp { width: 54px; height: 54px; } }
 
 /* Pós-venda (pedido pago): confirmação, etapas reais do pedido, entrega, rastreio e ajuda. */
