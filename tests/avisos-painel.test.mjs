@@ -90,6 +90,46 @@ test('AI summary: only numbers from the data pass; refusal, cut-off and API erro
   assert.equal(await falha(new Error('timeout')), 'sem_resposta');
 });
 
+// ------------------------------------------------------------------ lucro, ROAS e ROI no resumo
+test('summary: ad spend, profit and ROI match the dashboard, and doubtful numbers are left out', async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec('create role anon; create role authenticated; create schema auth; create function auth.uid() returns uuid language sql as $$select null::uuid$$;');
+  const dir = new URL('../db/migrations/', import.meta.url);
+  for (const f of (await readdir(dir)).filter((n) => n.endsWith('.sql')).sort()) await db.exec(await readFile(new URL(f, dir), 'utf8'));
+  const n = createNotificacoesPainel({ db, verifyToken: async () => null, now: () => new Date('2026-12-13T18:00:00Z') });
+  const linha = async (turno = 'tarde') => (await n.montarResumo(turno)).corpo.split('\n').find((l) => /Anúncios|lucro|prejuízo|Lucro/.test(l)) ?? '';
+  const sinc = (em, ok = true) => db.query(`INSERT INTO sports.ads_sincronizacao (plataforma, ok, sincronizado_em) VALUES ('tiktok', $1, $2)
+    ON CONFLICT (plataforma) DO UPDATE SET ok = excluded.ok, sincronizado_em = excluded.sincronizado_em`, [ok, em]);
+  assert.equal(await linha(), '', 'nothing sold, nothing spent');
+  await db.query("INSERT INTO sports.pix_avulso (amount_cents, description, payer_email, status, paid_at) VALUES (30000, 'Troca', 'a@x.test', 'paid', '2026-12-13T15:00:00Z')");
+  assert.equal(await linha(), '💰 lucro estimado R$ 300,00', 'no ads: no ROAS or ROI');
+  await db.query("INSERT INTO sports.ads_gastos_manuais (plataforma, campanha, dia, valor_cents) VALUES ('meta', 'c', '2026-12-13', 12000), ('meta', 'c', '2026-12-12', 5000)");
+  assert.equal(await linha(), '💸 Anúncios R$ 120,00 · ROAS 2,5 · lucro estimado R$ 180,00 · ROI 150%');
+  assert.equal(await linha('manha'), '💸 Anúncios R$ 50,00 · ROAS 0 · prejuízo estimado R$ 50,00 · ROI negativo de 100%');
+  // TikTok: sem o gasto atualizado, nada de lucro.
+  const velho = '💸 Lucro e ROI indisponíveis: gasto do TikTok desatualizado';
+  await sinc('2026-12-13T09:00:00Z');
+  assert.equal(await linha(), velho, 'only the 6 am sync: today is incomplete');
+  assert.match(await linha('manha'), /prejuízo/, 'yesterday was already closed at 6 am');
+  await sinc('2026-12-13T17:45:00Z');
+  assert.match(await linha(), /ROI 150%/);
+  await sinc('2026-12-13T17:45:00Z', false);
+  assert.equal(await linha(), velho, 'failed sync');
+  // Venda sem custo cadastrado: ROAS sim, lucro não.
+  await sinc('2026-12-13T17:45:00Z');
+  await db.exec(`create or replace function sports.dashboard_resultado(inicio date, fim date) returns jsonb language sql as
+    $$ select '{"pedidos_valor": 30000, "anuncios": 12000, "custo_incompleto": 1}'::jsonb $$`);
+  assert.equal(await linha(), '💸 Anúncios R$ 120,00 · ROAS 2,5 · lucro indisponível: 1 venda sem custo cadastrado');
+  await db.exec('drop function sports.dashboard_resultado(date, date)');
+  assert.equal(await linha(), '', 'without migration 058 the summary still goes out');
+});
+
+test('vercel.json refreshes the TikTok spend shortly before the afternoon and evening summaries', async () => {
+  const { crons } = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
+  assert.deepEqual(crons.filter((c) => c.path === '/api/cron/tiktok-ads').map((c) => c.schedule), ['0 9 * * *', '45 17 * * *', '45 23 * * *']);
+});
+
 // ------------------------------------------------------------------ servidor com banco real (PGlite)
 test('server: admins edit texts and AI; events and summaries use them; without migration 065 or with AI down, defaults go out', async (t) => {
   const db = new PGlite();

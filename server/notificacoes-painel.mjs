@@ -30,6 +30,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { parseSubscription } from './web-push.mjs';
 import { aalDoToken } from './mfa-painel.mjs';
+import { resultado } from '../admin-web/relatorios-calc.mjs';
 import { TEXTOS, montarAviso, validarTexto } from '../admin-web/textos-aviso.mjs';
 
 const SP = 'America/Sao_Paulo';
@@ -47,7 +48,7 @@ export const TIPOS = {
   lead: { titulo: 'Novo lead', descricao: 'WhatsApp do pop-up 15% OFF ou cadastro "Receba ofertas".', perfis: VITRINE },
   avaliacao: { titulo: 'Avaliação para moderar', descricao: 'Cliente enviou uma avaliação de produto pela loja.', perfis: VITRINE },
   trafego: { titulo: 'Alertas do tráfego pago', descricao: 'Campanha gastando sem vender, ROAS abaixo do mínimo ou custo por venda acima do máximo (limites em Tráfego pago).', perfis: ['superadmin', 'store_admin', 'gerente', 'marketing'] },
-  resumo: { titulo: 'Resumos do dia', descricao: 'Às 9h, 15h e 21h: vendas, faturamento, pendentes, leads, destaques, meta e dica.', perfis: ['superadmin', 'store_admin', 'gerente', 'financeiro'] },
+  resumo: { titulo: 'Resumos do dia', descricao: 'Às 9h, 15h e 21h: vendas, faturamento, anúncios, lucro, pendentes, leads, destaques, meta e dica.', perfis: ['superadmin', 'store_admin', 'gerente', 'financeiro'] },
 };
 export const TURNOS = ['manha', 'tarde', 'noite'];
 export const tiposDoPerfil = (role) => Object.keys(TIPOS).filter((t) => TIPOS[t].perfis.includes(role));
@@ -223,6 +224,27 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
   }
 
   // ------------------------------------------------------------------ resumos (manhã, tarde e noite)
+  /**
+   * Anúncios, lucro e ROI do dia, com a mesma conta do Dashboard (migração 058). Número duvidoso não sai: com o gasto do
+   * TikTok desatualizado, só o aviso; com venda sem custo cadastrado, sem lucro nem ROI (o ROAS não depende do custo).
+   * O gasto é buscado às 6h e pouco antes dos resumos da tarde e da noite (crons em vercel.json).
+   */
+  async function linhaLucro(dia, turno, agora) {
+    const { rows: [g] } = await db.query('SELECT sports.dashboard_resultado($1::date, $1::date) AS g', [dia]).catch(() => ({ rows: [] }));
+    if (!g) return '';
+    const { rows: [s] } = await db.query("SELECT ok, sincronizado_em FROM sports.ads_sincronizacao WHERE plataforma = 'tiktok'").catch(() => ({ rows: [] }));
+    const em = s && new Date(s.sincronizado_em);
+    if (s && !(s.ok && (turno === 'manha' ? ymd(em) > dia : agora - em < 2.5 * 3_600_000))) return '💸 Lucro e ROI indisponíveis: gasto do TikTok desatualizado';
+    const r = resultado(g.g), semCusto = Number(g.g.custo_incompleto);
+    if (!r.faturamento && !r.anuncios) return '';
+    const dec = (n, casas) => n.toLocaleString('pt-BR', { maximumFractionDigits: casas });
+    const roi = r.anuncios ? Math.round((r.lucro / r.anuncios) * 100) : null;
+    return (r.anuncios ? '💸 ' : '💰 ') + [r.anuncios ? `Anúncios ${brl(r.anuncios)} · ROAS ${dec(r.roas, 2)}` : '',
+      semCusto ? `lucro indisponível: ${plural(semCusto, 'venda', 'vendas')} sem custo cadastrado`
+        : `${r.lucro < 0 ? 'prejuízo estimado' : 'lucro estimado'} ${brl(Math.abs(r.lucro))}`,
+      semCusto || roi == null ? '' : roi < 0 ? `ROI negativo de ${dec(-roi, 0)}%` : `ROI ${dec(roi, 0)}%`].filter(Boolean).join(' · ');
+  }
+
   async function montarResumo(turno, agora = now()) {
     if (!TURNOS.includes(turno)) throw new Error('turno inválido');
     const hoje = ymd(agora);
@@ -269,6 +291,7 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
     const comp = diff > 0 ? `↗️ +${brl(diff)} vs ${turno === 'manha' ? 'anteontem' : 'ontem no mesmo horário'}`
       : diff < 0 ? `↘️ −${brl(-diff)} vs ${turno === 'manha' ? 'anteontem' : 'ontem no mesmo horário'}` : '';
     linhas.push([comp, ticket ? `ticket médio ${brl(ticket)}` : ''].filter(Boolean).join(' · '));
+    linhas.push(await linhaLucro(dia, turno, agora));
     linhas.push([d.pendentes ? `⏳ ${d.pendentes} aguardando pagamento (${brl(d.pendentesValor)})` : '', d.aPreparar ? `📦 ${d.aPreparar} a preparar` : ''].filter(Boolean).join(' · '));
     const conv = d.visitantes ? ` (${(Math.round((d.vendas / d.visitantes) * 1000) / 10).toLocaleString('pt-BR')}% conversão)` : '';
     linhas.push([d.leads != null ? `📲 ${plural(d.leads, 'lead', 'leads')}` : '', d.visitantes != null ? `👀 ${plural(d.visitantes, 'visitante', 'visitantes')}${conv}` : ''].filter(Boolean).join(' · '));
