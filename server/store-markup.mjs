@@ -80,10 +80,12 @@ const paths = {
   bolt: '<path d="M13 2.8 5.5 13.2h6l-1 8 7.5-10.4h-6l1-8Z"/>',
   medal: '<circle cx="12" cy="14.5" r="5.5"/><path d="m8.5 10.2-3-6.7h4.2l2.3 5m3.5 1.7 3-6.7h-4.2l-2.3 5"/><path d="m12 12 .9 1.8 2 .3-1.5 1.4.4 2-1.8-1-1.8 1 .4-2-1.5-1.4 2-.3L12 12Z"/>',
   gift: '<rect x="3.5" y="8.5" width="17" height="4" rx="1"/><path d="M5 12.5v8h14v-8M12 8.5v12M12 8.5c-1.5-3.5-5.5-4.5-5.5-1.8C6.5 8.5 9.5 8.5 12 8.5Zm0 0c1.5-3.5 5.5-4.5 5.5-1.8 0 1.8-3 1.8-5.5 1.8Z"/>',
-  whatsapp: '<path d="M20.5 11.6a8.5 8.5 0 0 1-12.6 7.4L3.5 20.5l1.5-4.3a8.5 8.5 0 1 1 15.5-4.6Z"/><path d="M9 8.2c.3-.6.8-.6 1-.2l.8 1.8c.1.3 0 .6-.2.8l-.5.6c.6 1.3 1.6 2.3 2.9 2.9l.6-.5c.2-.2.5-.3.8-.2l1.8.8c.4.2.4.7-.2 1-1 .8-2.3.8-3.6.2a8.6 8.6 0 0 1-4-4c-.6-1.3-.6-2.6.2-3.6Z"/>',
   heart: '<path d="M12 20.2s-7.6-4.6-8.9-9.6C2.3 7.4 4.3 4.6 7.4 4.6c2 0 3.5 1.1 4.6 2.7 1.1-1.6 2.6-2.7 4.6-2.7 3.1 0 5.1 2.8 4.3 6-1.3 5-8.9 9.6-8.9 9.6Z"/>',
 };
-export const icon = (name, size = 20) => `<svg aria-hidden="true" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">` + (paths[name] ?? '') + '</svg>';
+// Logo do WhatsApp com as cores do app, em círculo; o degradê e o formato ficam em .wa-logo (store.css).
+const waLogo = (size) => `<svg class="wa-logo" aria-hidden="true" viewBox="300 192 680 680" width="${size}" height="${size}" fill="#fff"><path fill-rule="evenodd" d="M436 739 465.5 632A208 208 0 1 1 546 710.5ZM485.5 690 551 673A173 173 0 1 0 503 626.5Z"/><path d="M572 432H584Q591 432 594 440L610 480Q612 485 609 490C605 498 600 502 595 508Q592 511 595 517C613 548 638 569 668 580Q673 581.5 677 577C683 571 689 562 694 556Q697 552 703 554C718 560 733 568 747 575Q751 577 751 582C751 590 749 599 746 605C740 616 723 626 712 627.5C700 629 690 628 681 625.5C630 611 597 588 562 539C549 521 540 503 540 481C540 461 549 445 560 436Q565 432 572 432Z"/></svg>`;
+
+export const icon = (name, size = 20) => name === 'whatsapp' ? waLogo(size) : `<svg aria-hidden="true" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">` + (paths[name] ?? '') + '</svg>';
 
 const boot = '<svg viewBox="0 0 320 160" aria-hidden="true" fill="none"><path d="M38 123c22-6 42-18 54-37l26-45 47 14 27 38c18 16 48 23 76 22 16-1 25 6 26 18v6H31v-5c0-4 3-9 7-11Z" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/><path d="M36 139l8 9m29-9 4 9m148-9-4 9m34-9-4 9m27-9-5 9M100 81l73 8m-62-26 54 10" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg>';
 
@@ -290,7 +292,7 @@ export function siteHeader({ q = '', cart = null, preview = false, active = '', 
 const whatsappButton = (context) => {
   const href = whatsappLink(context);
   if (!href) return '';
-  return `<a class="whatsapp" href="${esc(href)}" target="_blank" rel="noopener" aria-label="Falar com o atendimento pelo WhatsApp">${icon('whatsapp', 30)}</a>`;
+  return `<a class="whatsapp" href="${esc(href)}" target="_blank" rel="noopener" aria-label="Falar com o atendimento pelo WhatsApp">${icon('whatsapp', 58)}</a>`;
 };
 
 const consentBanner = () => needsConsent ? `<div class="consent" role="dialog" aria-modal="false" aria-labelledby="consent-title" data-consent hidden>
