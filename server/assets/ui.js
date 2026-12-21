@@ -313,14 +313,23 @@
   /* Contagem regressiva somente quando a campanha tem data real de término. */
   $$('[data-ends]').forEach(function (el) {
     var end = Date.parse(el.getAttribute('data-ends'));
-    var out = $('[data-countdown]', el);
-    if (!end || !out) return;
+    var out = $('[data-countdown]', el), timer = $('[data-flash-timer]', el);
+    if (!end || !(out || timer)) return;
+    if (timer) {
+      // Oferta com cronômetro: números em caixas; a data por extenso fica para leitores de tela.
+      timer.hidden = false;
+      $('[data-flash-until]', el).classList.add('visually-hidden');
+    }
     var tick = function () {
       var s = Math.floor((end - Date.now()) / 1000);
       if (s <= 0) { el.hidden = true; return false; }
       var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
       var pad = function (n) { return n < 10 ? '0' + n : String(n); };
-      out.textContent = (d ? d + 'd ' : '') + pad(h) + 'h ' + pad(m) + 'min ' + pad(sec) + 's';
+      if (timer) {
+        var v = { d: d, h: h, m: m, s: sec };
+        $$('[data-flash]', timer).forEach(function (b) { b.textContent = pad(v[b.getAttribute('data-flash')]); });
+        $('[data-flash-days]', timer).hidden = !d;
+      } else out.textContent = (d ? d + 'd ' : '') + pad(h) + 'h ' + pad(m) + 'min ' + pad(sec) + 's';
       return true;
     };
     if (tick()) var iv = setInterval(function () { if (!tick()) clearInterval(iv); }, 1000);

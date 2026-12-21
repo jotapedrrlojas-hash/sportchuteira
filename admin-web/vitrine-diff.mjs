@@ -11,6 +11,7 @@ export const PARTES = [
   ['sections', 'Seções da página inicial'],
   ['featured', 'Chuteiras em destaque'],
   ['promo_banners', 'Banners promocionais'],
+  ['flash_offer', 'Oferta com cronômetro'],
   ['perks', 'Vantagens na página do produto'],
   ['brands', 'Logos das marcas'],
   ['size_charts', 'Tabelas de medidas'],
@@ -61,6 +62,7 @@ function detalhe(k, a, d, nomes) {
     const ordem = !igual((a || []).map((s) => s.id), (d || []).map((s) => s.id));
     return [liga.length && 'aparece: ' + liga.join(', '), desliga.length && 'some: ' + desliga.join(', '), textos.length && 'textos de ' + textos.join(', '), ordem && 'ordem das seções mudou'].filter(Boolean).join('; ');
   }
+  if (k === 'flash_offer') return !d ? 'removida' : !a ? (d.active ? 'nova oferta' : 'salva desligada') : a.active !== d.active ? (d.active ? 'volta a aparecer' : 'deixa de aparecer') : a.ends_at !== d.ends_at ? 'término alterado' : 'alterada';
   if (k === 'categories') return lista(a, d, (c) => nomes.categorias?.[c.slug] || c.slug, 'card', 'cards');
   if (k === 'featured') {
     const novos = d.filter((s) => !a.includes(s)), fora = a.filter((s) => !d.includes(s));

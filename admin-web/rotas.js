@@ -14,6 +14,7 @@ const clientesGaleria = tela('clientes-galeria.js', 'clientesGaleria');
 const clientes = tela('clientes.js', 'clientes');
 const homepage = tela('homepage.js', 'homepage');
 const ofertaPagina = tela('oferta-pagina.js', 'ofertaPagina');
+const ofertaCronometro = tela('oferta-cronometro.js', 'ofertaCronometro');
 const avaliacoes = tela('avaliacoes.js', 'avaliacoes');
 const pedidosAvaliacao = tela('avaliacoes-extra.js', 'pedidosAvaliacao');
 const cupons = tela('cupons.js', 'cupons');
@@ -57,7 +58,7 @@ const perfil = (...r) => (c) => r.includes(c.role);
 export const ESQUELETOS = {
   resumo: 'dashboard', relatorios: 'dashboard', trafego: 'dashboard', funil: 'dashboard', financeiro: 'dashboard', socios: 'dashboard',
   banners: 'cartoes', 'clientes-receberam': 'cartoes', avaliacoes: 'cartoes', colecoes: 'cartoes', arquivos: 'cartoes',
-  notificacoes: 'formulario', seguranca: 'formulario', integracoes: 'formulario', conversao: 'formulario', vitrine: 'formulario', home: 'formulario',
+  notificacoes: 'formulario', seguranca: 'formulario', integracoes: 'formulario', conversao: 'formulario', vitrine: 'formulario', home: 'formulario', 'oferta-cronometro': 'formulario',
   ferramentas: 'formulario', 'gerar-pix': 'formulario', 'importar-pastas': 'formulario', importacao: 'formulario', brindes: 'formulario', promocoes: 'formulario', saude: 'formulario',
 };
 
@@ -87,6 +88,7 @@ export const VIEWS = [
 
   { id: 'banners', titulo: 'Banners', grupo: 'Aparência da loja', icone: 'banner', termos: 'carrossel hero campanha imagem promocional', pode: perfil(...vitrinistas), render: banners },
   { id: 'clientes-receberam', titulo: 'Clientes que receberam', grupo: 'Aparência da loja', icone: 'image', termos: 'galeria fotos videos clientes entrega prova social quem comprou recebeu depoimento', pode: perfil(...vitrinistas), render: clientesGaleria },
+  { id: 'oferta-cronometro', titulo: 'Oferta com cronômetro', grupo: 'Aparência da loja', icone: 'clock', termos: 'timer contagem regressiva banner oferta tempo limitado natal black friday relampago', pode: perfil(...vitrinistas), render: ofertaCronometro },
   { id: 'home', titulo: 'Página inicial', grupo: 'Aparência da loja', icone: 'home', termos: 'vitrines secoes destaques editor home', pode: perfil(...vitrinistas), render: homepage },
   { id: 'colecoes', titulo: 'Menu, categorias e coleções', grupo: 'Aparência da loja', icone: 'layers', termos: 'premium colecao menu categoria bolas bolsas garrafas acessorios visibilidade', pode: perfil(...vitrinistas, 'estoque'), render: colecoes },
   { id: 'vitrine', titulo: 'Texto do banner (legado)', grupo: GRUPO_LEGADO, icone: 'text', termos: 'vitrine titulo', pode: tem('vitrine'), render: vitrineTexto },

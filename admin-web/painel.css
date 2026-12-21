@@ -513,14 +513,15 @@ dialog::backdrop { background: rgb(5 7 13 / 55%); backdrop-filter: blur(2px); }
 .preview-tabs { display: flex; gap: 6px; }
 .bp { position: relative; overflow: hidden; border-radius: 14px; background: radial-gradient(120% 90% at 85% 10%, #0E3C8E 0%, var(--navy) 40%, var(--ink) 100%); color: #fff; display: flex; align-items: center; isolation: isolate; }
 .bp--desktop { aspect-ratio: 16 / 7.5; }
-.bp--mobile { aspect-ratio: 3 / 4; width: min(300px, 100%); margin: 0 auto; align-items: flex-end; }
+.bp--mobile { aspect-ratio: 3 / 2; width: min(340px, 100%); margin: 0 auto; }
+.bp.is-contain img { object-fit: contain; }
 .bp--promo { aspect-ratio: 16 / 7; }
 .bp img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -2; }
 .bp::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgb(10 11 13 / 85%) 0%, rgb(10 11 13 / 45%) 50%, rgb(10 11 13 / 5%) 100%); }
-.bp--mobile::after { background: linear-gradient(180deg, rgb(10 11 13 / 0%) 25%, rgb(10 11 13 / 90%) 78%); }
 .bp.is-image-only::after { display: none; }
 .bp-copy { padding: 6% 7%; max-width: 70%; display: grid; gap: 8px; }
-.bp--mobile .bp-copy { max-width: 100%; padding: 18px; }
+.bp--mobile .bp-copy { padding: 16px; }
+.bp--mobile .bp-copy .s, .bp--mobile .bp-copy .b span + span { display: none; }
 .bp-copy .k { color: var(--cyan); font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
 .bp-copy .t { font-size: clamp(16px, 2.2vw, 28px); font-weight: 900; line-height: 1; letter-spacing: -.02em; text-transform: uppercase; }
 .bp-copy .t em { font-style: normal; color: var(--cyan); }
@@ -535,7 +536,7 @@ dialog::backdrop { background: rgb(5 7 13 / 55%); backdrop-filter: blur(2px); }
 .dropzone input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .dropzone b { color: var(--text); }
 .dropzone.has-image { padding: 0; border-style: solid; min-height: 0; aspect-ratio: 16 / 7; }
-.dropzone.has-image.is-mobile { aspect-ratio: 3 / 4; max-width: 180px; }
+.dropzone.has-image.is-mobile { aspect-ratio: 3 / 2; max-width: 300px; }
 .dropzone.has-image img { width: 100%; height: 100%; object-fit: cover; }
 .dropzone.cat-drop.has-image { aspect-ratio: 4 / 5; max-width: 200px; }
 .cat-edit .row { display: flex; align-items: center; gap: 4px; }
@@ -1532,3 +1533,15 @@ button, a, summary, label, select { touch-action: manipulation; }
 .apagar-item small { display: block; }
 .apagar-item small svg { display: inline-block; vertical-align: -2px; }
 .apagar-item.is-off { opacity: .6; cursor: not-allowed; }
+
+/* Oferta com cronômetro: arte inteira (sem corte) e prévia como na loja. */
+.dropzone.oferta-drop.has-image { aspect-ratio: auto; }
+.dropzone.oferta-drop.has-image img { height: auto; max-height: 260px; object-fit: contain; }
+.oferta-crono { width: min(420px, 100%); margin-inline: auto; display: grid; justify-items: center; gap: 14px; padding: 16px; border-radius: 16px; background: #F5F6F2; color: #05070D; text-align: center; }
+.oferta-crono img { display: block; width: 100%; height: auto; border-radius: 14px; }
+.oferta-crono__titulo { font-size: 16px; font-weight: 800; text-transform: uppercase; letter-spacing: .02em; overflow-wrap: anywhere; }
+.oferta-crono p { font-size: 13.5px; color: #4B5259; }
+.oferta-crono__tempo { display: flex; gap: 22px; }
+.oferta-crono__tempo span { display: grid; justify-items: center; gap: 4px; }
+.oferta-crono__tempo b { font-size: 34px; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; color: #086BFF; }
+.oferta-crono__tempo small { font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #4B5259; }
