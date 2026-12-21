@@ -64,7 +64,7 @@ export const ESQUELETOS = {
 
 export const VIEWS = [
   { id: 'resumo', titulo: 'Dashboard', grupo: 'Visão geral', icone: 'dashboard', termos: 'inicio indicadores vendas', pode: tem('resumo'), render: dashboard },
-  { id: 'notificacoes', titulo: 'Notificações no celular', grupo: 'Visão geral', icone: 'bell', termos: 'push celular alerta aviso venda lead resumo app instalar pwa som texto icone ia', pode: perfil('superadmin'), render: notificacoes },
+  { id: 'notificacoes', titulo: 'Notificações no celular', grupo: 'Visão geral', icone: 'bell', termos: 'push celular alerta aviso venda lead resumo app instalar pwa som texto icone ia', pode: () => true, render: notificacoes },
   { id: 'relatorios', titulo: 'Relatórios', grupo: 'Visão geral', icone: 'chart', termos: 'mais vendidos categorias recebimentos csv lucro estoque ruptura numeracao tamanho clientes cupons influenciador hora origem funil exportar excel', pode: tem('resumo'), render: relatorios },
 
   { id: 'pedidos', titulo: 'Pedidos', grupo: 'Dia a dia', icone: 'bag', termos: 'envio rastreio preparar', pode: tem('pedidos'), render: pedidos },

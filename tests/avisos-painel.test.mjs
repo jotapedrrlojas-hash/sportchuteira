@@ -163,7 +163,7 @@ test('server: admins edit texts and AI; events and summaries use them; without m
 
   for (let i = 0; i < 2; i++) await db.exec(await sql('065_textos_notificacoes.sql')); // pode repetir
   assert.equal((await call('/config', { modelo }, 'gerente')).status, 403);
-  assert.equal((await call('/estado', null, 'gerente')).status, 403);
+  assert.equal((await call('/estado', null, 'gerente')).json.textos, undefined);
   assert.equal((await call('/config', { modelo: { ...modelo, corpo: '{cliente}' } })).status, 400);
   assert.equal((await call('/config', {})).status, 400);
   assert.equal((await call('/config', { modelo })).status, 200);
