@@ -185,7 +185,7 @@ export async function createServerApp(env = process.env) {
     else if (!stripe.webhookSecret) console.error('Stripe sem STRIPE_WEBHOOK_SECRET: pagamentos só serão confirmados quando o cliente abrir a página do pedido.');
     else app.use(createStripeWebhook({ stripe: stripe.stripe, secret: stripe.webhookSecret, client: card,
       onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId) }));
-    checkout = ({ render, thumb, proof }) => (loja = lojaPagamentos = createLojaCheckout({ db, ...settings, render, thumb, proof, card, cpfKey, notify, conversions,
+    checkout = (opts) => (loja = lojaPagamentos = createLojaCheckout({ db, ...settings, ...opts, card, cpfKey, notify, conversions,
       // Venda paga: aviso no painel (push, em segundo plano) e confirmação ao cliente pelo WhatsApp.
       onPaid: (orderId) => { notify({ tipo: 'venda', orderId }); return avisoPago(orderId); },
       installments: mp.error ? null : createInstallments({ publicKey: mp.publicKey, max: maxInstallments(env) }) }));

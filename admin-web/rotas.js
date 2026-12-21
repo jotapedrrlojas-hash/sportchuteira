@@ -15,6 +15,7 @@ const clientes = tela('clientes.js', 'clientes');
 const homepage = tela('homepage.js', 'homepage');
 const ofertaPagina = tela('oferta-pagina.js', 'ofertaPagina');
 const ofertaCronometro = tela('oferta-cronometro.js', 'ofertaCronometro');
+const checkoutConfig = tela('checkout-config.js', 'checkoutConfig');
 const avaliacoes = tela('avaliacoes.js', 'avaliacoes');
 const pedidosAvaliacao = tela('avaliacoes-extra.js', 'pedidosAvaliacao');
 const cupons = tela('cupons.js', 'cupons');
@@ -114,6 +115,7 @@ export const VIEWS = [
   { id: 'avaliacoes-whatsapp', titulo: 'Importar do WhatsApp', grupo: GRUPO_LEGADO, icone: 'chat', termos: 'importar avaliacoes whatsapp depoimentos texto clientes', pode: perfil(...vitrinistas, 'atendimento'), render: whatsapp },
 
   { id: 'usuarios', titulo: 'Usuários e acessos', grupo: 'Configurações', icone: 'shield', termos: 'permissoes perfis', pode: tem('usuarios'), render: usuarios },
+  { id: 'checkout', titulo: 'Checkout', grupo: 'Configurações', icone: 'card', termos: 'finalizar compra pagamento pix cartao textos aparencia cores logo botao sucesso aprovado pendente rascunho publicar previa', pode: perfil(...vitrinistas), render: checkoutConfig },
   { id: 'integracoes', titulo: 'Integrações', grupo: 'Configurações', icone: 'plug', termos: 'pixel meta tiktok google analytics stripe pix frete rastreio whatsapp', pode: perfil(...vitrinistas), render: integracoes },
   { id: 'seguranca', titulo: 'Segurança da conta', grupo: 'Configurações', icone: 'shield', termos: '2fa autenticador codigo senha acessos aparelhos sair', pode: () => true, render: seguranca },
   { id: 'auditoria', titulo: 'Auditoria', grupo: 'Configurações', icone: 'list', termos: 'log registro historico quem alterou preco estoque', pode: perfil('superadmin'), render: auditoria },

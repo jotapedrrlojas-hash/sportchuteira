@@ -29,6 +29,7 @@ import { createLeads } from './leads.mjs';
 import { createDescadastro } from './recuperacao-email.mjs';
 import { customersRepository, customerStrip, customerProof, customersPage, CUSTOMER_TEXTS } from './clientes-galeria.mjs';
 import { ofertaBody, parseQuiz, quizTarget, quizSizes, QUIZ_CATEGORIES } from './oferta.mjs';
+import { checkoutThemeCss } from '../admin-web/checkout-textos.mjs';
 import { merchRepository, DEPARTMENTS, departmentLink, collectionLink, campaignLabel, campaignBadge, fecharFrase } from './catalogo-comercial.mjs';
 
 const css = readFileSync(new URL('./assets/store.css', import.meta.url), 'utf8');
@@ -990,6 +991,15 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
 
   const asset = (res, body, type) => res.type(type).set('Cache-Control', 'public, max-age=3600').send(body);
   router.get('/assets/store.css', (_, r) => asset(r, css, 'text/css'));
+  // Tema do checkout (painel → Configurações → Checkout): só variáveis/estilos de aparência, servidos (CSP style-src 'self').
+  // Vazio quando não há aparência configurada. Com ?previa=<token> usa o rascunho (2 h), para a prévia do painel.
+  router.get('/assets/checkout-tema.css', async (q, r) => {
+    try {
+      const token = typeof q.query.previa === 'string' ? q.query.previa : '';
+      const cfg = /^[0-9a-f-]{36}$/i.test(token) ? (await vitrine.preview(token))?.checkout : (await homeSettings().catch(() => null))?.checkout;
+      r.type('text/css').set('Cache-Control', token ? 'no-store' : 'public, max-age=60').send(checkoutThemeCss(cfg));
+    } catch { r.type('text/css').set('Cache-Control', 'no-store').send(''); }
+  });
   router.get('/assets/store.js', (_, r) => asset(r, storeJs, 'application/javascript'));
   router.get('/assets/ui.js', (_, r) => asset(r, uiJs, 'application/javascript'));
   const ofertaJs = readFileSync(new URL('./assets/oferta.js', import.meta.url), 'utf8');
@@ -1314,6 +1324,12 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
   });
 
   if (checkout) router.use(checkout({ render: (res, options, status) => send(res, page(options), status), thumb: (row) => imageFor(row, base, { sizes: '120px' }),
+    // Configuração do checkout (painel → Configurações → Checkout): textos e aparência. Vazio = padrão de hoje.
+    cfg: async () => (await homeSettings().catch(() => null))?.checkout ?? {},
+    // Prévia do painel: configuração do rascunho por token (2 h), sem publicar.
+    cfgPreview: async (token) => (await vitrine.preview(token))?.checkout ?? null,
+    // Logo escolhida na identidade do checkout: <img> a partir da chave de imagem (mesma base das miniaturas).
+    logoImg: (key) => imageFor({ storage_key: key, alt_text: 'SportsChuteiras' }, base, { sizes: '160px' }),
     // Prova social do carrinho/finalização (migração 033): 3 miniaturas + pedidos entregues.
     proof: async () => customerProof(await customers.featured(3), await customers.deliveredCount(), base,
       (await homeSettings()).sections.find((s) => s.id === 'clientes')?.checkout || '') }).router);

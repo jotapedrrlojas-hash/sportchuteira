@@ -1545,3 +1545,26 @@ button, a, summary, label, select { touch-action: manipulation; }
 .oferta-crono__tempo span { display: grid; justify-items: center; gap: 4px; }
 .oferta-crono__tempo b { font-size: 34px; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; color: #086BFF; }
 .oferta-crono__tempo small { font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #4B5259; }
+/* Configurações → Checkout: editor (textos + aparência) com prévia em nova aba. */
+.checkout-config { display: grid; gap: 18px; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; }
+.checkout-config__form { display: grid; gap: 16px; }
+.checkout-config__previa > .card { position: sticky; top: 16px; }
+.checkout-config__acoes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.checkout-config__acoes > small { flex-basis: 100%; }
+.checkout-config__opcionais { grid-column: 1 / -1; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin: 4px 0 0; display: grid; gap: 8px; }
+.checkout-config__opcionais legend { font-weight: 600; padding: 0 6px; }
+.field--check { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.field--check input { margin-top: 3px; }
+.field--check small { flex-basis: 100%; }
+.seg { display: inline-flex; gap: 4px; padding: 4px; background: var(--surface-2, rgb(0 0 0 / 4%)); border: 1px solid var(--border); border-radius: 12px; }
+.seg--wrap { flex-wrap: wrap; }
+.seg__btn { border: 0; background: transparent; color: inherit; font: inherit; padding: 6px 12px; border-radius: 9px; cursor: pointer; transition: background .15s, color .15s; }
+.seg__btn.is-active { background: var(--brand, #086bff); color: #fff; }
+@media (max-width: 1024px) { .checkout-config { grid-template-columns: minmax(0, 1fr); } .checkout-config__previa > .card { position: static; } }
+.link-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.link-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.link-row__ic { flex: none; display: inline-flex; color: var(--brand, #086bff); }
+.link-row__txt { display: grid; gap: 2px; min-width: 0; margin-right: auto; }
+.link-row__txt strong { font-weight: 600; }
+.link-row__txt small { color: var(--muted, #667); }
+.link-row .btn { flex: none; }
