@@ -9,7 +9,8 @@
  *   avaliacao  — avaliação de produto enviada pela loja, aguardando moderação
  *   resumo     — resumos agendados (manhã, tarde e noite) com dados reais do banco
  *
- * Rotas do painel (token de sessão do Supabase; só o superadmin, menos /acesso, que vale para todo admin ativo):
+ * Rotas do painel (token de sessão do Supabase). Todo admin ativo liga, ajusta, testa e remove os próprios aparelhos;
+ * textos, ícone, IA, disparo manual, histórico e aparelhos dos outros são só do superadmin:
  *   GET  /api/painel/notificacoes/estado        → chave pública VAPID, tipos do perfil, aparelhos e histórico
  *   POST /api/painel/notificacoes/inscrever     { inscricao, tipos?, aparelho? } → ativa este aparelho
  *   POST /api/painel/notificacoes/preferencias  { endpoint, tipos }            → muda o que o aparelho recebe
@@ -414,14 +415,19 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
     } catch (e) { next(e); }
   });
 
-  // Daqui para baixo, só o superadmin: ninguém mais vê nem muda as notificações.
-  router.use(base, (req, res, next) => (req.admin.role === 'superadmin' ? next() : erro(res, 403, 'Só o superadministrador acessa as notificações.')));
+  // A equipe só ativa e ajusta os próprios aparelhos; editar e disparar é do superadmin.
+  const soDono = (req, res, next) => (req.admin.role === 'superadmin' ? next() : erro(res, 403, 'Só o superadministrador edita as notificações.'));
+  router.use(['/icone', '/config', '/previa-resumo', '/disparar'].map((r) => base + r), soDono);
 
   router.get(base + '/estado', async (req, res, next) => {
     try {
       const migracao = await migracaoOk();
       const tipos = req.admin.tipos.map((id) => ({ id, titulo: TIPOS[id].titulo, descricao: TIPOS[id].descricao }));
       const out = { configurado: Boolean(push), motivo: push ? null : pushMotivo, migracao, chavePublica: push?.publicKey ?? null, perfil: req.admin.role, tipos, aparelhos: [], historico: [] };
+      if (req.admin.role !== 'superadmin') {
+        if (migracao) out.aparelhos = (await db.query('SELECT * FROM sports.push_inscricoes WHERE admin_id = $1 ORDER BY criado_em DESC', [req.admin.id])).rows.map((r) => ({ ...aparelho(r), dono: null }));
+        return res.json(out);
+      }
       const c = await config();
       out.textos = { migracao: c.existe, modelos: c.modelos, icone: c.icone };
       out.pushover = { ligado: Boolean(pushover), motivo: pushoverMotivo };
@@ -480,8 +486,8 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
     try {
       if (!(await exigir(res))) return;
       const id = UUID.test(String(req.body?.id ?? '')) ? req.body.id : null;
-      const { rowCount } = await db.query('DELETE FROM sports.push_inscricoes WHERE id = $2::uuid OR (admin_id = $1 AND endpoint = $3)',
-        [req.admin.id, id, id ? null : String(req.body?.endpoint ?? '')]);
+      const { rowCount } = await db.query('DELETE FROM sports.push_inscricoes WHERE (id = $2::uuid AND (admin_id = $1 OR $4::boolean)) OR (admin_id = $1 AND endpoint = $3)',
+        [req.admin.id, id, id ? null : String(req.body?.endpoint ?? ''), req.admin.role === 'superadmin']);
       if (rowCount) await auditar(req, 'notificacoes.remover', id);
       res.json({ ok: true, removidos: rowCount });
     } catch (e) { next(e); }
@@ -557,6 +563,7 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
       const turno = req.body?.resumo;
       let msg;
       if (req.body?.modelo !== undefined) {
+        if (req.admin.role !== 'superadmin') return erro(res, 403, 'Só o superadministrador edita as notificações.');
         const m = req.body.modelo, v = validarTexto(m?.tipo, m);
         if (v.erro) return erro(res, 400, v.erro);
         const exemplo = montarAviso(m.tipo, TEXTOS[m.tipo].exemplo, v.texto);
