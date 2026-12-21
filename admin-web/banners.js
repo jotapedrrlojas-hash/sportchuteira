@@ -5,10 +5,10 @@ import { esc, icon, badge, cabecalho, painelLateral, carregando, confirmar, empt
 import { carregarHome, barraPublicacao, ligarBarra, novoBanner, novoPromo, LIMITE, paraLocal, deLocal } from './home-estado.js';
 
 const ZONAS = {
-  banners: { titulo: 'Carrossel principal', desc: 'Topo da página inicial. Até 4 banners, em sequência.', tam: 'Desktop 1920×900 · Mobile 900×1200' },
+  banners: { titulo: 'Carrossel principal', desc: 'Topo da página inicial. Até 4 banners, em sequência.', tam: 'Desktop 1920×900 · Celular 1080×720' },
   promo_banners: { titulo: 'Banners promocionais', desc: 'Cards grandes de coleção no meio da página inicial (seção “Banners promocionais”), ex.: Mais vendidas, Pronta entrega. Até 3. No celular, o cliente arrasta para o lado.', tam: '1200×600' },
 };
-const DESTINOS = [['/catalogo', 'Todas as chuteiras'], ['/catalogo?categoria=campo', 'Chuteiras campo'], ['/catalogo?categoria=society', 'Chuteiras society'], ['/catalogo?categoria=futsal', 'Chuteiras futsal'], ['/catalogo?categoria=trava-mista', 'Trava mista'], ['/catalogo?promocao=1', 'Produtos em oferta'], ['/catalogo?ordem=recentes', 'Novidades'], ['/guia', 'Guia: qual chuteira escolher'], ['/entrega', 'Entrega e frete'], ['/trocas-e-devolucoes', 'Trocas e devoluções']];
+export const DESTINOS = [['/catalogo', 'Todas as chuteiras'], ['/catalogo?categoria=campo', 'Chuteiras campo'], ['/catalogo?categoria=society', 'Chuteiras society'], ['/catalogo?categoria=futsal', 'Chuteiras futsal'], ['/catalogo?categoria=trava-mista', 'Trava mista'], ['/catalogo?promocao=1', 'Produtos em oferta'], ['/catalogo?ordem=recentes', 'Novidades'], ['/guia', 'Guia: qual chuteira escolher'], ['/entrega', 'Entrega e frete'], ['/trocas-e-devolucoes', 'Trocas e devoluções']];
 
 export function situacao(b, agora = Date.now()) {
   if (!b.active) return ['Inativo', 'neutral'];
@@ -96,7 +96,7 @@ function editor({ ctx, h, zona, i }) {
   d.corpo.innerHTML = `<form class="editor-grid" novalidate>${destinos}<div class="form">` +
     '<div class="form-section"><h3>Identificação</h3>' + campo('Nome interno', `<input name="name" maxlength="60" value="${esc(b.name)}" placeholder="Ex.: Black Friday · Society">`, 'Só aparece no painel, para você identificar o banner.') +
     `<div class="row"><label class="switch"><input type="checkbox" name="active"${b.active ? ' checked' : ''}> Banner ativo</label>${hero ? `<label class="switch"><input type="checkbox" name="text_visible"${b.text_visible !== false ? ' checked' : ''}> Mostrar textos sobre a imagem</label>` : ''}</div></div>` +
-    '<div class="form-section"><h3>Imagem</h3>' + (hero ? `<div class="upload-row">${upload('image_desktop', 'Desktop (1920×900)')}${upload('image_mobile', 'Mobile (900×1200, opcional)', true)}</div><p class="field-help">JPG, PNG ou WebP até 5 MB. Deixe espaço livre à esquerda (desktop) e embaixo (mobile) para o texto. Sem imagem, a loja usa o fundo escuro com a foto de um produto.</p>` : upload('image_key', 'Imagem (1200×600, opcional)')) + '</div>' +
+    '<div class="form-section"><h3>Imagem</h3>' + (hero ? `<div class="upload-row">${upload('image_desktop', 'Desktop (1920×900)')}${upload('image_phone', 'Celular (1080×720, deitada)', true)}</div>${b.image_mobile && !b.image_phone ? `<div class="notice notice--warning">${icon('alert', 18)}<div>O banner do celular agora é deitado (1080×720). A arte antiga em pé não é mais usada: até você enviar a nova, o celular mostra a imagem de desktop.</div></div>` : ''}<p class="field-help">JPG, PNG ou WebP até 5 MB. Deixe espaço livre à esquerda para o texto. Sem a imagem de celular, a loja usa a de desktop. Sem imagem, a loja usa o fundo escuro com a foto de um produto.</p>` : upload('image_key', 'Imagem (1200×600, opcional)')) + '</div>' +
     '<div class="form-section"><h3>Textos</h3>' + (hero ? campo('Chamada pequena', `<input name="eyebrow" maxlength="60" value="${esc(b.eyebrow)}" placeholder="Ex.: Lançamento">`) : '') +
     campo('Título', `<input name="title" required maxlength="${hero ? 72 : 60}" value="${esc(b.title)}" placeholder="${hero ? 'SEU PRÓXIMO JOGO COMEÇA AQUI.' : 'Até 30% off em society'}">`, hero ? 'Obrigatório (também usado por leitores de tela e buscadores). As duas últimas palavras ganham destaque em azul.' : 'Obrigatório.') +
     (hero ? campo('Subtítulo', `<textarea name="subtitle" maxlength="160" rows="2">${esc(b.subtitle)}</textarea>`) : campo('Texto', `<textarea name="text" maxlength="140" rows="2">${esc(b.text)}</textarea>`)) + '</div>' +
@@ -118,7 +118,7 @@ function editor({ ctx, h, zona, i }) {
   function ler() {
     const v = (n) => (f.elements[n] ? f.elements[n].value.trim() : '');
     const base = { ...b, name: v('name'), active: f.elements.active.checked, title: v('title'), starts_at: deLocal(v('starts_at')), ends_at: deLocal(v('ends_at')) };
-    if (hero) return { ...base, eyebrow: v('eyebrow'), subtitle: v('subtitle'), text_visible: f.elements.text_visible.checked, cta1: { label: v('cta1_label'), href: v('cta1_href') }, cta2: { label: v('cta2_label'), href: v('cta2_href') }, image_desktop: v('image_desktop'), image_mobile: v('image_mobile') };
+    if (hero) return { ...base, eyebrow: v('eyebrow'), subtitle: v('subtitle'), text_visible: f.elements.text_visible.checked, cta1: { label: v('cta1_label'), href: v('cta1_href') }, cta2: { label: v('cta2_label'), href: v('cta2_href') }, image_desktop: v('image_desktop'), image_phone: v('image_phone') };
     return { ...base, text: v('text'), label: v('label') || 'Ver produtos', href: v('href'), image_key: v('image_key') };
   }
   function validar(x) {
@@ -132,11 +132,11 @@ function editor({ ctx, h, zona, i }) {
     return null;
   }
   function previa() {
-    const x = ler(), img = hero ? (formato === 'mobile' ? x.image_mobile || x.image_desktop : x.image_desktop) : x.image_key;
+    const x = ler(), img = hero ? (formato === 'mobile' ? x.image_phone || x.image_desktop : x.image_desktop) : x.image_key;
     const palavras = esc(x.title || 'Título do banner').split(' ');
     const t = palavras.length > 2 ? palavras.slice(0, -2).join(' ') + ' <em>' + palavras.slice(-2).join(' ') + '</em>' : palavras.join(' ');
     const soArte = hero && !x.text_visible && img;
-    d.corpo.querySelector('[data-preview]').innerHTML = `<div class="bp ${hero ? 'bp--' + formato : 'bp--promo'}${soArte ? ' is-image-only' : ''}">${img ? `<img src="${esc(ctx.imagem(img, 1000))}" alt="">` : ''}` +
+    d.corpo.querySelector('[data-preview]').innerHTML = `<div class="bp ${hero ? 'bp--' + formato : 'bp--promo'}${soArte ? ' is-image-only' : ''}${soArte && formato === 'mobile' && !x.image_phone ? ' is-contain' : ''}">${img ? `<img src="${esc(ctx.imagem(img, 1000))}" alt="">` : ''}` +
       (soArte ? '' : `<div class="bp-copy">${hero && x.eyebrow ? `<span class="k">${esc(x.eyebrow)}</span>` : ''}<span class="t">${t}</span>${(hero ? x.subtitle : x.text) ? `<span class="s">${esc(hero ? x.subtitle : x.text)}</span>` : ''}` +
         `<span class="b">${hero ? (x.cta1.label ? `<span>${esc(x.cta1.label)} →</span>` : '') + (x.cta2.label ? `<span>${esc(x.cta2.label)}</span>` : '') : `<span>${esc(x.label)} →</span>`}</span></div>`) + '</div>' +
       (() => { const [st, tom] = situacao(x); return `<div class="row">${badge(st, tom)}<small class="muted">${st === 'Agendado' ? 'Entra no ar em ' + esc(dataHora(x.starts_at)) : st === 'Expirado' ? 'Período encerrado' : st === 'Inativo' ? 'Não aparece na loja' : 'Aparece na loja após publicar'}</small></div>`; })();
@@ -156,9 +156,10 @@ function editor({ ctx, h, zona, i }) {
     if (!arquivo) return;
     zonaEl.classList.add('is-over'); zonaEl.innerHTML = '<b>Enviando imagem…</b>';
     try {
-      const dims = await medir(arquivo);
+      const dims = await medir(arquivo), minimo = nome === 'image_phone' ? 700 : 1200, emPe = Boolean(dims && dims.h > dims.w);
       f.elements[nome].value = await ctx.enviarFoto('banners', arquivo);
-      ctx.aviso('Imagem enviada.' + (dims && dims.w < (nome === 'image_mobile' ? 700 : 1200) ? ' Atenção: ' + dims.w + 'px de largura pode ficar pouco nítida.' : ''), dims && dims.w < 1200 ? 'info' : 'success');
+      ctx.aviso('Imagem enviada.' + (dims && dims.w < minimo ? ' Atenção: ' + dims.w + 'px de largura pode ficar pouco nítida.' : '') +
+        (emPe ? ' Atenção: a imagem está em pé e vai ser cortada. Use 1080×720 (deitada).' : ''), emPe || (dims && dims.w < minimo) ? 'info' : 'success');
     } catch (e) { ctx.falha(e); }
     zonaEl.classList.remove('is-over');
     previa();
@@ -192,11 +193,12 @@ function editor({ ctx, h, zona, i }) {
 }
 
 /** Biblioteca: imagens já usadas em banners (publicados e rascunho) + listagem do Storage quando permitido. */
-async function biblioteca(ctx, h, escolher) {
+export async function biblioteca(ctx, h, escolher) {
   const chaves = new Set();
   for (const c of [h.config, h.publicado]) {
-    for (const b of c.banners) for (const k of [b.image_desktop, b.image_mobile]) if (k) chaves.add(k);
+    for (const b of c.banners) for (const k of [b.image_desktop, b.image_phone, b.image_mobile]) if (k) chaves.add(k);
     for (const p of c.promo_banners) if (p.image_key) chaves.add(p.image_key);
+    for (const k of [c.flash_offer?.image_key, c.flash_offer?.image_mobile]) if (k) chaves.add(k);
     for (const k of c.categories) if (k.image_key) chaves.add(k.image_key);
   }
   try {

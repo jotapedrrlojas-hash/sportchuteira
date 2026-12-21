@@ -5,7 +5,7 @@ import { esc, icon, carregando, confirmar } from './ui.js';
 import { diferencasVitrine, resumoDiferencas, PUBLICAVEL_SOZINHA } from './vitrine-diff.mjs';
 
 // Mesma ordem de server/vitrine-data.mjs → HOME_SECTIONS. Seções vazias não aparecem na loja.
-export const SECOES = [['beneficios', 'Barra de benefícios'], ['categorias', 'Compre por modalidade (categorias)'], ['destaques', 'Chuteiras em destaque (seleção da loja)'], ['premium', 'Chuteiras Premium (coleção)'], ['clientes', 'Quem comprou, recebeu (fotos de clientes)'], ['ofertas', 'Ofertas'], ['promocoes-especiais', 'Promoções especiais (brindes e descontos)'], ['mais-vendidos', 'Mais vendidos'], ['novidades', 'Novidades'], ['bolas-acessorios', 'Bolas e acessórios'], ['promo', 'Banners promocionais'], ['editorial', 'Para cada jogo, uma escolha'], ['avaliacoes', 'Avaliações de clientes'], ['confianca', 'Compra segura e políticas'], ['chamada', 'Chamada final para compra']];
+export const SECOES = [['oferta-tempo', 'Oferta com cronômetro (banner, texto e contagem)'], ['beneficios', 'Barra de benefícios'], ['categorias', 'Compre por modalidade (categorias)'], ['destaques', 'Chuteiras em destaque (seleção da loja)'], ['premium', 'Chuteiras Premium (coleção)'], ['clientes', 'Quem comprou, recebeu (fotos de clientes)'], ['ofertas', 'Ofertas'], ['promocoes-especiais', 'Promoções especiais (brindes e descontos)'], ['mais-vendidos', 'Mais vendidos'], ['novidades', 'Novidades'], ['bolas-acessorios', 'Bolas e acessórios'], ['promo', 'Banners promocionais'], ['editorial', 'Para cada jogo, uma escolha'], ['avaliacoes', 'Avaliações de clientes'], ['confianca', 'Compra segura e políticas'], ['chamada', 'Chamada final para compra']];
 // As 4 modalidades + atalhos de coleção/departamento (só aparecem na loja quando têm produto publicado).
 export const CATS = [['campo', 'Campo', 'Gramado natural'], ['society', 'Society', 'Grama sintética'], ['futsal', 'Futsal', 'Quadra'], ['trava-mista', 'Trava mista', 'Gramado macio'],
   ['premium', 'Linha Premium', 'Alto desempenho'], ['bolas', 'Bolas', 'Campo, society e futsal'], ['bolsas', 'Bolsas e mochilas', 'Leve tudo pro jogo'], ['garrafas', 'Garrafas', 'Hidratação'], ['acessorios', 'Acessórios', 'Caneleiras, meias e mais']];
@@ -53,8 +53,11 @@ const padrao = () => ({
   sections: SECOES.map(([id]) => ({ id, active: true })),
   featured: [], promo_banners: [], perks: vantagensPadrao(),
 });
-export const novoBanner = () => ({ active: true, name: '', eyebrow: '', title: '', subtitle: '', cta1: { label: 'Ver chuteiras', href: '/catalogo' }, cta2: { label: '', href: '' }, image_desktop: '', image_mobile: '', product_slug: '', text_visible: true, starts_at: '', ends_at: '' });
+export const novoBanner = () => ({ active: true, name: '', eyebrow: '', title: '', subtitle: '', cta1: { label: 'Ver chuteiras', href: '/catalogo' }, cta2: { label: '', href: '' }, image_desktop: '', image_mobile: '', image_phone: '', product_slug: '', text_visible: true, starts_at: '', ends_at: '' });
 export const novoPromo = () => ({ active: true, name: '', title: '', text: '', label: 'Ver produtos', href: '/catalogo?promocao=1', image_key: '', starts_at: '', ends_at: '' });
+
+/** Oferta com cronômetro (tela oferta-cronometro.js). image_w/h: medidas da arte, para a loja reservar o espaço. */
+export const novaOferta = () => ({ active: true, title: 'Ofertas por tempo limitado', text: '', label: '', href: '/catalogo?promocao=1', ends_at: '', in_offers: true, image_key: '', image_w: 0, image_h: 0, image_mobile: '', mobile_w: 0, mobile_h: 0 });
 
 export function completar(c) {
   const d = padrao();
@@ -80,6 +83,7 @@ export function completar(c) {
   c.sections = sec;
   c.featured = Array.isArray(c.featured) ? c.featured : [];
   c.promo_banners = (Array.isArray(c.promo_banners) ? c.promo_banners : []).map((p) => ({ ...novoPromo(), ...p }));
+  c.flash_offer = c.flash_offer && typeof c.flash_offer === 'object' ? { ...novaOferta(), ...c.flash_offer } : null;
   c.perks = Array.isArray(c.perks) ? c.perks.map((p) => ({ icon: p.icon || 'check', text: p.text || '', ...(p.href ? { href: p.href } : {}) })) : vantagensPadrao();
   return c;
 }
