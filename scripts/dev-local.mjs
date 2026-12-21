@@ -478,7 +478,7 @@ app.use(createPixAvulsoPainel({ db, client: cardLocal, allowedOrigins: [ORIGIN, 
   verifyToken: async (token) => sessaoLocal(token)?.sub ?? null, log: (...a) => console.error(...a) }));
 app.use(createStorefront({
   db, productMediaBaseUrl: 'https://fotos.local.invalid/produtos/', videoBaseUrl: ORIGIN + '/local-media/', notify,
-  checkout: ({ render, thumb, proof }) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, render, thumb, proof, cpfKey: chaveCpfLocal, card: cardLocal, notify,
+  checkout: (opts) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, ...opts, cpfKey: chaveCpfLocal, card: cardLocal, notify,
     onPaid: (orderId) => notify({ tipo: 'venda', orderId }),
     installments: cardLocal ? createInstallments({ publicKey: mpLocal.publicKey, max: maxInstallments() }) : null })),
 }));
