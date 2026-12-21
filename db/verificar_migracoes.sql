@@ -57,6 +57,7 @@ from (values
   ('063_combo_preco_fechado', to_regclass('sports.public_campaign_bundles') is not null),
   ('064_combo_produto_escolhido', to_regclass('sports.public_combo_products') is not null),
   ('065_textos_notificacoes', to_regclass('sports.push_config') is not null),
-  ('066_diagnostico_pagamento', to_regprocedure('public.sc_diagnostico_pagamento(text,jsonb)') is not null)
+  ('066_diagnostico_pagamento', to_regprocedure('public.sc_diagnostico_pagamento(text,jsonb)') is not null),
+  ('067_checkout_publicavel', exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'sc_home' and p.prosrc like '%''checkout''%'))
 ) as m(migracao, aplicada)
 order by migracao;
