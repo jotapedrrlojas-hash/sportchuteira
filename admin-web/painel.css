@@ -1549,3 +1549,10 @@ button, a, summary, label, select { touch-action: manipulation; }
 .seg__btn { border: 0; background: transparent; color: inherit; font: inherit; padding: 6px 12px; border-radius: 9px; cursor: pointer; transition: background .15s, color .15s; }
 .seg__btn.is-active { background: var(--brand, #086bff); color: #fff; }
 @media (max-width: 1024px) { .checkout-config { grid-template-columns: minmax(0, 1fr); } .checkout-config__previa > .card { position: static; } }
+.link-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.link-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.link-row__ic { flex: none; display: inline-flex; color: var(--brand, #086bff); }
+.link-row__txt { display: grid; gap: 2px; min-width: 0; margin-right: auto; }
+.link-row__txt strong { font-weight: 600; }
+.link-row__txt small { color: var(--muted, #667); }
+.link-row .btn { flex: none; }

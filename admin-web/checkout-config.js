@@ -40,6 +40,26 @@ export async function checkoutConfig(box, ctx) {
 
   const secaoTextos = (chaves) => chaves.map((k) => campoTexto(k, cfg[k])).join('');
 
+  // Regras comerciais: só atalhos para as telas que já existem (nada é duplicado aqui).
+  // Cada linha aparece apenas se o usuário tiver acesso àquela tela (ctx.abre confere a permissão).
+  const linkComercial = (id, ic, titulo, desc) => ctx.abre(id)
+    ? `<li class="link-row"><span class="link-row__ic">${icon(ic, 18)}</span>` +
+      `<span class="link-row__txt"><strong>${esc(titulo)}</strong><small>${esc(desc)}</small></span>` +
+      `<button type="button" class="btn btn--secondary btn--sm" data-ir="${id}">${icon('external', 14)} Abrir</button></li>`
+    : '';
+  const comercial = [
+    linkComercial('integracoes', 'card', 'Meios de pagamento', 'Mercado Pago, Pix e gateways. Ligar, desligar e conferir as chaves.'),
+    linkComercial('integracoes', 'money', 'Parcelas no cartão', 'O máximo de parcelas vem da integração do cartão (ajustado no ambiente da loja).'),
+    linkComercial('integracoes', 'truck', 'Frete e prazos de entrega', 'Valores e prazos do frete da finalização (definidos no ambiente da loja).'),
+    linkComercial('cupons', 'ticket', 'Cupons de desconto', 'Criar e gerenciar códigos de desconto.'),
+    linkComercial('brindes', 'sparkle', 'Brindes e descontos', 'Compre e ganhe, brindes e descontos no carrinho.'),
+    linkComercial('promocoes', 'percent', 'Promoções', 'Campanhas e preços promocionais.'),
+  ].filter(Boolean).join('');
+  const comercialCard = comercial
+    ? '<div class="card"><div class="card-head"><div><h2>Regras comerciais</h2><p>Pagamentos, parcelas, frete, cupons e brindes ficam nas telas próprias — aqui é só o atalho, nada é duplicado nem alterado por aqui.</p></div></div>' +
+      `<div class="card-body"><ul class="link-rows">${comercial}</ul></div></div>`
+    : '';
+
   box.innerHTML = cabecalho('Checkout',
     'Edite os textos e a aparência da finalização, do Pix e cartão e das telas de pós-compra. Nada aqui toca cobrança, chaves ou rastreio. O visual de hoje continua até você publicar.',
     `<button type="button" class="btn btn--secondary" data-visualizar>${icon('eye', 16)} Visualizar</button>` +
@@ -69,6 +89,7 @@ export async function checkoutConfig(box, ctx) {
           secaoTextos(TEXTOS_SECAO.pos_compra) +
           '<small class="field-help">"Pagamento aprovado" só aparece ao cliente com a confirmação real no servidor.</small>' +
         '</div></div>' +
+        comercialCard +
         '<div class="checkout-config__acoes">' +
           `<button type="button" class="btn btn--primary" data-salvar>${icon('save', 16)} Salvar rascunho</button>` +
           `<button type="button" class="btn btn--ghost btn--sm" data-desfazer hidden>${icon('close', 14)} Desfazer alterações</button>` +
@@ -129,6 +150,11 @@ export async function checkoutConfig(box, ctx) {
     if (chk.checked) delete cfg[k]; else cfg[k] = false;
     atualizar();
   };
+
+  // Atalhos das regras comerciais: vão para as telas próprias (ctx.ir avisa se houver rascunho não salvo).
+  box.querySelector('.checkout-config__form').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ir]'); if (b) ctx.ir(b.dataset.ir);
+  });
 
   // Prévia: estado e dispositivo
   box.querySelector('[data-estados]').onclick = (e) => {
