@@ -1532,3 +1532,20 @@ button, a, summary, label, select { touch-action: manipulation; }
 .apagar-item small { display: block; }
 .apagar-item small svg { display: inline-block; vertical-align: -2px; }
 .apagar-item.is-off { opacity: .6; cursor: not-allowed; }
+
+/* Configurações → Checkout: editor (textos + aparência) com prévia em nova aba. */
+.checkout-config { display: grid; gap: 18px; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; }
+.checkout-config__form { display: grid; gap: 16px; }
+.checkout-config__previa > .card { position: sticky; top: 16px; }
+.checkout-config__acoes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.checkout-config__acoes > small { flex-basis: 100%; }
+.checkout-config__opcionais { grid-column: 1 / -1; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin: 4px 0 0; display: grid; gap: 8px; }
+.checkout-config__opcionais legend { font-weight: 600; padding: 0 6px; }
+.field--check { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.field--check input { margin-top: 3px; }
+.field--check small { flex-basis: 100%; }
+.seg { display: inline-flex; gap: 4px; padding: 4px; background: var(--surface-2, rgb(0 0 0 / 4%)); border: 1px solid var(--border); border-radius: 12px; }
+.seg--wrap { flex-wrap: wrap; }
+.seg__btn { border: 0; background: transparent; color: inherit; font: inherit; padding: 6px 12px; border-radius: 9px; cursor: pointer; transition: background .15s, color .15s; }
+.seg__btn.is-active { background: var(--brand, #086bff); color: #fff; }
+@media (max-width: 1024px) { .checkout-config { grid-template-columns: minmax(0, 1fr); } .checkout-config__previa > .card { position: static; } }

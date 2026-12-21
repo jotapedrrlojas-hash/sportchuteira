@@ -439,7 +439,7 @@ const drawer = `<dialog id="cart-drawer" class="cart-drawer" aria-labelledby="dr
   <div class="drawer-head"><h2 id="drawer-title">Seu carrinho</h2><form method="dialog"><button class="button">Fechar</button></form></div>
   <p role="status"></p><div data-drawer-content></div></dialog>`;
 
-export function pageLayout({ title, description = site.description, body, cart = null, preview = false, scripts = [], active = '', bodyClass = '', whatsappContext = '', cspHash = null, analyticsEvent = null, image = null, jsonLd = null, topbar = null, robots = null, minimal = false, semPopup = false, menu = null }) {
+export function pageLayout({ title, description = site.description, body, cart = null, preview = false, scripts = [], active = '', bodyClass = '', whatsappContext = '', cspHash = null, analyticsEvent = null, image = null, jsonLd = null, topbar = null, robots = null, minimal = false, semPopup = false, menu = null, extraCss = [], minimalBrand = null }) {
   const scriptTags = scripts.map((src) => `<script defer src="${esc(src)}"></script>`).join('');
   return `<!doctype html><html lang="pt-BR"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -454,9 +454,9 @@ ${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd).replace(
 <meta name="theme-color" content="#05070D">
 ${hasAnalytics ? `<meta name="sports-analytics" content="ga4=${encodeURIComponent(analytics.ga4)}&meta=${encodeURIComponent(analytics.metaPixel)}&tiktok=${encodeURIComponent(analytics.tiktokPixel)}">` : ''}
 ${preview || robots ? `<meta name="robots" content="${esc(robots ?? 'noindex,nofollow')}">` : ''}
-<link rel="icon" href="/assets/favicon-64.png" type="image/png" sizes="64x64"><link rel="apple-touch-icon" href="/assets/logo-320.webp"><link rel="stylesheet" href="/assets/store.css"></head>
+<link rel="icon" href="/assets/favicon-64.png" type="image/png" sizes="64x64"><link rel="apple-touch-icon" href="/assets/logo-320.webp"><link rel="stylesheet" href="/assets/store.css">${(Array.isArray(extraCss) ? extraCss : []).map((href) => `<link rel="stylesheet" href="${esc(href)}">`).join('')}</head>
 <body${bodyClass ? ` class="${esc(bodyClass)}"` : ''}${analyticsEvent ? ` data-analytics-event="${esc(analyticsEvent.name)}" data-analytics-payload="${esc(JSON.stringify(analyticsEvent.payload ?? {}))}"` : ''}><a class="skip" href="#conteudo">Ir para o conteúdo</a>
-${minimal ? `<header class="site-head site-head--minimal"><div class="wrap head">${brandLockup()}<p class="secure-flag">${icon('lock', 16)} Compra segura</p></div></header>` : siteHeader({ cart, preview, active, topbar, menu })}
+${minimal ? `<header class="site-head site-head--minimal"><div class="wrap head">${minimalBrand || brandLockup()}<p class="secure-flag">${icon('lock', 16)} Compra segura</p></div></header>` : siteHeader({ cart, preview, active, topbar, menu })}
 <main id="conteudo" tabindex="-1">${body}</main>
 ${minimal ? `<footer class="foot foot--minimal"><div class="wrap footnote"><span>© ${new Date().getFullYear()} SportsChuteiras</span><span><a href="/trocas-e-devolucoes">Trocas</a> · <a href="/privacidade">Privacidade</a> · <a href="/termos">Termos</a> · <a href="/contato">Atendimento</a></span></div></footer>` : siteFooter({ preview, cart: Boolean(cart), menu })}
 ${whatsappButton(whatsappContext)}
