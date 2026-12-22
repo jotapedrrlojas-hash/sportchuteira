@@ -20,7 +20,7 @@ export const CAMPOS_TEXTO = {
   bloco_entrega: ['Bloco "Entrega"', 40, 'Entrega'],
   bloco_pagamento: ['Bloco "Pagamento"', 40, 'Pagamento'],
   botao_pix: ['Botão finalizar (Pix)', 40, 'Gerar Pix e finalizar'],
-  botao_cartao: ['Botão finalizar (cartão)', 40, 'Finalizar pedido'],
+  botao_cartao: ['Botão finalizar (cartão)', 40, 'Continuar com cartão'],
   // Pix e cartão
   pix_opcao_texto: ['Texto da opção Pix', 160, 'O QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.', true],
   cartao_opcao_titulo: ['Título da opção cartão', 40, 'Cartão de crédito'],

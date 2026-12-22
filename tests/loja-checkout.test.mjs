@@ -785,6 +785,10 @@ test('card (Stripe): the session charges exactly the order total from the databa
   await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca', quantidade: '3' } });
   const form = await s.request('/finalizar');
   assert.match(form.html, /name="pagamento" value="cartao"/);
+  // Parte 3: Pix recomendado, botão com valor e "Continuar com cartão".
+  assert.match(form.html, /<strong>Pix <span class="pay-chip">Recomendado<\/span>/);
+  assert.match(form.html, /data-label-cartao="Continuar com cartão"/);
+  assert.match(form.html, /data-pay-value>R\$.447,00</);
   const done = await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(form.html), pagamento: 'cartao', total: '1' } /* total do navegador é ignorado */ });
   const orderPath = done.res.headers.get('location');
   const orderId = orderPath.split('/').pop();

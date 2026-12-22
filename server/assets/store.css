@@ -1963,3 +1963,10 @@ body:has(.card-box) .whatsapp { display: none; }
   .checkout-form .endereco-detalhe > label { grid-column: 1 / -1; }
 }
 .ship-card[hidden] { display: none; }
+
+/* Parte 3: hierarquia do pagamento — Pix recomendado, linha discreta do provedor e valor no botão. */
+.pay-chip { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: var(--blue); color: var(--white); font: 800 .62rem/1.5 var(--font); letter-spacing: .05em; text-transform: uppercase; vertical-align: middle; }
+.checkout-form .pay-choice .pay-processor, .checkout-form fieldset > .pay-processor { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin: 12px 0 0; color: var(--ink-soft); font-size: .82rem; }
+.pay-processor svg { flex: none; width: 16px; height: 16px; color: var(--blue); }
+.pay-btn-value { font-weight: 800; }
+.pay-btn-value::before { content: "·"; margin: 0 7px; opacity: .65; }

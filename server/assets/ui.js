@@ -335,12 +335,28 @@
       var chosen = form.querySelector('input[name="frete"]:checked');
       if (!chosen) return;
       var cents = Number(chosen.getAttribute('data-cents')) || 0;
-      $$('[data-checkout-total]').forEach(function (el) { el.textContent = brl(Math.max(0, subtotal - discount) + cents); });
+      var total = brl(Math.max(0, subtotal - discount) + cents);
+      $$('[data-checkout-total]').forEach(function (el) { el.textContent = total; });
+      $$('[data-pay-value]').forEach(function (el) { el.textContent = total; });
       $$('[data-shipping-name]').forEach(function (el) { el.textContent = chosen.getAttribute('data-name'); });
       $$('[data-shipping-price]').forEach(function (el) { el.textContent = cents ? brl(cents) : 'Grátis'; });
     };
-    form.addEventListener('change', function (event) { if (event.target && event.target.name === 'frete') update(); });
+    // Botão de finalizar: o texto acompanha a forma de pagamento escolhida (Pix ou "Continuar com cartão").
+    var btnPagar = form.querySelector('[data-pay-submit]');
+    var ajustaBotaoPagar = function () {
+      if (!btnPagar) return;
+      var lbl = $('[data-pay-label]', btnPagar);
+      var sel = form.querySelector('input[name="pagamento"]:checked');
+      var pix = btnPagar.getAttribute('data-label-pix'), cartao = btnPagar.getAttribute('data-label-cartao');
+      if (lbl && (pix || cartao)) lbl.textContent = (sel && sel.value === 'cartao') ? (cartao || lbl.textContent) : (pix || lbl.textContent);
+    };
+    form.addEventListener('change', function (event) {
+      if (!event.target) return;
+      if (event.target.name === 'frete') update();
+      if (event.target.name === 'pagamento') ajustaBotaoPagar();
+    });
     update();
+    ajustaBotaoPagar();
 
     /* Finalização compacta em 3 etapas: só quando o painel liga (form[data-etapas]). Sem JS, tudo aparece como a página única. */
     if (form.hasAttribute('data-etapas')) {
