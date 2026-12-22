@@ -340,42 +340,279 @@
   if (form) {
     var subtotal = Number(form.getAttribute('data-subtotal')) || 0;
     var discount = Number(form.getAttribute('data-discount')) || 0;
+
+    /* Mexer na quantidade ou aplicar cupom recarrega a página (o total é refeito no servidor); guardamos e devolvemos o que já foi digitado. */
+    var CAMPOS = ['nome', 'email', 'telefone', 'cpf', 'cep', 'rua', 'numero', 'complemento', 'bairro', 'cidade', 'uf', 'cupom'];
+    var salvarCampos = function () {
+      try {
+        var dados = {};
+        CAMPOS.forEach(function (n) { var el = form.querySelector('[name="' + n + '"]'); if (el) dados[n] = el.value; });
+        var lemb = form.querySelector('[name="lembrete"]'); if (lemb) dados.lembrete = lemb.checked;
+        var ace = form.querySelector('[name="aceite"]'); if (ace) dados.aceite = ace.checked;
+        var pag = form.querySelector('input[name="pagamento"]:checked'); if (pag) dados.pagamento = pag.value;
+        sessionStorage.setItem('sc_checkout_campos', JSON.stringify(dados));
+      } catch (e) { /* navegação privada: segue sem guardar */ }
+    };
+    (function restaurarCampos() {
+      var raw = null;
+      try { raw = sessionStorage.getItem('sc_checkout_campos'); sessionStorage.removeItem('sc_checkout_campos'); } catch (e) { return; }
+      if (!raw) return;
+      var dados; try { dados = JSON.parse(raw); } catch (e) { return; }
+      CAMPOS.forEach(function (n) { if (dados[n] != null) { var el = form.querySelector('[name="' + n + '"]'); if (el && el.value !== dados[n]) el.value = dados[n]; } });
+      if (dados.lembrete != null) { var lemb = form.querySelector('[name="lembrete"]'); if (lemb) lemb.checked = !!dados.lembrete; }
+      if (dados.aceite != null) { var ace = form.querySelector('[name="aceite"]'); if (ace) ace.checked = !!dados.aceite; }
+      if (dados.pagamento) { var pg = form.querySelector('input[name="pagamento"][value="' + dados.pagamento + '"]'); if (pg) pg.checked = true; }
+    })();
+
+    /* ±quantidade no resumo: guarda o que foi digitado, atualiza o carrinho no servidor e recarrega com o total refeito. */
+    var somaPedido = $('.checkout-summary--editavel');
+    if (somaPedido && window.fetch) {
+      somaPedido.addEventListener('click', function (e) {
+        var btn = e.target.closest ? e.target.closest('[data-qty-delta]') : null;
+        if (!btn || btn.disabled) return;
+        var mini = btn.closest('[data-qty-mini]'); if (!mini) return;
+        var val = mini.querySelector('[data-qty-val]');
+        var atual = Number(val ? val.textContent : '1') || 1;
+        var nova = atual + Number(btn.getAttribute('data-qty-delta'));
+        if (nova < 1) nova = 1; if (nova > 10) nova = 10;
+        if (nova === atual) return;
+        $$('[data-qty-delta]', somaPedido).forEach(function (b) { b.disabled = true; });
+        salvarCampos();
+        var corpo = new URLSearchParams(); corpo.set('sku', mini.getAttribute('data-sku')); corpo.set('quantidade', String(nova));
+        fetch('/carrinho/atualizar', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: corpo.toString(), credentials: 'same-origin' })
+          .then(function () { window.location.reload(); })
+          .catch(function () { $$('[data-qty-delta]', somaPedido).forEach(function (b) { b.disabled = false; }); toast('Não foi possível atualizar a quantidade. Tente de novo.'); });
+      });
+    }
+
     var update = function () {
       var chosen = form.querySelector('input[name="frete"]:checked');
       if (!chosen) return;
       var cents = Number(chosen.getAttribute('data-cents')) || 0;
-      $$('[data-checkout-total]').forEach(function (el) { el.textContent = brl(Math.max(0, subtotal - discount) + cents); });
+      var total = brl(Math.max(0, subtotal - discount) + cents);
+      $$('[data-checkout-total]').forEach(function (el) { el.textContent = total; });
+      $$('[data-pay-value]').forEach(function (el) { el.textContent = total; });
       $$('[data-shipping-name]').forEach(function (el) { el.textContent = chosen.getAttribute('data-name'); });
       $$('[data-shipping-price]').forEach(function (el) { el.textContent = cents ? brl(cents) : 'Grátis'; });
     };
-    form.addEventListener('change', function (event) { if (event.target && event.target.name === 'frete') update(); });
+    // Botão de finalizar: o texto acompanha a forma de pagamento escolhida (Pix ou "Continuar com cartão").
+    var btnPagar = form.querySelector('[data-pay-submit]');
+    var ajustaBotaoPagar = function () {
+      if (!btnPagar) return;
+      var lbl = $('[data-pay-label]', btnPagar);
+      var sel = form.querySelector('input[name="pagamento"]:checked');
+      var pix = btnPagar.getAttribute('data-label-pix'), cartao = btnPagar.getAttribute('data-label-cartao');
+      if (lbl && (pix || cartao)) lbl.textContent = (sel && sel.value === 'cartao') ? (cartao || lbl.textContent) : (pix || lbl.textContent);
+    };
+    form.addEventListener('change', function (event) {
+      if (!event.target) return;
+      if (event.target.name === 'frete') update();
+      if (event.target.name === 'pagamento') ajustaBotaoPagar();
+    });
     update();
+    ajustaBotaoPagar();
 
-    /* CEP: preenche rua, bairro, cidade e estado (consulta feita pelo servidor da loja). */
+    /* Finalização compacta em 3 etapas: só quando o painel liga (form[data-etapas]). Sem JS, tudo aparece como a página única. */
+    if (form.hasAttribute('data-etapas')) {
+      var etapas = $$('.etapa', form);
+      var nav = $('[data-etapa-nav]');
+      var navItems = nav ? $$('li', nav) : [];
+      if (etapas.length === 3) {
+        var atual = 0;
+        var validar = function (i) {
+          var campos = etapas[i].querySelectorAll('input, select, textarea');
+          for (var k = 0; k < campos.length; k++) {
+            // Pula campos escondidos (ex.: endereço antes de confirmar o CEP): reportValidity num campo oculto quebra.
+            if (campos[k].closest('[hidden]')) continue;
+            if (campos[k].willValidate && !campos[k].checkValidity()) { campos[k].reportValidity(); return false; }
+          }
+          return true;
+        };
+        var ir = function (i) {
+          atual = i < 0 ? 0 : i > 2 ? 2 : i;
+          etapas.forEach(function (et, k) { et.hidden = k !== atual; });
+          navItems.forEach(function (li, k) {
+            li.classList.toggle('is-done', k < atual);
+            if (k === atual) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+          });
+          var y = form.getBoundingClientRect().top + window.pageYOffset - 80;
+          try { window.scrollTo({ top: y < 0 ? 0 : y, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, y < 0 ? 0 : y); }
+        };
+        var barra = function (i) {
+          var bar = document.createElement('div');
+          bar.className = 'etapa-acoes';
+          if (i > 0) {
+            var back = document.createElement('button');
+            back.type = 'button'; back.className = 'button button--ghost etapa-voltar'; back.textContent = 'Voltar';
+            back.addEventListener('click', function () { ir(i - 1); });
+            bar.appendChild(back);
+          }
+          var next = document.createElement('button');
+          next.type = 'button'; next.className = 'button button--primary etapa-continuar'; next.textContent = i === 1 ? 'Ir para pagamento' : 'Continuar';
+          next.addEventListener('click', function () { if (validar(i)) ir(i + 1); });
+          bar.appendChild(next);
+          return bar;
+        };
+        var voltarTopo = function (i) {
+          var bar = document.createElement('div');
+          bar.className = 'etapa-acoes etapa-acoes--topo';
+          var back = document.createElement('button');
+          back.type = 'button'; back.className = 'button button--ghost etapa-voltar'; back.textContent = 'Voltar';
+          back.addEventListener('click', function () { ir(i - 1); });
+          bar.appendChild(back);
+          return bar;
+        };
+        etapas.forEach(function (et, i) {
+          if (i < 2) et.appendChild(barra(i));            // Voltar + Continuar ao fim
+          else et.insertBefore(voltarTopo(i), et.firstChild); // última etapa: Voltar no topo (o enviar é o botão final)
+        });
+        navItems.forEach(function (li, k) {
+          li.addEventListener('click', function () {
+            if (k <= atual) ir(k);
+            else if (k === atual + 1 && validar(atual)) ir(k);
+          });
+        });
+        // Enter/enviar só finaliza na última etapa; nas outras, avança (captura para rodar antes do anti-duplo-clique).
+        form.addEventListener('submit', function (e) {
+          var b = e.submitter;
+          // Aplicar cupom (tem formnovalidate): deixa enviar sem avançar de etapa e guarda o que já foi digitado.
+          if (b && b.name === 'acao' && b.value === 'cupom') { salvarCampos(); return; }
+          if (atual < 2) { e.preventDefault(); e.stopImmediatePropagation(); if (validar(atual)) ir(atual + 1); }
+        }, true);
+        ir(0);
+
+        /* Resumo recolhível no celular: move a mesma aside para o topo, dentro de <details>. */
+        var resumo = $('.checkout-summary');
+        var grid = $('.checkout-grid--finalizar');
+        if (resumo && grid && window.matchMedia) {
+          var mq = window.matchMedia('(max-width: 720px)');
+          var det = null;
+          var espelhar = function () { var t = resumo.querySelector('.total dd'); var h = det && det.querySelector('[data-resumo-total]'); if (t && h) h.textContent = t.textContent; };
+          var recolher = function () {
+            if (mq.matches && !det) {
+              det = document.createElement('details');
+              det.className = 'resumo-mobile';
+              var sm = document.createElement('summary');
+              var t = resumo.querySelector('.total dd');
+              sm.innerHTML = '<span>Resumo do pedido</span><b data-resumo-total>' + (t ? t.textContent : '') + '</b>';
+              det.appendChild(sm);
+              grid.insertBefore(det, nav ? nav.nextSibling : grid.firstChild);
+              det.appendChild(resumo);
+              // Cupom editável no próprio resumo, sem precisar ir até a etapa de pagamento (reusa o "Aplicar" do formulário).
+              var temCupom = form.querySelector('input[name="cupom"]:not([type="hidden"])');
+              var aplicarReal = form.querySelector('.coupon-field button[name="acao"][value="cupom"]');
+              if (temCupom && aplicarReal) {
+                var row = document.createElement('div');
+                row.className = 'resumo-cupom-row';
+                var inp = document.createElement('input');
+                inp.type = 'text'; inp.className = 'resumo-cupom-input'; inp.placeholder = 'Cupom de desconto';
+                inp.value = temCupom.value || ''; inp.setAttribute('aria-label', 'Cupom de desconto');
+                inp.autocapitalize = 'characters'; inp.autocomplete = 'off';
+                var ap = document.createElement('button');
+                ap.type = 'button'; ap.className = 'button button--ghost'; ap.textContent = 'Aplicar';
+                ap.addEventListener('click', function () { if (!inp.value.trim()) { inp.focus(); return; } temCupom.value = inp.value; aplicarReal.click(); });
+                row.appendChild(inp); row.appendChild(ap);
+                det.appendChild(row);
+              }
+            } else if (!mq.matches && det) {
+              grid.appendChild(resumo);
+              det.parentNode.removeChild(det);
+              det = null;
+            }
+          };
+          recolher();
+          if (mq.addEventListener) mq.addEventListener('change', recolher); else if (mq.addListener) mq.addListener(recolher);
+          form.addEventListener('change', function (ev) { if (ev.target && ev.target.name === 'frete') setTimeout(espelhar, 0); });
+        }
+      }
+    }
+
+    /* CEP primeiro: preenche o endereço, revela os campos e libera o frete; trocar o CEP invalida a cotação anterior. */
     var cep = form.querySelector('input[name="cep"]');
-    var last = '';
-    var fill = function (name, value) {
+    var detalhe = form.querySelector('[data-endereco-detalhe]');
+    var freteBloco = form.querySelector('[data-frete-bloco]');
+    var freteVazio = freteBloco ? $('[data-frete-vazio]', freteBloco) : null;
+    var freteCards = freteBloco ? $$('.ship-card', freteBloco) : [];
+    var freteInputs = $$('input[name="frete"]', form);
+    var quotedFor = '';
+    var soDigitos = function (v) { return (v || '').replace(/\D/g, ''); };
+    var mostrarFrete = function (show) {
+      if (freteVazio) freteVazio.hidden = show;
+      freteCards.forEach(function (c) { c.hidden = !show; });
+    };
+    var revelarEndereco = function (show) { if (detalhe) detalhe.hidden = !show; };
+    var escolhidoAntes = '';
+    // Trocar o CEP invalida a cotação: esconde os cartões e desmarca o frete até confirmar o novo CEP.
+    var invalidarFrete = function () {
+      quotedFor = '';
+      var atual = freteInputs.filter(function (r) { return r.checked; })[0];
+      if (atual) escolhidoAntes = atual.value;
+      mostrarFrete(false);
+      var mudou = false;
+      freteInputs.forEach(function (r) { if (r.checked) { r.checked = false; mudou = true; } });
+      if (mudou) update();
+    };
+    // Ao liberar o frete, mantém uma opção marcada (a escolhida antes ou a primeira) para o total ficar certo.
+    var garantirSelecao = function () {
+      if (!freteInputs.length) return;
+      if (!freteInputs.some(function (r) { return r.checked; })) {
+        var alvo = freteInputs.filter(function (r) { return r.value === escolhidoAntes; })[0] || freteInputs[0];
+        if (alvo) alvo.checked = true;
+      }
+      update();
+    };
+    var temEndereco = function () {
+      var rua = form.querySelector('[name="rua"]');
+      return !!(rua && rua.value) || (cep && soDigitos(cep.value).length === 8);
+    };
+    var dica = form.querySelector('[data-cep-dica]');
+    var dicaPadrao = dica ? dica.textContent : '';
+    var seq = 0;         // ignora respostas de CEPs antigos quando o cliente digita rápido
+    var buscando = '';   // evita buscar o mesmo CEP duas vezes ao mesmo tempo
+    // Ao trocar de CEP, sobrescreve os campos que vêm dos Correios (número/complemento são do cliente).
+    var set = function (name, value) {
       var field = form.querySelector('[name="' + name + '"]');
-      if (field && value && !field.value) field.value = value;
+      if (field && value) field.value = value;
+    };
+    // CEP não encontrado ou consulta fora do ar: libera o endereço para preencher à mão e segue com o frete.
+    var manual = function (digits) {
+      revelarEndereco(true);
+      if (dica) { dica.hidden = false; dica.textContent = 'Não encontramos esse CEP automaticamente. Confira o número ou preencha o endereço manualmente.'; }
+      quotedFor = digits; mostrarFrete(true); garantirSelecao();
     };
     var lookup = function () {
-      var digits = cep.value.replace(/\D/g, '');
-      if (digits.length !== 8 || digits === last) return;
-      last = digits;
+      var digits = soDigitos(cep.value);
+      if (digits.length !== 8 || digits === quotedFor || digits === buscando) return;
+      buscando = digits;
+      var meu = ++seq;
       cep.setAttribute('aria-busy', 'true');
       fetch('/cep/' + digits, { headers: { Accept: 'application/json' } })
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (data) {
-          if (!data) return;
-          fill('rua', data.rua); fill('bairro', data.bairro); fill('cidade', data.cidade); fill('uf', data.uf);
-          var next = form.querySelector('[name="numero"]');
-          if (next && !next.value && data.rua) next.focus();
+          if (meu !== seq) return;                      // resposta atrasada de um CEP já trocado
+          buscando = ''; cep.removeAttribute('aria-busy');
+          if (soDigitos(cep.value) !== digits) return;  // o campo mudou enquanto buscava
+          if (data && (data.cidade || data.uf)) {
+            set('rua', data.rua); set('bairro', data.bairro); set('cidade', data.cidade); set('uf', data.uf);
+            revelarEndereco(true);
+            if (dica) { dica.hidden = true; dica.textContent = dicaPadrao; }
+            quotedFor = digits; mostrarFrete(true); garantirSelecao();
+            var next = form.querySelector('[name="numero"]');
+            if (next && !next.value) next.focus();
+          } else { manual(digits); }                    // CEP válido mas sem endereço: preenche à mão
         })
-        .catch(function () { /* sem CEP automático: o cliente digita */ })
-        .then(function () { cep.removeAttribute('aria-busy'); });
+        .catch(function () {                             // consulta indisponível: preenche à mão
+          if (meu !== seq) return;
+          buscando = ''; cep.removeAttribute('aria-busy');
+          if (soDigitos(cep.value) === digits) manual(digits);
+        });
     };
     if (cep) {
-      cep.addEventListener('input', lookup); cep.addEventListener('change', lookup);
+      cep.addEventListener('input', function () { if (soDigitos(cep.value) !== quotedFor) invalidarFrete(); lookup(); });
+      cep.addEventListener('change', lookup);
+      // Estado inicial: com endereço/CEP já preenchido (voltar, prévia) mostra tudo; senão esconde até o CEP ser digitado.
+      if (temEndereco()) { revelarEndereco(true); if (dica) dica.hidden = true; var d0 = soDigitos(cep.value); if (d0.length === 8) quotedFor = d0; mostrarFrete(true); garantirSelecao(); }
+      else { revelarEndereco(false); invalidarFrete(); }
       // CEP calculado na página do produto ou no carrinho: já vem preenchido (o frete é recalculado com o carrinho real).
       var savedCep = '';
       try { savedCep = sessionStorage.getItem('sc_cep') || ''; } catch (e) { savedCep = ''; }

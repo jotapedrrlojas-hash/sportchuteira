@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { limparCheckout, checkoutThemeCss, checkoutBodyClass, temVisual, txt, opcionalOn, CAMPOS_TEXTO } from '../admin-web/checkout-textos.mjs';
+import { limparCheckout, checkoutThemeCss, checkoutBodyClass, temVisual, txt, opcionalOn, compacto, bannerOn, CAMPOS_TEXTO } from '../admin-web/checkout-textos.mjs';
 import { normalizeHome } from '../server/vitrine-data.mjs';
 
 test('limparCheckout mantém só o que é válido e diferente do padrão', () => {
@@ -13,6 +13,24 @@ test('limparCheckout mantém só o que é válido e diferente do padrão', () =>
     cabecalho_compacto: true, resumo_posicao: 'fim', total_fixo_mobile: true, cupom: false, logo: 'marca/logo.webp' });
   assert.deepEqual(limparCheckout(null), {});
   assert.deepEqual(limparCheckout({ cor_principal: 'vermelho', estilo_botao: 'solido', resumo_posicao: 'lado', logo: '../x' }), {});
+});
+
+test('layout e banner: padrão atual; banner só com imagem; alt limitado', () => {
+  // layout 'atual' é o padrão → não é guardado; 'compacto' sim.
+  assert.equal('layout' in limparCheckout({ layout: 'atual' }), false);
+  assert.equal(limparCheckout({ layout: 'compacto' }).layout, 'compacto');
+  assert.equal('layout' in limparCheckout({ layout: 'invento' }), false);
+  assert.equal(compacto({ layout: 'compacto' }), true);
+  assert.equal(compacto({}), false);
+  assert.equal(checkoutBodyClass({ layout: 'compacto' }), 'checkout-etapas');
+  // Banner: sem imagem válida não guarda banner_on nem alt; com imagem guarda os três.
+  assert.deepEqual(limparCheckout({ banner_on: true, banner_alt: 'Promo' }), {});
+  const b = limparCheckout({ banner_on: true, banner_img: 'banners/promo.webp', banner_alt: '  Promo de verão  ' });
+  assert.deepEqual(b, { banner_img: 'banners/promo.webp', banner_on: true, banner_alt: 'Promo de verão' });
+  assert.equal(bannerOn(b), true);
+  assert.equal(bannerOn({ banner_img: 'x/y.webp' }), false); // sem banner_on
+  assert.equal(limparCheckout({ banner_img: '../x', banner_on: true }).banner_img, undefined); // chave inválida
+  assert.equal(temVisual({ banner_img: 'banners/promo.webp' }), true);
 });
 
 test('txt e opcionalOn: padrão quando vazio, opcionais ligados por padrão', () => {

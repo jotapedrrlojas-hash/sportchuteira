@@ -219,8 +219,11 @@ test('calcular entrega: cotação pública por CEP no produto e no carrinho, igu
   const checkout = await s.request('/finalizar');
   for (const o of ok.body.opcoes) {
     assert.ok(checkout.html.includes(`value="${o.id}" data-cents="${o.centavos}"`), o.id);
-    assert.ok(checkout.html.includes(`<strong>${o.nome}</strong> — ${o.preco} · ${o.prazo}<br><small class="ship-eta">${o.previsao.texto} pagando hoje</small>`), o.linha);
+    assert.ok(checkout.html.includes(`<strong>${o.nome}</strong><small class="ship-card__meta">Entrega em ${o.prazo}</small>`), o.linha);
   }
+  // Logo dos Correios aparece só no cartão do frete expresso (SEDEX), não nos demais.
+  assert.equal((checkout.html.match(/class="carrier-logo"/g) || []).length, 1, 'logo dos Correios só no expresso');
+  assert.ok(checkout.html.includes('ship-card--correios'), 'cartão do expresso marcado com Correios');
   assert.equal(await count(), before, 'consultar CEP não cria pedido nem cobrança');
 });
 
@@ -782,6 +785,10 @@ test('card (Stripe): the session charges exactly the order total from the databa
   await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca', quantidade: '3' } });
   const form = await s.request('/finalizar');
   assert.match(form.html, /name="pagamento" value="cartao"/);
+  // Parte 3: Pix recomendado, botão com valor e "Continuar com cartão".
+  assert.match(form.html, /<strong>Pix <span class="pay-chip">Recomendado<\/span>/);
+  assert.match(form.html, /data-label-cartao="Continuar com cartão"/);
+  assert.match(form.html, /data-pay-value>R\$.447,00</);
   const done = await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(form.html), pagamento: 'cartao', total: '1' } /* total do navegador é ignorado */ });
   const orderPath = done.res.headers.get('location');
   const orderId = orderPath.split('/').pop();
@@ -1280,7 +1287,11 @@ test('Pix MP aguardando: valor, aviso do Mercado Pago e copiar antes do QR Code;
   assert.ok(at('processado pelo Mercado Pago') < at('Copiar código Pix'));
   assert.ok(at('Copiar código Pix') < at('class="pix-qr"'), 'copy button comes before the QR Code');
   assert.match(box, /Válido até/);
-  assert.match(box, /Já paguei — atualizar/);
+  assert.match(box, /Já paguei — verificar pagamento/);
+  // Revisão: situação "aguardando pagamento" e tutorial em 3 passos (confirmação só no servidor).
+  assert.match(box, /class="pix-status"[^>]*>.*aguardando o pagamento/);
+  assert.match(box, /class="pix-passos"/);
+  assert.equal((box.match(/class="pix-passo-n"/g) || []).length, 3, 'tutorial do Pix tem 3 passos');
   assert.deepEqual(await p.state(), { order_status: 'awaiting_payment', pay_status: 'pending' });
 });
 

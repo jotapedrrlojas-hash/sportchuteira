@@ -20,7 +20,7 @@ export const CAMPOS_TEXTO = {
   bloco_entrega: ['Bloco "Entrega"', 40, 'Entrega'],
   bloco_pagamento: ['Bloco "Pagamento"', 40, 'Pagamento'],
   botao_pix: ['Botão finalizar (Pix)', 40, 'Gerar Pix e finalizar'],
-  botao_cartao: ['Botão finalizar (cartão)', 40, 'Finalizar pedido'],
+  botao_cartao: ['Botão finalizar (cartão)', 40, 'Continuar com cartão'],
   // Pix e cartão
   pix_opcao_texto: ['Texto da opção Pix', 160, 'O QR Code aparece na próxima tela. O pedido é confirmado assim que o banco aprovar o pagamento.', true],
   cartao_opcao_titulo: ['Título da opção cartão', 40, 'Cartão de crédito'],
@@ -37,6 +37,12 @@ export const ESTILOS_BOTAO = [['solido', 'Sólido (padrão)'], ['contorno', 'Con
 /** Blocos/campos realmente opcionais que podem ser desligados (ligados por padrão). */
 export const OPCIONAIS = [['cupom', 'Campo de cupom'], ['lembrete', 'Lembrete de carrinho'], ['prova_social', 'Prova social (fotos de clientes)'], ['complemento', 'Campo "Complemento"']];
 export const RESUMO_POSICOES = [['lado', 'Ao lado do formulário (padrão)'], ['fim', 'No fim da página']];
+/** Formato da finalização: página única de hoje, ou compacto em 3 etapas (Dados → Entrega → Pagamento). */
+export const LAYOUTS = [['atual', 'Atual (página única)'], ['compacto', 'Compacto em 3 etapas']];
+/** Banner exclusivo do checkout (abaixo do cabeçalho, acima das etapas). Só aparece ligado e com imagem. */
+export const bannerOn = (cfg) => Boolean(cfg && cfg.banner_on && cfg.banner_img);
+/** Modo compacto em 3 etapas ligado? */
+export const compacto = (cfg) => cfg?.layout === 'compacto';
 
 /** Texto configurado ou o padrão de hoje. */
 export const txt = (cfg, k) => (cfg && typeof cfg[k] === 'string' && cfg[k]) || CAMPOS_TEXTO[k][2];
@@ -59,13 +65,18 @@ export function limparCheckout(raw) {
   if (raw.cabecalho_compacto === true) out.cabecalho_compacto = true;
   if (RESUMO_POSICOES.some(([v]) => v === raw.resumo_posicao) && raw.resumo_posicao !== 'lado') out.resumo_posicao = raw.resumo_posicao;
   if (raw.total_fixo_mobile === true) out.total_fixo_mobile = true;
+  if (LAYOUTS.some(([v]) => v === raw.layout) && raw.layout !== 'atual') out.layout = raw.layout;
+  // Banner do checkout: só guarda a imagem/alt quando há imagem válida; banner_on só quando ligado e com imagem.
+  const bimg = imageKey(raw.banner_img); if (bimg) out.banner_img = bimg;
+  if (bimg && raw.banner_on === true) out.banner_on = true;
+  const balt = str(raw.banner_alt, 120); if (bimg && balt) out.banner_alt = balt;
   for (const [k] of OPCIONAIS) if (raw[k] === false) out[k] = false;
   return out;
 }
 
 /** Tem alguma mudança visual? (decide se a folha de tema é carregada e se há bodyClass). */
 export function temVisual(cfg) {
-  return Boolean(cfg && (cfg.cor_principal || cfg.estilo_botao || cfg.cabecalho_compacto || cfg.resumo_posicao || cfg.total_fixo_mobile || cfg.logo));
+  return Boolean(cfg && (cfg.cor_principal || cfg.estilo_botao || cfg.cabecalho_compacto || cfg.resumo_posicao || cfg.total_fixo_mobile || cfg.logo || cfg.layout === 'compacto' || cfg.banner_img));
 }
 
 /** Classes aplicadas ao <body> das telas de checkout conforme a configuração visual. */
@@ -76,6 +87,7 @@ export function checkoutBodyClass(cfg, base = '') {
   if (cfg?.total_fixo_mobile) c.push('checkout-total-fixo');
   if (cfg?.estilo_botao === 'contorno') c.push('checkout-btn-contorno');
   if (cfg?.estilo_botao === 'arredondado') c.push('checkout-btn-arredondado');
+  if (cfg?.layout === 'compacto') c.push('checkout-etapas');
   return c.filter(Boolean).join(' ');
 }
 
