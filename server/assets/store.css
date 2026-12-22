@@ -699,7 +699,7 @@ a.topbar-item:hover span:last-child { text-decoration: underline; text-underline
 .continue:hover { color: var(--ink); }
 .checkout-form { display: grid; gap: 16px; }
 .checkout-form fieldset { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--white); padding: 22px; margin: 0; display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; }
-.checkout-form legend { display: flex; align-items: center; gap: 10px; float: left; grid-column: 1 / -1; width: 100%; padding: 0; margin-bottom: 4px; font: 800 1.05rem/1.2 var(--display); text-transform: uppercase; letter-spacing: .01em; }
+.checkout-form legend { display: flex; align-items: center; gap: 10px; grid-column: 1 / -1; width: 100%; padding: 0; margin: 0 0 10px; font: 800 1.05rem/1.2 var(--display); text-transform: uppercase; letter-spacing: .01em; }
 .checkout-form legend .step-n { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--blue-light); font-size: .85rem; }
 .checkout-form fieldset > label:not(.check) { grid-column: span 3; display: grid; gap: 6px; font-weight: 700; font-size: .84rem; }
 .checkout-form fieldset > label.wide { grid-column: 1 / -1; }
@@ -716,10 +716,11 @@ a.topbar-item:hover span:last-child { text-decoration: underline; text-underline
 .coupon-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; }
 .coupon-row label { display: grid; gap: 6px; font-weight: 700; font-size: .84rem; }
 .coupon-ok { color: var(--green); }
-.pay-option { display: flex; gap: 14px; align-items: center; padding: 16px; border-radius: var(--r-md); border: 1.5px solid var(--ink); background: var(--blue-soft); }
-.pay-option svg { flex: none; width: 34px; height: 34px; padding: 6px; border-radius: 8px; background: var(--white); color: #1BA48A; }
-.pay-total { display: flex; justify-content: space-between; align-items: center; margin: 4px 0 0; padding: 18px 20px; border-radius: var(--r-md); background: var(--ink); color: var(--white); }
-.pay-total strong { font: 800 1.6rem/1 var(--display); color: var(--blue-light); }
+.pay-option { display: flex; gap: 12px; align-items: center; padding: 13px 14px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--white); }
+/* Ícones de mesmo tamanho (Pix oficial e cartão): mesma caixa branca. */
+.pay-option > svg, .pay-option > .pay-ic { flex: none; width: 40px; height: 40px; padding: 7px; border-radius: 10px; background: var(--white); box-shadow: inset 0 0 0 1px var(--line); }
+.pay-option > svg { color: var(--ink); }
+.pay-option > .pay-ic--pix { object-fit: contain; }
 .checkout-form > .button { width: 100%; min-height: 58px; font-size: 1.05rem; }
 .pix-box { padding: 28px; border-radius: var(--r-lg); background: var(--white); border: 1px solid var(--line); display: grid; gap: 12px; justify-items: start; }
 .pix-box h2 { font-size: 1.5rem; text-transform: uppercase; }
@@ -953,9 +954,10 @@ body:has(.card-box) .whatsapp { display: none; }
 .checkout-form fieldset > .pay-option { grid-column: 1 / -1; }
 .pay-option p { margin: 0; }
 /* Pix ou cartão: mesma aparência da escolha de frete; a opção marcada ganha a borda escura. */
-.pay-choice .pay-option { grid-column: 1 / -1; border-color: var(--line-strong); background: none; transition: border-color .2s, background .2s; }
-.pay-choice .pay-option:has(input:checked) { border-color: var(--ink); background: var(--blue-soft); }
-.pay-choice .pay-option + .pay-option { margin-top: 10px; }
+.pay-choice .pay-option { grid-column: 1 / -1; border-color: var(--line); background: var(--white); transition: border-color .2s, background .2s, box-shadow .2s; }
+/* Opção escolhida: borda azul + fundo azul suave. */
+.pay-choice .pay-option:has(input:checked) { border-color: var(--blue); background: var(--blue-soft); box-shadow: inset 0 0 0 1px var(--blue); }
+.pay-choice .pay-option + .pay-option { margin-top: 8px; }
 /* Formulário da Stripe: .pix-box alinha os filhos ao início (justify-items: start), o que encolhia o
    iframe à largura do conteúdo. Aqui ele ocupa a largura toda, como no Checkout da Stripe. */
 .card-box { justify-items: stretch; max-width: 640px; }

@@ -743,7 +743,9 @@ test('screens: cart counter and photo, live total on checkout, CEP lookup', asyn
   const checkout = await s.request('/finalizar');
   assert.match(checkout.html, /data-subtotal="29800"/);
   assert.match(checkout.html, /data-cents="3000" data-name="Frete expresso"/);
-  assert.match(checkout.html, /Total a pagar <strong data-checkout-total>R\$\s?298,00/);
+  assert.match(checkout.html, /class="total"><dt>Total<\/dt><dd data-checkout-total>R\$\s?298,00/);
+  assert.doesNotMatch(checkout.html, /class="pay-total"/);
+  assert.match(checkout.html, /data-pay-value>R\$\s?298,00/);
   assert.doesNotMatch(checkout.html, /Total sem frete/);
   assert.match(checkout.html, /src="\/assets\/ui\.js\?v=[0-9a-f]{10}"/);
   const cep = await s.request('/cep/01001-000');
