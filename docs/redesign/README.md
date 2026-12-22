@@ -27,7 +27,7 @@ identificados como tal no texto; não existem em produção.
 1. **Rodar `db/migrations/017_vitrine_premium.sql` no SQL Editor do Supabase.** Sem ela a loja continua
    funcionando com a home padrão, sem avaliações e sem promoções agendadas (degradação segura testada).
 2. Publicar a branch (deploy da loja e do painel `admin-web`).
-3. No painel: *Loja e vitrine → Editor da página inicial* para banners (imagens 1920×900 e 900×1200);
+3. No painel: *Loja e vitrine → Editor da página inicial* para banners (imagens 1920×900 e 1080×720 no celular);
    *Marketing → Promoções e preços* para campanhas; *Avaliações de produtos* para moderação.
 
 ## Pendências e limitações

@@ -22,7 +22,7 @@ const falta = (e) => e?.status === 404 || /sc_diagnostico_pagamento|schema cache
 
 export async function diagnosticoPagamento(alvo, { request, role, inicio }) {
   const rpc = (acao, dados) => request('/rest/v1/rpc/sc_diagnostico_pagamento', { acao, dados });
-  const topo = '<h3>Pedidos: do checkout ao pagamento</h3>';
+  const topo = '<span class="sc-funnel__eyebrow">02 / Pagamentos</span><h3>Do pedido ao pagamento</h3>';
   alvo.innerHTML = `<section class="panel">${topo}${skeleton('linhas', { linhas: 3 })}</section>`;
   let d;
   try { d = await rpc('resumo', { inicio }); } catch (e) {
@@ -36,14 +36,14 @@ export async function diagnosticoPagamento(alvo, { request, role, inicio }) {
   const etapas = etapasPedidos(d), maior = Math.max(1, ...etapas.map((e) => e.quantidade));
   const podeAbrir = PESSOAIS.includes(role);
   const situacoes = [...SITUACOES, ...EXTRAS.filter(([k]) => d.situacoes[k])];
-  const cartao = ([k, titulo, dica]) => {
+  const cartao = ([k, titulo, dica, tom]) => {
     const n = d.situacoes[k], abre = podeAbrir && n > 0;
-    return `<${abre ? `button type="button" data-situacao="${k}" aria-expanded="false" aria-controls="lista-diagnostico"` : 'article'} class="kpi${abre ? ' kpi--link' : ''}"><span class="kpi-top">${esc(titulo)}</span><strong>${num(n)}</strong><small>${esc(dica)}</small></${abre ? 'button' : 'article'}>`;
+    return `<${abre ? `button type="button" data-situacao="${k}" aria-expanded="false" aria-controls="lista-diagnostico"` : 'article'} data-tom="${tom}" class="kpi${abre ? ' kpi--link' : ''}"><span class="kpi-top">${esc(titulo)}</span><strong>${num(n)}</strong><small>${esc(dica)}</small></${abre ? 'button' : 'article'}>`;
   };
   alvo.innerHTML = `<section class="panel">${topo}` +
-    '<p>Pedidos da loja <b>criados</b> no período (horário de Brasília). Quem criou ontem e pagou hoje conta na turma de ontem. "Iniciate checkout" = pedido com ao menos um Pix gerado ou pagamento com cartão aberto.</p>' +
-    `<ol class="funil">${etapas.map((e, i) => `<li><span>${esc(e.etapa)}</span><span class="barra"><i data-w="${Math.round((e.quantidade * 100) / maior)}"></i></span><b>${num(e.quantidade)}</b><small>${i ? esc(pct(e.taxa)) + ' da etapa anterior' : ''}</small></li>`).join('')}</ol>` +
-    `<h3 class="mt-3">Por que não foram pagos</h3><div class="kpis kpis--compacto">${situacoes.map(cartao).join('')}</div>` +
+    '<p>Acompanha os pedidos pela data em que foram criados, no horário de Brasília.</p>' +
+    `<ol class="funil">${etapas.map((e, i) => `<li><span class="sc-pay-step">0${i+1}</span><span class="sc-pay-label">${esc(i === 1 ? "Com tentativa de pagamento" : e.etapa)}</span><span class="barra"><i data-w="${Math.round((e.quantidade * 100) / maior)}"></i></span><b>${num(e.quantidade)}</b><small>${i ? esc(pct(e.taxa)) + ' da etapa anterior' : ''}</small></li>`).join('')}</ol>` +
+    `<h3 class="mt-3 sc-status-title">Situações de pagamento</h3><div class="kpis kpis--compacto">${situacoes.map(cartao).join('')}</div>` +
     '<p><small>Vale a tentativa mais recente; pagamento aprovado sempre ganha. Recusas de cartão na hora só são gravadas desde esta versão da loja: as mais antigas aparecem em "Não identificado".' +
     (d.manuais ? ` ${num(d.manuais)} pedido(s) registrado(s) à mão pela equipe ficaram de fora.` : '') +
     (podeAbrir ? '' : ' A lista de pedidos é só para perfis que veem dados de clientes.') + '</small></p>' +

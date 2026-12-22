@@ -86,6 +86,7 @@ export async function notificacoes(box, ctx) {
   if (!ctx.ativo()) return;
 
   const pronto = estado.configurado && estado.migracao;
+  const dono = estado.perfil === 'superadmin'; // a equipe só ativa e ajusta os próprios aparelhos
   const marcados = new Set(meu?.tipos ?? estado.tipos.map((t) => t.id));
   const recebeResumo = estado.tipos.some((t) => t.id === 'resumo');
   const avisos = [];
@@ -97,7 +98,8 @@ export async function notificacoes(box, ctx) {
   else if (!instalado() && /Android/.test(navigator.userAgent)) avisos.push(['info', 'Dica: instale o painel como app (menu ⋮ do navegador → <b>Instalar app</b> ou <b>Adicionar à tela inicial</b>) para abrir direto pelo ícone.']);
   if (permissao === 'denied') avisos.push(['danger', 'As notificações foram <b>bloqueadas</b> neste navegador. Libere em Configurações do site (ícone de cadeado ao lado do endereço → Notificações → Permitir) e volte aqui.']);
 
-  box.innerHTML = cabecalho('Notificações no celular', 'Receba no celular, em tempo real, cada venda, pagamento gerado e lead, além de resumos do dia às 9h, 15h e 21h.') +
+  box.innerHTML = cabecalho('Notificações no celular', dono ? 'Receba no celular, em tempo real, cada venda, pagamento gerado e lead, além de resumos do dia às 9h, 15h e 21h.'
+    : 'Ative neste aparelho e escolha os avisos que quer receber.') +
     avisos.map(([tom, t]) => `<div class="notice notice--${tom}">${icon(tom === 'info' ? 'info' : 'alert', 18)}<div>${t}</div></div>`).join('') +
     (pronto ? `<div class="grid-2"><section class="card"><div class="card-head"><h3>${icon('bell', 18)} Este aparelho</h3>${meu ? badge('Ativo', 'success') : badge('Desativado', 'neutral')}</div><div class="card-body">` +
       `<p class="muted"><small>${esc(nomeAparelho())}</small></p>` +
@@ -110,19 +112,20 @@ export async function notificacoes(box, ctx) {
       (meu && recebeResumo ? `<hr><div class="row"><select class="select" data-turno aria-label="Qual resumo">${TURNOS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select><button type="button" class="btn btn--secondary" data-resumo>${icon('chart', 16)} Receber o resumo agora</button></div>` +
         '<p class="muted"><small>Os resumos automáticos chegam às 9h (como foi ontem e a meta de hoje), 15h (parcial) e 21h (fechamento), horário de Brasília.</small></p>' : '') +
       '</div></section>' +
-      `<section class="card"><div class="card-head"><h3>${icon('monitor', 18)} Aparelhos que recebem</h3></div><div class="card-body">` +
+      `<section class="card"><div class="card-head"><h3>${icon('monitor', 18)} ${dono ? 'Aparelhos que recebem' : 'Seus aparelhos'}</h3></div><div class="card-body">` +
       (estado.aparelhos.length ? '<ul class="list-plain">' + estado.aparelhos.map((a) => `<li class="row" data-id="${esc(a.id)}"><span><b>${esc(a.aparelho || 'Aparelho')}</b>${sub && a.endpoint === sub.endpoint ? ' ' + badge('este', 'info') : ''}<br>` +
         `<small class="muted">${a.dono ? esc(a.dono) + ' · ' : ''}${a.tipos.length} tipo(s) · ativado em ${esc(dataHora(a.criado))}${a.ultimoEnvio ? ' · último aviso ' + esc(dataHora(a.ultimoEnvio)) : ''}${a.falhas ? ` · ${a.falhas} falha(s) seguidas` : ''}</small></span>` +
         `<button type="button" class="btn btn--ghost btn--sm" data-remover="${esc(a.id)}" aria-label="Remover ${esc(a.aparelho || 'aparelho')}">${icon('trash', 15)}</button></li>`).join('') + '</ul>'
         : '<p class="muted">Nenhum aparelho ativado ainda. Abra este painel no celular e toque em "Ativar notificações".</p>') +
-      '<p class="muted"><small>Só você, superadministrador, vê esta aba. Os avisos chegam mesmo com o painel fechado.</small></p></div></section></div>' +
-      cartaoDisparar(estado, ctx.loja) + cartaoSom(estado.pushover) + cartoesTextos(estado, TURNOS) +
+      `<p class="muted"><small>${dono ? 'A equipe também ativa os próprios aparelhos nesta aba, mas só você, superadministrador, edita os avisos. ' : ''}Os avisos chegam mesmo com o painel fechado.</small></p></div></section></div>` +
+      (dono ? cartaoDisparar(estado, ctx.loja) : '') + (estado.tipos.some((t) => t.id === 'venda') ? cartaoSom(estado.pushover) : '') +
+      (dono ? cartoesTextos(estado, TURNOS) +
       `<section class="card"><div class="card-head"><h3>${icon('history', 18)} Últimas notificações</h3></div><div class="card-body">` +
       (estado.historico.length ? '<ul class="list-plain notif-hist">' + estado.historico.map((h) => `<li><b>${esc(h.titulo)}</b> <small class="muted">${esc(dataHora(h.criado))} · ${h.enviados} aparelho(s)${h.falhas ? ` · ${h.falhas} falha(s)` : ''}</small>` +
         `<p class="notif-corpo">${esc(h.corpo)}</p>${h.url ? `<a href="${esc(h.url)}" class="btn btn--ghost btn--sm">Abrir ${icon('chevron', 14)}</a>` : ''}</li>`).join('') + '</ul>'
-        : '<p class="muted">Nenhuma notificação enviada ainda.</p>') + '</div></section>' : '');
+        : '<p class="muted">Nenhuma notificação enviada ainda.</p>') + '</div></section>' : '') : '');
   if (!pronto) return;
-  ligarTextos(box, ctx, estado, meu);
+  if (dono) ligarTextos(box, ctx, estado, meu);
   box.querySelector('[data-som]')?.addEventListener('change', (e) => ligarSom(e.target.checked));
   box.querySelector('[data-ouvir]')?.addEventListener('click', async () => {
     if (await ouvirVenda()) toast('Som tocado. Se não ouviu, aumente o volume do iPhone e confira se não está em um fone.', 'success');

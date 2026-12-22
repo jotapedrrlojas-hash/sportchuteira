@@ -63,11 +63,14 @@ const slugify = (value) => String(value ?? '').toLowerCase().replaceAll(' ', '-'
 const freeShipping = shippingOptions.find((o) => o.cents === 0);
 const priceRanges = [['', '100', 'Até R$ 100'], ['100', '150', 'R$ 100 a R$ 150'], ['150', '200', 'R$ 150 a R$ 200'], ['200', '', 'Acima de R$ 200']];
 
-/** Imagem de banner enviada pelo painel (pasta banners/ do bucket), com versões desktop e mobile. */
+/**
+ * Imagem de banner enviada pelo painel (pasta banners/ do bucket): desktop e celular (image_phone, 1080×720).
+ * As artes em pé do formato antigo (image_mobile, 900×1200) não são usadas: cortadas para 3:2 perderiam o texto.
+ */
 function bannerPicture(b, base, eager) {
   if (!base || !b.image_desktop) return '';
   const srcset = (key) => [720, 1000].map((w) => `${imagePath(key, w)} ${w}w`).join(', ');
-  return `<picture class="hero-photo">${b.image_mobile ? `<source media="(max-width: 699px)" srcset="${esc(srcset(b.image_mobile))}" sizes="100vw">` : ''}` +
+  return `<picture class="hero-photo">${b.image_phone ? `<source media="(max-width: 699px)" srcset="${esc(srcset(b.image_phone))}" sizes="100vw">` : ''}` +
     `<img src="${esc(imagePath(b.image_desktop, 1000))}" srcset="${esc(srcset(b.image_desktop))}" sizes="100vw" alt="" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async"></picture>`;
 }
 
@@ -77,6 +80,8 @@ function hero(banners, products, base) {
   const active = banners.filter((b) => b.active && isLive(b));
   // Nenhum banner ativo (desligados no painel): a página inicial começa direto nas seções.
   if (!active.length) return '';
+  // Celular: 3:2. Se todos os banners são artes prontas ainda sem versão de celular, usa a proporção do desktop (sem faixas).
+  const wide = active.every((b) => base && b.image_desktop && b.text_visible === false && !b.image_phone);
   const slides = active.map((b, i) => {
     const product = products.find((p) => p.slug === b.product_slug) ?? products[i % Math.max(products.length, 1)];
     const photo = bannerPicture(b, base, i === 0);
@@ -84,7 +89,7 @@ function hero(banners, products, base) {
     const imageOnly = Boolean(photo) && b.text_visible === false;
     const words = b.title.split(' ');
     const title = words.length > 2 ? words.slice(0, -2).map(esc).join(' ') + ' <span>' + words.slice(-2).map(esc).join(' ') + '</span>' : '<span>' + esc(b.title) + '</span>';
-    return `<article class="hero-slide${photo ? ' has-photo' : ''}${imageOnly ? ' is-image-only' : ''}" id="banner-${i + 1}" aria-roledescription="slide" aria-label="${i + 1} de ${active.length || 1}">` +
+    return `<article class="hero-slide${photo ? ' has-photo' : ''}${imageOnly ? ' is-image-only' : ''}${b.image_phone ? ' has-phone' : ''}" id="banner-${i + 1}" aria-roledescription="slide" aria-label="${i + 1} de ${active.length || 1}">` +
       photo +
       (imageOnly ? `<a class="hero-link" href="${esc(b.cta1.href)}" aria-label="${esc(b.cta1.label || b.title)}"></a>` : '<div class="hero-bg" aria-hidden="true"><span class="hero-lines"></span><span class="hero-glow"></span></div>') +
       `<div class="wrap hero-inner"><div class="hero-copy${imageOnly ? ' visually-hidden' : ''}">${b.eyebrow ? `<p class="kicker">${esc(b.eyebrow)}</p>` : ''}` +
@@ -100,7 +105,7 @@ function hero(banners, products, base) {
         `<span class="hero-tag"><small>${esc([product.category_name, product.brand_name].filter(Boolean).join(' · '))}</small><b>${esc(product.product_name)}</b><em>${esc(brl(product.price))}</em></span></a>` : '') +
       '</div></article>';
   });
-  return `<section class="hero" aria-label="Destaques" data-hero><div class="hero-track" data-hero-track>${slides.join('')}</div>` +
+  return `<section class="hero${wide ? ' hero--wide' : ''}" aria-label="Destaques" data-hero><div class="hero-track" data-hero-track>${slides.join('')}</div>` +
     (slides.length > 1 ? `<div class="hero-dots" role="tablist" aria-label="Escolher banner">${slides.map((_, i) => `<a href="#banner-${i + 1}" role="tab" aria-label="Banner ${i + 1}"${i === 0 ? ' aria-selected="true"' : ''} data-hero-dot="${i}"></a>`).join('')}</div>` : '') +
     '</section>';
 }
@@ -146,6 +151,31 @@ function countdownBlock(cd, variant = 'band') {
     (cd.href && variant !== 'inline' ? `<span class="cd-cta">Aproveitar ${icon('arrow', 16)}</span>` : '');
   const tag = cd.href && variant !== 'inline' ? 'a' : 'div';
   return `<${tag} class="countdown countdown--${variant}" data-ends="${esc(ends.toISOString())}"${tag === 'a' ? ` href="${esc(cd.href)}"` : ''}><span class="wrap countdown-inner">${inner}</span></${tag}>`;
+}
+
+/**
+ * Oferta com cronômetro: banner, texto e contagem regressiva (painel → Oferta com cronômetro).
+ * A data de término é real: no fim, o servidor deixa de mostrar e o ui.js esconde a seção em quem está com a página aberta.
+ * Sem JavaScript aparece "Termina em <data>" no lugar dos números.
+ */
+function flashOffer(o, base) {
+  if (!o?.active || !isLive(o)) return '';
+  const key = o.image_key || o.image_mobile;
+  const size = (width, height) => (width && height ? ` width="${width}" height="${height}"` : '');
+  const srcset = (k) => [480, 720, 1000].map((w) => `${imagePath(k, w)} ${w}w`).join(', ');
+  const sizes = '(min-width: 1360px) 1320px, calc(100vw - 40px)';
+  const picture = key && base ? `<picture>${o.image_key && o.image_mobile ? `<source media="(max-width: 699px)" srcset="${esc(srcset(o.image_mobile))}" sizes="${sizes}"${size(o.mobile_w, o.mobile_h)}>` : ''}` +
+    `<img src="${esc(imagePath(key, 1000))}" srcset="${esc(srcset(key))}" sizes="${sizes}" alt="${esc(o.title || 'Ofertas por tempo limitado')}"${o.image_key ? size(o.image_w, o.image_h) : size(o.mobile_w, o.mobile_h)} decoding="async"></picture>` : '';
+  if (!picture && !o.title) return '';
+  const ends = o.ends_at ? new Date(o.ends_at) : null;
+  const unit = (id, label) => `<span class="flash-unit"${id === 'd' ? ' data-flash-days hidden' : ''}><b data-flash="${id}">00</b><small>${label}</small></span>`;
+  return `<section class="wrap flash-offer" aria-label="Oferta por tempo limitado"${ends ? ` data-ends="${esc(ends.toISOString())}"` : ''}>` +
+    (picture ? `<a class="flash-banner" href="${esc(o.href)}">${picture}</a>` : '') +
+    (o.title || o.text || ends || o.label ? '<div class="flash-copy">' +
+      (o.title ? `<h2>${esc(o.title)}</h2>` : '') + (o.text ? `<p>${esc(o.text)}</p>` : '') +
+      (ends ? `<p class="flash-until" data-flash-until>Termina em ${esc(ends.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}</p>` +
+        `<div class="flash-timer" data-flash-timer aria-hidden="true" hidden>${unit('d', 'Dias')}${unit('h', 'Horas')}${unit('m', 'Min')}${unit('s', 'Seg')}</div>` : '') +
+      (o.label ? `<a class="button button--primary" href="${esc(o.href)}">${esc(o.label)} ${icon('arrow')}</a>` : '') + '</div>' : '') + '</section>';
 }
 
 const shelf = ({ id, kicker, title, lede = '', href, linkText = 'Ver todas', products, base, ratings = {}, promos = {}, tags = {}, className = '' }) => products.length
@@ -279,6 +309,7 @@ function home({ settings, recent, bestSellers, offers, featured, heroPool = [], 
   const copy = (id) => settings.sections.find((s) => s.id === id) ?? {};
   const txt = (id, d) => ({ kicker: copy(id).kicker || d.kicker, title: copy(id).title || d.title, lede: copy(id).text || '' });
   const blocks = {
+    'oferta-tempo': () => flashOffer(settings.flash_offer, base),
     beneficios: () => benefitsBar(),
     categorias: () => `<section class="wrap section cats-section" aria-labelledby="cats-title"><div class="sec-head"><div><p class="kicker">${esc(copy('categorias').kicker || 'Compre por modalidade')}</p>` +
       `<h2 id="cats-title" class="display">${copy('categorias').title ? displayTitle(copy('categorias').title) : 'ESCOLHA <span>SEU CAMPO.</span>'}</h2>${copy('categorias').text ? `<p class="sec-lede">${esc(copy('categorias').text)}</p>` : ''}</div><a class="link-arrow" href="/guia">Qual é o meu piso? ` + icon('arrow', 18) + '</a></div>' +
@@ -382,7 +413,7 @@ function catalogView(f, menu, collection) {
   return { dept, deptKey, footwear, title, tabs, lede, story, seoTitle, deptName };
 }
 
-function catalog(f, data, meta, base, ui = {}, { ratings = {}, promos = {}, tags = {}, topbar = null, collection = null } = {}) {
+function catalog(f, data, meta, base, ui = {}, { ratings = {}, promos = {}, tags = {}, topbar = null, collection = null, flash = null } = {}) {
   const view = catalogView(f, ui.menu, collection);
   const totalPages = Math.min(maxPage, Math.ceil(data.total / pageSize));
   const invalidRange = f.min !== null && f.max !== null && f.min > f.max;
@@ -425,6 +456,8 @@ function catalog(f, data, meta, base, ui = {}, { ratings = {}, promos = {}, tags
       (view.tabs.length > 1 ? '<nav class="catalog-tabs" aria-label="Categorias">' +
         view.tabs.map(([slug, name]) => `<a href="${esc(pageHref({ ...f, category: slug }, 1))}"${f.category === slug ? ' aria-current="page"' : ''}>${esc(name)}</a>`).join('') + '</nav>' : '') +
       '</div></section>' +
+      // Página de ofertas (/catalogo?promocao=1): a mesma oferta com cronômetro da home, se marcada no painel.
+      (f.sale && !f.q && f.page === 1 && flash?.in_offers ? flashOffer(flash, base) : '') +
       '<section class="wrap catalog-wrap"><div class="catalog-layout">' +
       `<details class="filter-panel" open data-collapse-mobile data-active-filters="${activeCount ? 1 : 0}"><summary class="button button--ghost filter-toggle">${icon('filter', 18)} Filtrar${activeCount ? ` <b class="count">${activeCount}</b>` : ''}</summary>` + filtersForm(f, meta, view) + '</details>' +
       '<div class="catalog-results">' +
@@ -1155,7 +1188,7 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
     if (!f.department && !f.category && !f.q && !f.brand && !f.sale && !f.model
       && menuNow?.ready && menuNow.departments.length > 1 && menuNow.departments.some((d) => d.key === 'chuteiras')) f.department = 'chuteiras';
     const [data, meta, settings] = await Promise.all([repo.list(f), repo.facets(f.department), homeSettings()]);
-    send(r, catalog(f, data, meta, base, uiNow(), { ...(await extras(data.products)), topbar: settings.topbar }));
+    send(r, catalog(f, data, meta, base, uiNow(), { ...(await extras(data.products)), topbar: settings.topbar, flash: settings.flash_offer }));
   });
   // Coleções: Premium e Pronta entrega (produtos escolhidos no painel) e as calculadas com dados reais.
   router.get('/colecao/:slug', async (q, r) => {

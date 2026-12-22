@@ -31,6 +31,7 @@ export const isLive = (b, now = Date.now()) => (!b.starts_at || Date.parse(b.sta
  * O painel pode reordenar; seções novas entram no fim da ordem já publicada.
  */
 export const HOME_SECTIONS = [
+  ['oferta-tempo', 'Oferta com cronômetro (banner, texto e contagem)'],
   ['beneficios', 'Barra de benefícios'],
   ['categorias', 'Compre por modalidade (categorias)'],
   ['destaques', 'Chuteiras em destaque'],
@@ -81,6 +82,7 @@ export const defaultHome = () => ({
   sections: HOME_SECTIONS.map(([id]) => ({ id, active: true })),
   featured: [],
   promo_banners: [],
+  flash_offer: null,
   perks: defaultPerks(),
   brands: [],
   size_charts: defaultSizeCharts(),
@@ -150,6 +152,7 @@ export function normalizeHome(raw) {
     cta2: link(b?.cta2, '/guia'),
     image_desktop: imageKey(b?.image_desktop),
     image_mobile: imageKey(b?.image_mobile),
+    image_phone: imageKey(b?.image_phone),
     product_slug: SLUG.test(str(b?.product_slug, 100)) ? str(b.product_slug, 100) : '',
   })).filter((b) => b.title) : d.banners;
   const known = new Set([...categoryGuide, ...shortcutGuide].map(([s]) => s));
@@ -179,11 +182,28 @@ export function normalizeHome(raw) {
     whats_channel: canalSalvo(raw.whats_channel),
     brands: Array.isArray(raw.brands) ? raw.brands.slice(0, 40).map((b) => ({ key: brandKey(str(b?.key, 80)), name: str(b?.name, 60), image_key: imageKey(b?.image_key) }))
       .filter((b) => b.key && b.image_key) : [],
+    flash_offer: normalizeFlashOffer(raw.flash_offer),
     promo_banners: Array.isArray(raw.promo_banners) ? raw.promo_banners.slice(0, 3).map((p) => ({
       active: bool(p?.active), name: str(p?.name, 60), starts_at: when(p?.starts_at), ends_at: when(p?.ends_at), title: str(p?.title, 60), text: str(p?.text, 140),
       label: str(p?.label, 32) || 'Ver produtos', href: safeHref(p?.href), image_key: imageKey(p?.image_key),
     })).filter((p) => p.title) : [],
   };
+}
+
+/**
+ * Oferta com cronômetro (painel → Aparência da loja): banner, texto e contagem até uma data real de término.
+ * Sem imagem e sem título não há o que mostrar (null). As medidas da arte reservam o espaço dela na página.
+ */
+export function normalizeFlashOffer(o) {
+  if (!o || typeof o !== 'object') return null;
+  const px = (v) => { const n = Math.round(Number(v)); return n >= 1 && n <= 10000 ? n : 0; };
+  const offer = {
+    active: bool(o.active, false), title: str(o.title, 60), text: str(o.text, 160), label: str(o.label, 32), href: safeHref(o.href, '/catalogo?promocao=1'),
+    ends_at: when(o.ends_at), in_offers: bool(o.in_offers),
+    image_key: imageKey(o.image_key), image_w: px(o.image_w), image_h: px(o.image_h),
+    image_mobile: imageKey(o.image_mobile), mobile_w: px(o.mobile_w), mobile_h: px(o.mobile_h),
+  };
+  return offer.title || offer.image_key || offer.image_mobile ? offer : null;
 }
 
 /** Textos opcionais de cada seção da home (vazio = texto padrão da loja). */

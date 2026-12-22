@@ -1264,6 +1264,44 @@ body:has(.card-box) .whatsapp { display: none; }
   .fav-count { left: auto; right: 0; top: 2px; }
 }
 
+/* Banner principal no celular: baixo e em paisagem (3:2, arte 1080×720), para as ofertas aparecerem logo na primeira tela. */
+@media (max-width: 699px) {
+  .hero-slide, .hero-slide.has-photo { aspect-ratio: 3 / 2; min-height: 0; align-items: center; }
+  .hero--wide .hero-slide { aspect-ratio: 32 / 15; }
+  /* Arte pronta sem versão de celular: a de desktop aparece inteira. */
+  .hero-slide.is-image-only:not(.has-phone) .hero-photo img { object-fit: contain; }
+  .hero-inner { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 12px; padding-block: 14px 26px; }
+  .hero-slide.has-photo .hero-copy { max-width: 66%; }
+  .hero-slide.has-photo .hero-bg { background: linear-gradient(90deg, rgb(10 11 13 / 88%) 0%, rgb(10 11 13 / 55%) 50%, rgb(10 11 13 / 10%) 100%); }
+  .hero .kicker { margin-bottom: 8px; font-size: 10px; letter-spacing: .1em; }
+  .hero-title { font-size: clamp(1.3rem, 6.4vw, 2.3rem); line-height: .96; letter-spacing: -.03em; margin-bottom: 14px; }
+  .hero-lede, .hero-word, .hero-tag, .hero-actions .button + .button { display: none; }
+  .hero-actions .button { flex: 0 1 auto; min-height: 44px; padding: 10px 16px; font-size: .88rem; }
+  .hero-stage { order: 0; margin: 0; }
+  .hero-disc { width: 100%; box-shadow: 0 20px 40px -16px rgb(0 0 0 / 70%); }
+  .hero-dots { bottom: 10px; }
+  .hero--wide .hero-dots { bottom: 5px; }
+}
+
+/* Oferta com cronômetro (home e página de ofertas): banner, texto e contagem. */
+.flash-offer { padding-block: 24px 28px; }
+.flash-offer[hidden] { display: none; }
+.flash-banner { display: block; border-radius: var(--r-lg); overflow: hidden; }
+.flash-banner img { display: block; width: 100%; height: auto; transition: transform .5s var(--ease); }
+.flash-banner:hover img { transform: scale(1.015); }
+.flash-copy { display: grid; justify-items: center; gap: 14px; padding-block: 28px 12px; text-align: center; }
+.flash-copy h2 { font-size: clamp(1.15rem, 2.4vw, 1.7rem); font-weight: 800; text-transform: uppercase; letter-spacing: .02em; text-wrap: balance; }
+.flash-copy p { margin: 0; max-width: 56ch; color: var(--ink-soft); }
+.flash-copy .flash-until { min-height: 74px; display: grid; place-items: center; font-weight: 700; color: var(--ink); }
+.flash-timer { display: flex; justify-content: center; gap: 30px; }
+.flash-timer[hidden], .flash-unit[hidden] { display: none; }
+.flash-unit { position: relative; display: grid; justify-items: center; gap: 8px; min-width: 62px; }
+.flash-unit b { font: 800 clamp(2.6rem, 6vw, 3.4rem)/1 var(--display); font-variant-numeric: tabular-nums; letter-spacing: -.02em; color: var(--blue); }
+.flash-unit small { font: 700 .72rem/1 var(--font); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-soft); }
+.flash-unit:not(:last-child)::after { content: ":"; position: absolute; right: -20px; top: 0; font: 800 clamp(2.2rem, 5vw, 2.8rem)/1 var(--display); color: var(--blue); }
+@media (max-width: 420px) { .flash-timer { gap: 22px; } .flash-unit { min-width: 54px; } .flash-unit b { font-size: 2.4rem; } .flash-unit:not(:last-child)::after { right: -15px; } }
+@media (prefers-reduced-motion: reduce) { .flash-banner img { transition: none; } .flash-banner:hover img { transform: none; } }
+
 /* Contador de campanha (home, produto e faixa do topo). */
 .countdown { display: block; text-decoration: none; color: var(--white); background: linear-gradient(90deg, var(--navy) 0%, #0B2D6B 60%, var(--blue) 140%); }
 .countdown-inner { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px 26px; padding-block: 14px; }

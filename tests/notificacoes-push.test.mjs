@@ -106,7 +106,7 @@ const call = async (path, { token = 'tok-a', body, headers = {} } = {}) => {
   return { status: r.status, json: await r.json().catch(() => null), headers: r.headers };
 };
 
-test('permissions: session required and only the superadmin gets in; each profile still receives only its types', async () => {
+test('permissions: session required; the team activates its own devices, only the superadmin edits; each profile receives only its types', async () => {
   assert.equal((await call('/estado', { token: null })).status, 401);
   assert.equal((await call('/estado', { token: 'tok-falso' })).status, 401);
   assert.equal((await call('/estado', { token: 'tok-off' })).status, 403);
@@ -119,8 +119,11 @@ test('permissions: session required and only the superadmin gets in; each profil
   assert.equal(e.chavePublica, chaves.publicKey);
   assert.deepEqual(e.tipos.map((t) => t.id), Object.keys(TIPOS));
   for (const token of ['tok-b', 'tok-mkt']) {
-    assert.equal((await call('/estado', { token })).status, 403);
-    for (const rota of ['/inscrever', '/preferencias', '/remover', '/teste', '/disparar', '/config', '/previa-resumo', '/icone']) assert.equal((await call(rota, { token, body: {} })).status, 403, token + rota);
+    const eq = (await call('/estado', { token })).json;
+    assert.deepEqual(eq.tipos.map((t) => t.id), tiposDoPerfil(eq.perfil));
+    assert.deepEqual([eq.textos, eq.pushover, eq.resumo, eq.historico], [undefined, undefined, undefined, []], 'nothing from the editing part');
+    assert.equal((await call('/teste', { token, body: { modelo: { tipo: 'venda', titulo: 'x' } } })).status, 403);
+    for (const rota of ['/disparar', '/config', '/previa-resumo', '/icone']) assert.equal((await call(rota, { token, body: {} })).status, 403, token + rota);
   }
   assert.deepEqual(tiposDoPerfil('marketing'), ['lead', 'avaliacao', 'trafego']);
   assert.deepEqual(tiposDoPerfil('estoque'), []);
@@ -135,7 +138,16 @@ test('subscribe: validates the subscription, stores per admin, keeps one row per
   assert.equal(r.json.aparelho, 'Android · Chrome b');
   assert.equal((await call('/inscrever', { body: { inscricao: aparelhos.a.json } })).status, 200, 'same device again = update');
   assert.deepEqual((await call('/inscrever', { body: { inscricao: aparelhos.a.json, tipos: ['venda', 'inventado'] } })).json.tipos, ['venda']);
-  // Aparelhos que a equipe ativou antes de a aba ficar só para o superadmin.
+  // A equipe ativa o próprio aparelho: recebe só os tipos do perfil, vê só os próprios e não remove os dos outros.
+  const eq = { token: 'tok-mkt' };
+  assert.deepEqual((await call('/inscrever', { ...eq, body: { inscricao: aparelhos.mkt.json, tipos: ['venda', 'lead'] } })).json.tipos, ['lead']);
+  assert.equal((await call('/teste', { ...eq, body: { endpoint: aparelhos.mkt.json.endpoint } })).json.enviados, 1);
+  assert.equal((await call('/teste', { ...eq, body: { resumo: 'noite' } })).status, 403, 'marketing gets no revenue summary');
+  assert.deepEqual((await call('/estado', eq)).json.aparelhos.map((a) => a.endpoint), [aparelhos.mkt.json.endpoint]);
+  const doDono = (await call('/estado')).json.aparelhos.find((a) => !a.dono);
+  assert.equal((await call('/remover', { ...eq, body: { id: doDono.id } })).json.removidos, 0);
+  assert.equal((await call('/remover', { ...eq, body: { endpoint: aparelhos.mkt.json.endpoint } })).json.removidos, 1);
+  await db.query("DELETE FROM sports.admin_audit WHERE action = 'notificacoes.ativar' AND actor_id = $1", [ids.mkt]);
   for (const [quem, tipos] of [['b', '{venda,resumo}'], ['mkt', '{venda,lead}'], ['off', '{venda,pagamento,lead}']]) {
     await db.query('INSERT INTO sports.push_inscricoes (admin_id, endpoint, p256dh, auth, tipos) VALUES ($1, $2, $3, $4, $5)',
       [ids[quem], aparelhos[quem].json.endpoint, aparelhos[quem].json.keys.p256dh, aparelhos[quem].json.keys.auth, tipos]);
