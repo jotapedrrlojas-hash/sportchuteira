@@ -1945,16 +1945,19 @@ body:has(.card-box) .whatsapp { display: none; }
 .checkout-form .endereco-detalhe > label.wide { grid-column: 1 / -1; }
 .ship-list { grid-column: 1 / -1; display: grid; gap: 10px; }
 .ship-empty { margin: 0; padding: 14px 16px; border-radius: var(--r-md); border: 1.5px dashed var(--line-strong); background: var(--blue-soft); color: var(--ink-soft); font-size: .88rem; font-weight: 600; }
-.ship-card { position: relative; }
-.ship-card .ship-card__body { flex: 1; display: grid; gap: 4px; }
-.ship-card__head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.ship-card__head strong { font-size: 1rem; }
-.ship-card__price { color: var(--blue); font-weight: 800; white-space: nowrap; }
-.ship-card__meta { color: var(--ink); font-weight: 700; }
-.ship-card__total { color: var(--ink-soft); }
-.ship-card__carrier { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
-.ship-card--correios:has(input:checked) .ship-card__carrier { border-top-color: var(--line-strong); }
-.ship-card__carrier .carrier-logo { width: 64px; display: block; }
+/* Cartão de frete no modelo do print: selo redondo à esquerda, nome + prazo no meio, preço à direita. */
+.shipping-choice .ship-card { align-items: center; gap: 14px; padding: 14px 16px; }
+.ship-card > input[name="frete"] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; margin: 0; }
+.ship-card__logo { flex: none; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: var(--white); border: 1.5px solid var(--line-strong); overflow: hidden; }
+.ship-card__logo--correios .carrier-logo { width: 34px; height: auto; }
+.ship-card__logo--full { border-color: var(--green); color: var(--green); }
+.ship-card__logo--full svg { width: 24px; height: 24px; }
+.ship-card__body { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.ship-card__body strong { font-size: 1rem; }
+.ship-card__meta { color: var(--ink-soft); font-weight: 600; }
+.ship-card__price { color: var(--ink); font-weight: 800; white-space: nowrap; font-size: 1.05rem; }
+.ship-card__price--free { color: var(--green); }
+.ship-card:has(input:checked) .ship-card__logo { border-color: var(--blue); }
 @media (max-width: 899px) {
   .checkout-form .endereco-detalhe { grid-template-columns: repeat(2, 1fr); }
   .checkout-form .endereco-detalhe > label { grid-column: 1 / -1; }

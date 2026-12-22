@@ -745,17 +745,20 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       `<label>Estado<select name="uf" required><option value="">Escolha</option>${UFS.map((u) => `<option${buyer.uf === u ? ' selected' : ''}>${u}</option>`).join('')}</select></label>` +
       '</div></fieldset>';
     // Frete em cartões empilhados; só o SEDEX (expresso) leva o logo dos Correios. O JS esconde o bloco até o CEP ser confirmado.
+    // Cartão de frete no modelo do print: selo redondo à esquerda (Correios só no expresso), nome + prazo no meio, preço à direita.
     const freteCard = (o) => {
       const correios = FRETE_CORREIOS.has(o.id);
       const checked = (buyer.frete ?? shipping[0].id) === o.id;
+      const gratis = o.cents === 0;
+      const selo = correios
+        ? `<span class="ship-card__logo ship-card__logo--correios">${correiosMark}</span>`
+        : `<span class="ship-card__logo ship-card__logo--full">${icon('truck', 22)}</span>`;
       return `<label class="check ship-card${correios ? ' ship-card--correios' : ''}">` +
         `<input type="radio" name="frete" value="${esc(o.id)}" data-cents="${o.cents}" data-name="${esc(o.name)}"${checked ? ' checked' : ''} required>` +
-        '<span class="ship-card__body">' +
-          `<span class="ship-card__head"><strong>${esc(o.name)}</strong><b class="ship-card__price">${esc(price(o.cents))}</b></span>` +
-          `<small class="ship-card__meta">${esc(o.prazo)} · ${esc(deliveryWindow(o, now()).texto)} pagando hoje</small>` +
-          `<small class="ship-card__total">Total: ${esc(brl(subtotal - discount + o.cents))}</small>` +
-          (correios ? `<span class="ship-card__carrier">${correiosMark}</span>` : '') +
-        '</span></label>';
+        selo +
+        `<span class="ship-card__body"><strong>${esc(o.name)}</strong><small class="ship-card__meta">Entrega em ${esc(o.prazo)}</small></span>` +
+        `<b class="ship-card__price${gratis ? ' ship-card__price--free' : ''}">${esc(price(o.cents))}</b>` +
+        '</label>';
     };
     const fsEntrega = `<fieldset class="shipping-choice"><legend><span class="step-n">3</span>${esc(cTxt(c, 'bloco_entrega'))}</legend>` +
       '<div class="ship-list" data-frete-bloco>' +
