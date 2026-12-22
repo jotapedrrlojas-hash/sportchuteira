@@ -796,18 +796,19 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     const metodoCartao = card && buyer.pagamento === 'cartao';
     const mpNota = (cardProvider === 'mercadopago' || mpPix)
       ? `<p class="pay-processor">${icon('shield', 14)} <span>Pagamento processado com segurança pelo Mercado Pago.</span></p>` : '';
+    // Símbolo oficial do Pix (Banco Central), na cor original; o cartão usa um ícone de cartão de crédito.
+    const pixMark = '<img class="pay-ic pay-ic--pix" src="/assets/pagamento/pix.svg" alt="Pix" width="34" height="34" decoding="async">';
     const blocoPagamento =
       (temCupom ? couponField(coupon, couponHint) : '') +
       (card
         ? `<fieldset class="pay-choice"><legend>${stepN(4)}${esc(cTxt(c, 'bloco_pagamento'))}</legend>` +
-          `<label class="check pay-option pay-option--pix"><input type="radio" name="pagamento" value="pix"${metodoCartao ? '' : ' checked'} required>${icon('pix')}<span><strong>Pix <span class="pay-chip">Recomendado</span></strong><br><small class="muted">${esc(cTxt(c, 'pix_opcao_texto'))}</small></span></label>` +
-          `<label class="check pay-option"><input type="radio" name="pagamento" value="cartao"${metodoCartao ? ' checked' : ''}>${icon('lock')}<span><strong>${esc(cTxt(c, 'cartao_opcao_titulo'))}</strong><br><small class="muted">Na próxima tela, em ambiente seguro ${cardProvider === 'mercadopago' ? `do Mercado Pago. À vista ou em até ${installments?.max ?? 12}x` : 'da Stripe. O valor é o total do pedido'}.</small></span></label>` +
+          `<label class="check pay-option pay-option--pix"><input type="radio" name="pagamento" value="pix"${metodoCartao ? '' : ' checked'} required>${pixMark}<span><strong>Pix <span class="pay-chip">Recomendado</span></strong><br><small class="muted">${esc(cTxt(c, 'pix_opcao_texto'))}</small></span></label>` +
+          `<label class="check pay-option"><input type="radio" name="pagamento" value="cartao"${metodoCartao ? ' checked' : ''}>${icon('card')}<span><strong>${esc(cTxt(c, 'cartao_opcao_titulo'))}</strong><br><small class="muted">Na próxima tela, em ambiente seguro ${cardProvider === 'mercadopago' ? `do Mercado Pago. À vista ou em até ${installments?.max ?? 12}x` : 'da Stripe. O valor é o total do pedido'}.</small></span></label>` +
           mpNota + '</fieldset>'
-        : `<fieldset><legend>${stepN(4)}${esc(cTxt(c, 'bloco_pagamento'))}</legend><div class="pay-option">${icon('pix')}<p><strong>Pix</strong><br><small class="muted">${esc(cTxt(c, 'pix_opcao_texto'))}</small></p></div>${mpNota}</fieldset>`) +
+        : `<fieldset><legend>${stepN(4)}${esc(cTxt(c, 'bloco_pagamento'))}</legend><div class="pay-option">${pixMark}<p><strong>Pix</strong><br><small class="muted">${esc(cTxt(c, 'pix_opcao_texto'))}</small></p></div>${mpNota}</fieldset>`) +
       (temLembrete ? `<label class="check check--lembrete"><input type="checkbox" name="lembrete" data-lembrete${buyer.lembrete ? ' checked' : ''}><span>Se eu não terminar agora, pode me lembrar deste carrinho pelo WhatsApp ou e-mail. <small class="muted">Guardamos nome, contato e itens por até 30 dias; desmarque para apagar.</small></span></label>` : '') +
       `<label class="check"><input type="checkbox" name="aceite"${buyer.aceite ? ' checked' : ''} required><span>Li e aceito os <a href="/termos" target="_blank">Termos de Uso</a> e a <a href="/trocas-e-devolucoes" target="_blank">Política de Trocas</a>.</span></label>` +
       '<p class="muted">Seus dados são usados para entrega, emissão da cobrança e atendimento, conforme a <a href="/privacidade" target="_blank">Política de Privacidade</a>.</p>' +
-      `<p class="pay-total">Total a pagar <strong data-checkout-total>${valorPagar}</strong></p>` +
       `<button class="button button--primary button--lg" data-pay-submit${card ? ` data-label-pix="${labelPix}" data-label-cartao="${labelCartao}"` : ''}>${icon('lock', 18)} <span data-pay-label>${metodoCartao ? labelCartao : labelPix}</span> <span class="pay-btn-value" data-pay-value>${valorPagar}</span></button>`;
     // Indicador de 3 etapas (só no modo compacto; o JS atualiza o estado ativo).
     const etapaNav = etapas ? '<ol class="checkout-etapas-nav" data-etapa-nav aria-label="Etapas da finalização">' +
