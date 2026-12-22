@@ -10,7 +10,7 @@ import { createVizzionPayClient, createVizzionPayWebhook } from '../server/vizzi
 import Stripe from 'stripe';
 import { createStripeCardClient, createStripeWebhook } from '../server/stripe-checkout.mjs';
 import { createMercadoPagoCardClient, createMercadoPagoWebhook } from '../server/mercadopago-card.mjs';
-import { createLojaCheckout, checkoutSchemaReady, checkoutSettings, validCpf, parseBuyer, parseCart } from '../server/loja-checkout.mjs';
+import { createLojaCheckout, checkoutSchemaReady, checkoutSettings, validCpf, parseBuyer, parseCart, parseGiftSizes } from '../server/loja-checkout.mjs';
 import { cpfKey as chaveCpf, decryptCpf } from '../server/cpf-cripto.mjs';
 import { createPainelRoutes } from '../server/painel-api.mjs';
 import { createMetaConversions } from '../server/meta-conversoes.mjs';
@@ -145,6 +145,9 @@ test('helpers: CPF, buyer form and cart cookie are validated', () => {
   assert.ok(!validCpf('529.982.247-24'));
   assert.equal(parseBuyer({}).errors.length, 11);
   assert.deepEqual([...parseCart('SC-a*2~bad sku*1~SC-b*99~SC-c*1')], [['SC-a', 2], ['SC-c', 1]]);
+  // Tamanho da camisa de brinde: só SKU válido e tamanho PP–GG entram; o resto é ignorado.
+  assert.deepEqual([...parseGiftSizes('SC-camisa*M~bad sku*G~SC-x*XG~SC-y*GG')], [['SC-camisa', 'M'], ['SC-y', 'GG']]);
+  assert.deepEqual([...parseGiftSizes('')], []);
   assert.match(checkoutSettings({}).error, /CHECKOUT_ENABLED/);
   assert.match(checkoutSettings({ CHECKOUT_ENABLED: 'true', APP_ORIGIN: origin }).error, /VIZZIONPAY_\*, PARADISE_\*, OMEGAPAY_\* ou MERCADOPAGO_\*/);
   // Só Mercado Pago: o checkout liga com o Pix por ele (a menos que PIX_MERCADOPAGO=desligado).
