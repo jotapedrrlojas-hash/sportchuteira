@@ -1297,6 +1297,8 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
     cfgPreview: async (token) => (await vitrine.preview(token))?.checkout ?? null,
     // Logo escolhida na identidade do checkout: <img> a partir da chave de imagem (mesma base das miniaturas).
     logoImg: (key) => imageFor({ storage_key: key, alt_text: 'SportsChuteiras' }, base, { sizes: '160px' }),
+    // Banner do checkout (opcional): <img> a partir da chave de imagem; largura toda, mais estreito no celular.
+    bannerImg: (key, alt) => imageFor({ storage_key: key, alt_text: alt || '' }, base, { sizes: '(min-width: 760px) 720px, 100vw', className: 'checkout-banner-img' }),
     // Prova social do carrinho/finalização (migração 033): 3 miniaturas + pedidos entregues.
     proof: async () => customerProof(await customers.featured(3), await customers.deliveredCount(), base,
       (await homeSettings()).sections.find((s) => s.id === 'clientes')?.checkout || '') }).router);

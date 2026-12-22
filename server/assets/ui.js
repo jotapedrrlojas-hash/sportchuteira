@@ -342,6 +342,107 @@
     form.addEventListener('change', function (event) { if (event.target && event.target.name === 'frete') update(); });
     update();
 
+    /* Finalização compacta em 3 etapas: só quando o painel liga (form[data-etapas]). Sem JS, tudo aparece como a página única. */
+    if (form.hasAttribute('data-etapas')) {
+      var etapas = $$('.etapa', form);
+      var nav = $('[data-etapa-nav]', form);
+      var navItems = nav ? $$('li', nav) : [];
+      if (etapas.length === 3) {
+        var atual = 0;
+        var validar = function (i) {
+          var campos = etapas[i].querySelectorAll('input, select, textarea');
+          for (var k = 0; k < campos.length; k++) {
+            if (campos[k].willValidate && !campos[k].checkValidity()) { campos[k].reportValidity(); return false; }
+          }
+          return true;
+        };
+        var ir = function (i) {
+          atual = i < 0 ? 0 : i > 2 ? 2 : i;
+          etapas.forEach(function (et, k) { et.hidden = k !== atual; });
+          navItems.forEach(function (li, k) {
+            li.classList.toggle('is-done', k < atual);
+            if (k === atual) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+          });
+          var y = form.getBoundingClientRect().top + window.pageYOffset - 80;
+          try { window.scrollTo({ top: y < 0 ? 0 : y, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, y < 0 ? 0 : y); }
+        };
+        var barra = function (i) {
+          var bar = document.createElement('div');
+          bar.className = 'etapa-acoes';
+          if (i > 0) {
+            var back = document.createElement('button');
+            back.type = 'button'; back.className = 'button button--ghost etapa-voltar'; back.textContent = 'Voltar';
+            back.addEventListener('click', function () { ir(i - 1); });
+            bar.appendChild(back);
+          }
+          var next = document.createElement('button');
+          next.type = 'button'; next.className = 'button button--primary etapa-continuar'; next.textContent = 'Continuar';
+          next.addEventListener('click', function () { if (validar(i)) ir(i + 1); });
+          bar.appendChild(next);
+          return bar;
+        };
+        var voltarTopo = function (i) {
+          var bar = document.createElement('div');
+          bar.className = 'etapa-acoes etapa-acoes--topo';
+          var back = document.createElement('button');
+          back.type = 'button'; back.className = 'button button--ghost etapa-voltar'; back.textContent = 'Voltar';
+          back.addEventListener('click', function () { ir(i - 1); });
+          bar.appendChild(back);
+          return bar;
+        };
+        etapas.forEach(function (et, i) {
+          if (i < 2) et.appendChild(barra(i));            // Voltar + Continuar ao fim
+          else et.insertBefore(voltarTopo(i), et.firstChild); // última etapa: Voltar no topo (o enviar é o botão final)
+        });
+        navItems.forEach(function (li, k) {
+          li.addEventListener('click', function () {
+            if (k <= atual) ir(k);
+            else if (k === atual + 1 && validar(atual)) ir(k);
+          });
+        });
+        // Enter/enviar só finaliza na última etapa; nas outras, avança (captura para rodar antes do anti-duplo-clique).
+        form.addEventListener('submit', function (e) {
+          if (atual < 2) { e.preventDefault(); e.stopImmediatePropagation(); if (validar(atual)) ir(atual + 1); }
+        }, true);
+        ir(0);
+
+        /* Resumo recolhível no celular: move a mesma aside para o topo, dentro de <details>. */
+        var resumo = $('.checkout-summary');
+        var grid = $('.checkout-grid--finalizar');
+        if (resumo && grid && window.matchMedia) {
+          var mq = window.matchMedia('(max-width: 720px)');
+          var det = null;
+          var espelhar = function () { var t = resumo.querySelector('.total dd'); var h = det && det.querySelector('[data-resumo-total]'); if (t && h) h.textContent = t.textContent; };
+          var recolher = function () {
+            if (mq.matches && !det) {
+              det = document.createElement('details');
+              det.className = 'resumo-mobile';
+              var sm = document.createElement('summary');
+              var t = resumo.querySelector('.total dd');
+              sm.innerHTML = '<span>Resumo do pedido</span><b data-resumo-total>' + (t ? t.textContent : '') + '</b>';
+              det.appendChild(sm);
+              grid.insertBefore(det, grid.firstChild);
+              det.appendChild(resumo);
+              var temCupom = form.querySelector('input[name="cupom"]:not([type="hidden"])');
+              if (temCupom) {
+                var link = document.createElement('button');
+                link.type = 'button'; link.className = 'link-button resumo-cupom'; link.textContent = 'Tenho um cupom';
+                link.addEventListener('click', function () { ir(2); setTimeout(function () { temCupom.focus(); }, 300); });
+                det.appendChild(link);
+              }
+            } else if (!mq.matches && det) {
+              grid.appendChild(resumo);
+              det.parentNode.removeChild(det);
+              det = null;
+            }
+          };
+          recolher();
+          if (mq.addEventListener) mq.addEventListener('change', recolher); else if (mq.addListener) mq.addListener(recolher);
+          form.addEventListener('change', function (ev) { if (ev.target && ev.target.name === 'frete') setTimeout(espelhar, 0); });
+        }
+      }
+    }
+
     /* CEP: preenche rua, bairro, cidade e estado (consulta feita pelo servidor da loja). */
     var cep = form.querySelector('input[name="cep"]');
     var last = '';

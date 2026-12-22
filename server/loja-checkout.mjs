@@ -36,7 +36,7 @@ import { quoteShipping, validCep, shippingCalcBox, deliveryWindow, addDeliveryDa
 import { attributionRecorder } from './atribuicao.mjs';
 import { merchRepository, noBenefits } from './catalogo-comercial.mjs';
 import { faltaTexto, progresso } from '../admin-web/regra-promocao.mjs';
-import { txt as cTxt, opcionalOn, temVisual as temVisualCheckout, checkoutBodyClass } from '../admin-web/checkout-textos.mjs';
+import { txt as cTxt, opcionalOn, temVisual as temVisualCheckout, checkoutBodyClass, compacto as etapasOn, bannerOn } from '../admin-web/checkout-textos.mjs';
 import { isComboPage } from './combo-pagina.mjs';
 import { savedCoupon, saveCoupon, forgetCoupon } from './cupom-salvo.mjs';
 import { eventIdFrom } from './meta-conversoes.mjs';
@@ -188,7 +188,7 @@ const carrierNote = `<div class="carrier-note">${correiosMark}<p><strong>Frete g
  * @param o.webhookToken (compatibilidade) token do webhook da Paradise
  * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
  */
-export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null, cpfKey = null, onPaid = null, notify = null, installments = null, pixMercadoPago = 'principal', conversions = null, cfg = async () => ({}), cfgPreview = async () => null, logoImg = () => '' }) {
+export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null, cpfKey = null, onPaid = null, notify = null, installments = null, pixMercadoPago = 'principal', conversions = null, cfg = async () => ({}), cfgPreview = async () => null, logoImg = () => '', bannerImg = () => '' }) {
   // Aparência do checkout (painel → Configurações → Checkout): classes no body, tema servido e logo. Vazio = padrão de hoje.
   const checkoutLook = (c, previaToken = '') => {
     const o = {};
@@ -197,6 +197,12 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     if (temVisualCheckout(c)) o.extraCss = ['/assets/checkout-tema.css' + (previaToken ? '?previa=' + encodeURIComponent(previaToken) : '')];
     if (c?.logo) { const img = logoImg(c.logo); if (img) o.minimalBrand = `<a class="brand-lockup" href="/" aria-label="SportsChuteiras">${img}</a>`; }
     return o;
+  };
+  // Banner do checkout (opcional): só quando ligado e com imagem; senão string vazia (não ocupa espaço).
+  const checkoutBanner = (c) => {
+    if (!bannerOn(c)) return '';
+    const img = bannerImg(c.banner_img, c.banner_alt || '');
+    return img ? `<div class="checkout-banner">${img}</div>` : '';
   };
   // Notificações do painel (push): nunca esperadas e nunca propagam erro para a compra.
   const avisar = (ev) => { if (!notify) return; try { Promise.resolve(notify(ev)).catch(() => {}); } catch { /* aviso é opcional */ } };
@@ -623,9 +629,22 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     `<li class="gift-line"><span>${icon('box', 14)} <b>Brinde:</b> ${esc(g.product_name)} <small>${g.size ? esc(g.size) + ' · ' : ''}1× · ${esc(g.campaign)}</small></span><b>R$ 0,00</b></li>`).join('');
   // "Quanto falta" das outras promoções (a principal aparece em destaque no topo do carrinho). Texto de admin-web/regra-promocao.mjs.
   const hintsBox = (benefits) => {
-    const list = (benefits?.hints ?? []).filter((h) => !h.featured && faltaTexto(h, brl)).slice(0, 2);
+    // Regras cujo benefício já está aplicado (brinde ganho ou desconto ativo): não mostram "falta X".
+    const aplicadas = new Set([...(benefits?.gifts ?? []).map((g) => g.campaign),
+      ...(benefits?.discount?.campaign ? [benefits.discount.campaign] : [])].filter(Boolean));
+    const vistos = new Set();
+    const list = [];
+    for (const h of (benefits?.hints ?? [])) {
+      if (h.featured || aplicadas.has(h.campaign)) continue;
+      const texto = faltaTexto(h, brl);
+      if (!texto) continue;
+      const chave = texto + '|' + (h.campaign ?? ''); // mesmo texto e nome: mostra só uma vez (sem alterar o cálculo)
+      if (vistos.has(chave)) continue;
+      vistos.add(chave); list.push({ h, texto });
+      if (list.length === 2) break;
+    }
     if (!list.length) return '';
-    return '<ul class="benefit-hints">' + list.map((h) => `<li>${icon('tag', 16)} <span>${esc(faltaTexto(h, brl))} <small>(${esc(h.campaign)})</small></span></li>`).join('') + '</ul>';
+    return '<ul class="benefit-hints">' + list.map(({ h, texto }) => `<li>${icon('tag', 16)} <span>${esc(texto)} <small>(${esc(h.campaign)})</small></span></li>`).join('') + '</ul>';
   };
   /** Promoção principal no topo do carrinho: "Falta 1 item para ganhar a Society" com barra, ou o brinde já ganho. */
   const promoProgress = (benefits) => {
@@ -704,6 +723,45 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     const temCupom = couponsOn && opcionalOn(c, 'cupom');
     const temLembrete = remind && opcionalOn(c, 'lembrete');
     const temProva = opcionalOn(c, 'prova_social') ? social : '';
+    // Blocos da finalização extraídos para poderem ser agrupados em etapas no modo compacto.
+    const etapas = etapasOn(c);
+    const fsDados = `<fieldset><legend><span class="step-n">1</span>${esc(cTxt(c, 'bloco_dados'))}</legend>` +
+      field('nome', 'Nome completo', buyer, 'required maxlength="120" autocomplete="name"').replace('<label>', '<label class="wide">') +
+      field('email', 'E-mail', buyer, 'type="email" required maxlength="160" autocomplete="email"') +
+      field('telefone', 'Celular com DDD', buyer, 'type="tel" required maxlength="20" autocomplete="tel-national" inputmode="tel"') +
+      field('cpf', 'CPF', buyer, 'required maxlength="14" inputmode="numeric"') + '</fieldset>';
+    const fsEndereco = `<fieldset><legend><span class="step-n">2</span>${esc(cTxt(c, 'bloco_endereco'))}</legend>` +
+      field('cep', 'CEP', buyer, 'placeholder="Digite o CEP e o endereço se preenche" required maxlength="9" inputmode="numeric" autocomplete="postal-code"') +
+      field('rua', 'Rua', buyer, 'required maxlength="160" autocomplete="address-line1"').replace('<label>', '<label class="wide">') +
+      field('numero', 'Número', buyer, 'required maxlength="20"') +
+      (opcionalOn(c, 'complemento') ? field('complemento', 'Complemento (opcional)', buyer, 'maxlength="80" autocomplete="address-line2"') : '') +
+      field('bairro', 'Bairro', buyer, 'required maxlength="80"') +
+      field('cidade', 'Cidade', buyer, 'required maxlength="80" autocomplete="address-level2"') +
+      `<label>Estado<select name="uf" required><option value="">Escolha</option>${UFS.map((u) => `<option${buyer.uf === u ? ' selected' : ''}>${u}</option>`).join('')}</select></label></fieldset>`;
+    const fsEntrega = `<fieldset class="shipping-choice"><legend><span class="step-n">3</span>${esc(cTxt(c, 'bloco_entrega'))}</legend>` + carrierNote + shipping.map((o) =>
+      `<label class="check"><input type="radio" name="frete" value="${esc(o.id)}" data-cents="${o.cents}" data-name="${esc(o.name)}"${(buyer.frete ?? shipping[0].id) === o.id ? ' checked' : ''} required><span><strong>${esc(o.name)}</strong> — ${esc(price(o.cents))} · ${esc(o.prazo)}<br><small class="ship-eta">${esc(deliveryWindow(o, now()).texto)} pagando hoje</small><br><small>Total: ${esc(brl(subtotal - discount + o.cents))}</small></span></label>`).join('') + '</fieldset>';
+    const blocoPagamento =
+      (temCupom ? couponField(coupon, couponHint) : '') +
+      (card
+        ? `<fieldset class="pay-choice"><legend><span class="step-n">4</span>${esc(cTxt(c, 'bloco_pagamento'))}</legend>` +
+          `<label class="check pay-option"><input type="radio" name="pagamento" value="pix"${buyer.pagamento !== 'cartao' ? ' checked' : ''} required>${icon('pix')}<span><strong>Pix</strong><br><small class="muted">${esc(cTxt(c, 'pix_opcao_texto'))}</small></span></label>` +
+          `<label class="check pay-option"><input type="radio" name="pagamento" value="cartao"${buyer.pagamento === 'cartao' ? ' checked' : ''}>${icon('lock')}<span><strong>${esc(cTxt(c, 'cartao_opcao_titulo'))}</strong><br><small class="muted">Na próxima tela, em ambiente seguro ${cardProvider === 'mercadopago' ? `do Mercado Pago. À vista ou em até ${installments?.max ?? 12}x` : 'da Stripe. O valor é o total do pedido'}.</small></span></label></fieldset>`
+        : `<fieldset><legend><span class="step-n">4</span>${esc(cTxt(c, 'bloco_pagamento'))}</legend><div class="pay-option">${icon('pix')}<p><strong>Pix</strong><br><small class="muted">${esc(cTxt(c, 'pix_opcao_texto'))}</small></p></div></fieldset>`) +
+      (temLembrete ? `<label class="check check--lembrete"><input type="checkbox" name="lembrete" data-lembrete${buyer.lembrete ? ' checked' : ''}><span>Se eu não terminar agora, pode me lembrar deste carrinho pelo WhatsApp ou e-mail. <small class="muted">Guardamos nome, contato e itens por até 30 dias; desmarque para apagar.</small></span></label>` : '') +
+      `<label class="check"><input type="checkbox" name="aceite"${buyer.aceite ? ' checked' : ''} required><span>Li e aceito os <a href="/termos" target="_blank">Termos de Uso</a> e a <a href="/trocas-e-devolucoes" target="_blank">Política de Trocas</a>.</span></label>` +
+      '<p class="muted">Seus dados são usados para entrega, emissão da cobrança e atendimento, conforme a <a href="/privacidade" target="_blank">Política de Privacidade</a>.</p>' +
+      `<p class="pay-total">Total a pagar <strong data-checkout-total>${esc(brl(subtotal - discount + chosen.cents))}</strong></p>` +
+      `<button class="button button--primary button--lg">${icon('lock', 18)} ${esc(card ? cTxt(c, 'botao_cartao') : cTxt(c, 'botao_pix'))}</button>`;
+    // Indicador de 3 etapas (só no modo compacto; o JS atualiza o estado ativo).
+    const etapaNav = etapas ? '<ol class="checkout-etapas-nav" data-etapa-nav aria-label="Etapas da finalização">' +
+      [['dados', cTxt(c, 'bloco_dados')], ['entrega', cTxt(c, 'bloco_entrega')], ['pagamento', cTxt(c, 'bloco_pagamento')]]
+        .map(([g, l], i) => `<li data-go="${g}"${i === 0 ? ' aria-current="step"' : ''}><span class="etapa-dot">${i + 1}</span><span class="etapa-label">${esc(l)}</span></li>`).join('') + '</ol>' : '';
+    // No modo compacto, os blocos ficam em grupos .etapa (sem "hidden": sem JS, tudo aparece como a página única de hoje).
+    const grupos = etapas
+      ? `<div class="etapa" data-etapa="dados">${fsDados}</div>` +
+        `<div class="etapa" data-etapa="entrega">${fsEndereco}${fsEntrega}</div>` +
+        `<div class="etapa" data-etapa="pagamento">${blocoPagamento}</div>`
+      : fsDados + fsEndereco + fsEntrega + blocoPagamento;
     render(res, {
       title: cTxt(c, 'final_titulo'), description: card ? 'Dados para entrega e pagamento via Pix ou cartão.' : 'Dados para entrega e pagamento via Pix.',
       minimal: true, robots: 'noindex', ...checkoutLook(c, previaToken),
@@ -711,37 +769,14 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       analyticsEvent: errors.length ? null : { name: 'begin_checkout', payload: { currency: 'BRL', value: Math.max(0, subtotal - discount) / 100, ...(eventId ? { event_id: eventId } : {}) } },
       body: '<section class="wrap block checkout-page checkout-page--min">' + steps(1) +
         `<div class="checkout-head"><h1 class="page-title">${esc(cTxt(c, 'final_titulo'))}</h1><a class="continue" href="/carrinho">${icon('back', 18)} Voltar ao carrinho</a></div>` +
+        checkoutBanner(c) +
         (errors.length ? `<div class="notice notice--error" role="alert"><strong>Confira os dados:</strong><ul>${errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>` : '') +
-        `<div class="checkout-grid checkout-grid--finalizar"><form ${previaToken ? `method="get" action="/previa-checkout/${esc(previaToken)}"` : 'method="post" action="/finalizar"'} class="checkout-form" data-subtotal="${subtotal - discount}">` +
+        `<div class="checkout-grid checkout-grid--finalizar"><form ${previaToken ? `method="get" action="/previa-checkout/${esc(previaToken)}"` : 'method="post" action="/finalizar"'} class="checkout-form${etapas ? ' checkout-form--etapas' : ''}"${etapas ? ' data-etapas' : ''} data-subtotal="${subtotal - discount}">` +
         `<input type="hidden" name="tentativa" value="${esc(attempt)}"><input type="hidden" name="validade" value="${esc(validity)}">` +
         // Enter num campo envia o pedido (primeiro botão do formulário), não o "Aplicar" do cupom.
         (temCupom ? `<button class="sr-only" tabindex="-1" aria-hidden="true">${card ? 'Finalizar pedido' : 'Gerar Pix'}</button>` : '') +
-        `<fieldset><legend><span class="step-n">1</span>${esc(cTxt(c, 'bloco_dados'))}</legend>` +
-        field('nome', 'Nome completo', buyer, 'required maxlength="120" autocomplete="name"').replace('<label>', '<label class="wide">') +
-        field('email', 'E-mail', buyer, 'type="email" required maxlength="160" autocomplete="email"') +
-        field('telefone', 'Celular com DDD', buyer, 'type="tel" required maxlength="20" autocomplete="tel-national" inputmode="tel"') +
-        field('cpf', 'CPF', buyer, 'required maxlength="14" inputmode="numeric"') + '</fieldset>' +
-        `<fieldset><legend><span class="step-n">2</span>${esc(cTxt(c, 'bloco_endereco'))}</legend>` +
-        field('cep', 'CEP', buyer, 'placeholder="Digite o CEP e o endereço se preenche" required maxlength="9" inputmode="numeric" autocomplete="postal-code"') +
-        field('rua', 'Rua', buyer, 'required maxlength="160" autocomplete="address-line1"').replace('<label>', '<label class="wide">') +
-        field('numero', 'Número', buyer, 'required maxlength="20"') +
-        (opcionalOn(c, 'complemento') ? field('complemento', 'Complemento (opcional)', buyer, 'maxlength="80" autocomplete="address-line2"') : '') +
-        field('bairro', 'Bairro', buyer, 'required maxlength="80"') +
-        field('cidade', 'Cidade', buyer, 'required maxlength="80" autocomplete="address-level2"') +
-        `<label>Estado<select name="uf" required><option value="">Escolha</option>${UFS.map((u) => `<option${buyer.uf === u ? ' selected' : ''}>${u}</option>`).join('')}</select></label></fieldset>` +
-        `<fieldset class="shipping-choice"><legend><span class="step-n">3</span>${esc(cTxt(c, 'bloco_entrega'))}</legend>` + carrierNote + shipping.map((o) =>
-          `<label class="check"><input type="radio" name="frete" value="${esc(o.id)}" data-cents="${o.cents}" data-name="${esc(o.name)}"${(buyer.frete ?? shipping[0].id) === o.id ? ' checked' : ''} required><span><strong>${esc(o.name)}</strong> — ${esc(price(o.cents))} · ${esc(o.prazo)}<br><small class="ship-eta">${esc(deliveryWindow(o, now()).texto)} pagando hoje</small><br><small>Total: ${esc(brl(subtotal - discount + o.cents))}</small></span></label>`).join('') + '</fieldset>' +
-        (temCupom ? couponField(coupon, couponHint) : '') +
-        (card
-          ? `<fieldset class="pay-choice"><legend><span class="step-n">4</span>${esc(cTxt(c, 'bloco_pagamento'))}</legend>` +
-            `<label class="check pay-option"><input type="radio" name="pagamento" value="pix"${buyer.pagamento !== 'cartao' ? ' checked' : ''} required>${icon('pix')}<span><strong>Pix</strong><br><small class="muted">${esc(cTxt(c, 'pix_opcao_texto'))}</small></span></label>` +
-            `<label class="check pay-option"><input type="radio" name="pagamento" value="cartao"${buyer.pagamento === 'cartao' ? ' checked' : ''}>${icon('lock')}<span><strong>${esc(cTxt(c, 'cartao_opcao_titulo'))}</strong><br><small class="muted">Na próxima tela, em ambiente seguro ${cardProvider === 'mercadopago' ? `do Mercado Pago. À vista ou em até ${installments?.max ?? 12}x` : 'da Stripe. O valor é o total do pedido'}.</small></span></label></fieldset>`
-          : `<fieldset><legend><span class="step-n">4</span>${esc(cTxt(c, 'bloco_pagamento'))}</legend><div class="pay-option">${icon('pix')}<p><strong>Pix</strong><br><small class="muted">${esc(cTxt(c, 'pix_opcao_texto'))}</small></p></div></fieldset>`) +
-        (temLembrete ? `<label class="check check--lembrete"><input type="checkbox" name="lembrete" data-lembrete${buyer.lembrete ? ' checked' : ''}><span>Se eu não terminar agora, pode me lembrar deste carrinho pelo WhatsApp ou e-mail. <small class="muted">Guardamos nome, contato e itens por até 30 dias; desmarque para apagar.</small></span></label>` : '') +
-        `<label class="check"><input type="checkbox" name="aceite"${buyer.aceite ? ' checked' : ''} required><span>Li e aceito os <a href="/termos" target="_blank">Termos de Uso</a> e a <a href="/trocas-e-devolucoes" target="_blank">Política de Trocas</a>.</span></label>` +
-        '<p class="muted">Seus dados são usados para entrega, emissão da cobrança e atendimento, conforme a <a href="/privacidade" target="_blank">Política de Privacidade</a>.</p>' +
-        `<p class="pay-total">Total a pagar <strong data-checkout-total>${esc(brl(subtotal - discount + chosen.cents))}</strong></p>` +
-        `<button class="button button--primary button--lg">${icon('lock', 18)} ${esc(card ? cTxt(c, 'botao_cartao') : cTxt(c, 'botao_pix'))}</button></form>` + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, temProva, benefits) + '</div></section>',
+        etapaNav + grupos +
+        '</form>' + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, temProva, benefits) + '</div></section>',
     }, errors.length ? 422 : 200);
   }
   // "Aplicar" e "Remover" recarregam a tela sem criar pedido (formnovalidate: não exige o resto do formulário).

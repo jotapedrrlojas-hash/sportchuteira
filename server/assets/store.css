@@ -1906,3 +1906,33 @@ body:has(.card-box) .whatsapp { display: none; }
 @media (max-width: 560px) {
   .combo-dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; }
 }
+
+/* Checkout — banner opcional, finalização compacta em 3 etapas e resumo recolhível no celular */
+.checkout-banner { margin: 0 0 22px; border-radius: var(--r-lg); overflow: hidden; line-height: 0; }
+.checkout-banner img { width: 100%; height: auto; display: block; object-fit: cover; }
+.checkout-etapas-nav { list-style: none; margin: 0 0 22px; padding: 0; display: flex; gap: 6px; }
+.checkout-etapas-nav li { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; font: 700 .78rem/1.2 var(--font); color: var(--gray); text-align: center; position: relative; }
+.checkout-etapas-nav li:not(:first-child)::before { content: ""; position: absolute; top: 15px; right: calc(50% + 20px); width: calc(100% - 40px); height: 3px; border-radius: 3px; background: var(--line); }
+.checkout-etapas-nav li.is-done::before { background: var(--ink); }
+.checkout-etapas-nav .etapa-dot { width: 30px; height: 30px; border-radius: 999px; display: grid; place-items: center; background: var(--line); color: var(--white); font-weight: 800; position: relative; z-index: 1; }
+.checkout-etapas-nav li[aria-current="step"] { color: var(--ink); }
+.checkout-etapas-nav li[aria-current="step"] .etapa-dot { background: var(--blue); }
+.checkout-etapas-nav li.is-done { color: var(--ink-soft); cursor: pointer; }
+.checkout-etapas-nav li.is-done .etapa-dot { background: var(--ink); }
+.checkout-etapas .checkout-steps { display: none; }
+.etapa-acoes { display: flex; gap: 10px; margin-top: 6px; }
+.etapa-acoes .etapa-continuar { flex: 1; }
+.resumo-mobile { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--white); margin: 0 0 6px; box-shadow: var(--shadow-md); }
+.resumo-mobile > summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 15px 18px; font: 800 1rem/1.2 var(--font); }
+.resumo-mobile > summary::-webkit-details-marker { display: none; }
+.resumo-mobile > summary::after { content: ""; width: 10px; height: 10px; border-right: 2px solid var(--gray); border-bottom: 2px solid var(--gray); transform: rotate(45deg); transition: transform .2s; margin-left: auto; }
+.resumo-mobile[open] > summary::after { transform: rotate(-135deg); }
+.resumo-mobile > summary b { color: var(--blue); }
+.resumo-mobile[open] > summary { border-bottom: 1px solid var(--line); }
+.resumo-mobile .checkout-summary { position: static; box-shadow: none; border: 0; border-radius: 0; }
+.resumo-mobile .resumo-cupom { display: inline-block; margin: 0 18px 14px; font-weight: 700; color: var(--blue); }
+@media (max-width: 720px) {
+  .checkout-banner { border-radius: 12px; margin-bottom: 16px; }
+  .checkout-banner img { max-height: 148px; }
+  .checkout-etapas-nav .etapa-label { font-size: .72rem; }
+}

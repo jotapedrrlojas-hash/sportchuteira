@@ -1,7 +1,7 @@
 // Aba "Configurações → Checkout": edita textos e aparência do checkout (finalização, Pix/cartão, pós-compra)
 // com prévia ao vivo em dados fictícios, e publica só o checkout — reusando o rascunho/prévia/publicar de sc_home.
 import { esc, icon, badge, cabecalho, carregando, campo, confirmar, dataHora } from './ui.js';
-import { CAMPOS_TEXTO, ESTILOS_BOTAO, OPCIONAIS, RESUMO_POSICOES, limparCheckout, corValida } from './checkout-textos.mjs';
+import { CAMPOS_TEXTO, ESTILOS_BOTAO, OPCIONAIS, RESUMO_POSICOES, LAYOUTS, limparCheckout, corValida } from './checkout-textos.mjs';
 import { carregarHome } from './home-estado.js';
 
 // Textos por seção (a chave é a mesma do servidor; o padrão aparece como placeholder em cinza).
@@ -71,8 +71,15 @@ export async function checkoutConfig(box, ctx) {
           campo('Cor principal', `<input type="color" data-cor value="${esc(corValida(cfg.cor_principal) ? cfg.cor_principal : '#086bff')}"><button type="button" class="btn btn--ghost btn--sm" data-cor-limpar${cfg.cor_principal ? '' : ' hidden'}>Usar a cor padrão</button>`, 'Aplica a cor aos botões e destaques só no checkout.') +
           campo('Estilo dos botões', select('estilo_botao', ESTILOS_BOTAO, cfg.estilo_botao)) +
           checkbox('cabecalho_compacto', 'Cabeçalho compacto (esconde "Compra segura")', cfg.cabecalho_compacto) +
+          '<fieldset class="checkout-config__opcionais"><legend>Banner do checkout</legend>' +
+          '<p class="field-help">Aparece abaixo do cabeçalho e acima das etapas. Fica desligado ou sem imagem, não ocupa espaço. No celular aparece em faixa baixa.</p>' +
+          checkbox('banner_on', 'Mostrar o banner no checkout', Boolean(cfg.banner_on)) +
+          campo('Imagem do banner (chave)', `<input data-chave-img="banner_img" maxlength="200" value="${esc(cfg.banner_img || '')}" placeholder="Chave de uma imagem já enviada à loja" autocapitalize="off" spellcheck="false">`, 'Use a chave de uma imagem já enviada à loja. Sem imagem, o banner não aparece.') +
+          campo('Texto alternativo', `<input data-chave="banner_alt" maxlength="120" value="${esc(cfg.banner_alt || '')}" placeholder="Descreva a imagem (acessibilidade)">`, 'Descreve a imagem para leitores de tela.') +
+          '</fieldset>' +
         '</div></div>' +
         '<div class="card"><div class="card-head"><div><h2>Finalização</h2><p>Títulos dos blocos, botões e campos opcionais.</p></div></div><div class="card-body form">' +
+          campo('Formato da finalização', select('layout', LAYOUTS, cfg.layout), 'Compacto mostra Dados → Entrega → Pagamento, uma etapa por vez. "Atual" é a página única de hoje.') +
           secaoTextos(TEXTOS_SECAO.finalizacao) +
           campo('Posição do resumo', select('resumo_posicao', RESUMO_POSICOES, cfg.resumo_posicao)) +
           checkbox('total_fixo_mobile', 'No celular, manter o total e o botão sempre visíveis', cfg.total_fixo_mobile) +
@@ -128,16 +135,20 @@ export async function checkoutConfig(box, ctx) {
     if (v) cfg[inp.dataset.chave] = v; else delete cfg[inp.dataset.chave];
     atualizar();
   };
-  const logoInp = box.querySelector('[data-chave-img="logo"]');
-  logoInp.oninput = () => { const v = logoInp.value.trim(); if (v) cfg.logo = v; else delete cfg.logo; atualizar(); };
+  for (const inp of box.querySelectorAll('[data-chave-img]')) inp.oninput = () => {
+    const k = inp.dataset.chaveImg, v = inp.value.trim();
+    if (v) cfg[k] = v; else delete cfg[k];
+    atualizar();
+  };
   // Cor
   const cor = box.querySelector('[data-cor]');
   const corLimpar = box.querySelector('[data-cor-limpar]');
   cor.oninput = () => { cfg.cor_principal = cor.value.toLowerCase(); corLimpar.hidden = false; atualizar(); };
   corLimpar.onclick = () => { delete cfg.cor_principal; corLimpar.hidden = true; cor.value = '#086bff'; atualizar(); };
   // Selects e checkboxes
+  const PADROES = { estilo_botao: 'solido', resumo_posicao: 'lado', layout: 'atual' };
   for (const sel of box.querySelectorAll('[data-opcao]')) sel.onchange = () => {
-    const nome = sel.dataset.opcao, v = sel.value, padrao = (nome === 'estilo_botao' ? 'solido' : 'lado');
+    const nome = sel.dataset.opcao, v = sel.value, padrao = PADROES[nome] ?? '';
     if (v && v !== padrao) cfg[nome] = v; else delete cfg[nome];
     atualizar();
   };
@@ -190,7 +201,7 @@ export async function checkoutConfig(box, ctx) {
   box.querySelector('[data-desfazer]').onclick = () => {
     cfg = structuredClone(salvo);
     for (const inp of box.querySelectorAll('[data-chave]')) inp.value = cfg[inp.dataset.chave] || '';
-    logoInp.value = cfg.logo || '';
+    for (const inp of box.querySelectorAll('[data-chave-img]')) inp.value = cfg[inp.dataset.chaveImg] || '';
     cor.value = corValida(cfg.cor_principal) ? cfg.cor_principal : '#086bff'; corLimpar.hidden = !cfg.cor_principal;
     for (const sel of box.querySelectorAll('[data-opcao]')) sel.value = cfg[sel.dataset.opcao] || sel.options[0].value;
     for (const chk of box.querySelectorAll('[data-flag]')) chk.checked = chk.dataset.flag.startsWith('op_') ? cfg[chk.dataset.flag.slice(3)] !== false : Boolean(cfg[chk.dataset.flag]);
