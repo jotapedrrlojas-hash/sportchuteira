@@ -174,9 +174,10 @@ export function parseBuyer(body = {}) {
   return { buyer: b, errors };
 }
 
-// Faixa de transportadora no passo "Entrega" do checkout (logo oficial dos Correios em /assets/correios.webp).
+// Logo oficial dos Correios (em /assets/correios.webp): usado só no cartão do frete expresso (SEDEX), não nos demais.
 const correiosMark = '<img class="carrier-logo" src="/assets/correios.webp" width="70" height="48" alt="Correios" decoding="async">';
-const carrierNote = `<div class="carrier-note">${correiosMark}<p><strong>Frete grátis para todo o Brasil</strong><span>Frete expresso com rastreio para todo o Brasil.</span></p></div>`;
+// Frete que viaja pelos Correios como SEDEX (único que exibe o logo). Os demais (ex.: grátis) não levam a marca.
+const FRETE_CORREIOS = new Set(['expresso']);
 
 /**
  * @param {object} o
@@ -730,16 +731,36 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       field('email', 'E-mail', buyer, 'type="email" required maxlength="160" autocomplete="email"') +
       field('telefone', 'Celular com DDD', buyer, 'type="tel" required maxlength="20" autocomplete="tel-national" inputmode="tel"') +
       field('cpf', 'CPF', buyer, 'required maxlength="14" inputmode="numeric"') + '</fieldset>';
+    // CEP primeiro: o resto do endereço fica em .endereco-detalhe e o JS só o revela quando o CEP é válido
+    // (sem JS, tudo aparece normalmente, como hoje).
     const fsEndereco = `<fieldset><legend><span class="step-n">2</span>${esc(cTxt(c, 'bloco_endereco'))}</legend>` +
-      field('cep', 'CEP', buyer, 'placeholder="Digite o CEP e o endereço se preenche" required maxlength="9" inputmode="numeric" autocomplete="postal-code"') +
+      field('cep', 'CEP', buyer, 'placeholder="Digite o CEP e o endereço se preenche" required maxlength="9" inputmode="numeric" autocomplete="postal-code"').replace('<label>', '<label class="wide">') +
+      '<p class="field-hint" data-cep-dica>Digite seu CEP para liberar o endereço e o frete.</p>' +
+      '<div class="endereco-detalhe" data-endereco-detalhe>' +
       field('rua', 'Rua', buyer, 'required maxlength="160" autocomplete="address-line1"').replace('<label>', '<label class="wide">') +
       field('numero', 'Número', buyer, 'required maxlength="20"') +
       (opcionalOn(c, 'complemento') ? field('complemento', 'Complemento (opcional)', buyer, 'maxlength="80" autocomplete="address-line2"') : '') +
       field('bairro', 'Bairro', buyer, 'required maxlength="80"') +
       field('cidade', 'Cidade', buyer, 'required maxlength="80" autocomplete="address-level2"') +
-      `<label>Estado<select name="uf" required><option value="">Escolha</option>${UFS.map((u) => `<option${buyer.uf === u ? ' selected' : ''}>${u}</option>`).join('')}</select></label></fieldset>`;
-    const fsEntrega = `<fieldset class="shipping-choice"><legend><span class="step-n">3</span>${esc(cTxt(c, 'bloco_entrega'))}</legend>` + carrierNote + shipping.map((o) =>
-      `<label class="check"><input type="radio" name="frete" value="${esc(o.id)}" data-cents="${o.cents}" data-name="${esc(o.name)}"${(buyer.frete ?? shipping[0].id) === o.id ? ' checked' : ''} required><span><strong>${esc(o.name)}</strong> — ${esc(price(o.cents))} · ${esc(o.prazo)}<br><small class="ship-eta">${esc(deliveryWindow(o, now()).texto)} pagando hoje</small><br><small>Total: ${esc(brl(subtotal - discount + o.cents))}</small></span></label>`).join('') + '</fieldset>';
+      `<label>Estado<select name="uf" required><option value="">Escolha</option>${UFS.map((u) => `<option${buyer.uf === u ? ' selected' : ''}>${u}</option>`).join('')}</select></label>` +
+      '</div></fieldset>';
+    // Frete em cartões empilhados; só o SEDEX (expresso) leva o logo dos Correios. O JS esconde o bloco até o CEP ser confirmado.
+    const freteCard = (o) => {
+      const correios = FRETE_CORREIOS.has(o.id);
+      const checked = (buyer.frete ?? shipping[0].id) === o.id;
+      return `<label class="check ship-card${correios ? ' ship-card--correios' : ''}">` +
+        `<input type="radio" name="frete" value="${esc(o.id)}" data-cents="${o.cents}" data-name="${esc(o.name)}"${checked ? ' checked' : ''} required>` +
+        '<span class="ship-card__body">' +
+          `<span class="ship-card__head"><strong>${esc(o.name)}</strong><b class="ship-card__price">${esc(price(o.cents))}</b></span>` +
+          `<small class="ship-card__meta">${esc(o.prazo)} · ${esc(deliveryWindow(o, now()).texto)} pagando hoje</small>` +
+          `<small class="ship-card__total">Total: ${esc(brl(subtotal - discount + o.cents))}</small>` +
+          (correios ? `<span class="ship-card__carrier">${correiosMark}</span>` : '') +
+        '</span></label>';
+    };
+    const fsEntrega = `<fieldset class="shipping-choice"><legend><span class="step-n">3</span>${esc(cTxt(c, 'bloco_entrega'))}</legend>` +
+      '<div class="ship-list" data-frete-bloco>' +
+      '<p class="ship-empty" data-frete-vazio hidden>Confirme o CEP para ver as opções de frete.</p>' +
+      shipping.map(freteCard).join('') + '</div></fieldset>';
     const blocoPagamento =
       (temCupom ? couponField(coupon, couponHint) : '') +
       (card

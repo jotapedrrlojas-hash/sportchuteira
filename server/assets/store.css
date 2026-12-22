@@ -1936,3 +1936,27 @@ body:has(.card-box) .whatsapp { display: none; }
   .checkout-banner img { max-height: 148px; }
   .checkout-etapas-nav .etapa-label { font-size: .72rem; }
 }
+
+/* Parte 2: endereço revelável pelo CEP, cartões de frete (logo dos Correios só no expresso) e dica do CEP. */
+.checkout-form .field-hint { grid-column: 1 / -1; margin: -6px 0 0; color: var(--ink-soft); font-size: .84rem; }
+.checkout-form .endereco-detalhe { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; }
+.checkout-form .endereco-detalhe[hidden] { display: none; }
+.checkout-form .endereco-detalhe > label { grid-column: span 3; display: grid; gap: 6px; font-weight: 700; font-size: .84rem; }
+.checkout-form .endereco-detalhe > label.wide { grid-column: 1 / -1; }
+.ship-list { grid-column: 1 / -1; display: grid; gap: 10px; }
+.ship-empty { margin: 0; padding: 14px 16px; border-radius: var(--r-md); border: 1.5px dashed var(--line-strong); background: var(--blue-soft); color: var(--ink-soft); font-size: .88rem; font-weight: 600; }
+.ship-card { position: relative; }
+.ship-card .ship-card__body { flex: 1; display: grid; gap: 4px; }
+.ship-card__head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.ship-card__head strong { font-size: 1rem; }
+.ship-card__price { color: var(--blue); font-weight: 800; white-space: nowrap; }
+.ship-card__meta { color: var(--ink); font-weight: 700; }
+.ship-card__total { color: var(--ink-soft); }
+.ship-card__carrier { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.ship-card--correios:has(input:checked) .ship-card__carrier { border-top-color: var(--line-strong); }
+.ship-card__carrier .carrier-logo { width: 64px; display: block; }
+@media (max-width: 899px) {
+  .checkout-form .endereco-detalhe { grid-template-columns: repeat(2, 1fr); }
+  .checkout-form .endereco-detalhe > label { grid-column: 1 / -1; }
+}
+.ship-card[hidden] { display: none; }

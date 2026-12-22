@@ -219,8 +219,11 @@ test('calcular entrega: cotação pública por CEP no produto e no carrinho, igu
   const checkout = await s.request('/finalizar');
   for (const o of ok.body.opcoes) {
     assert.ok(checkout.html.includes(`value="${o.id}" data-cents="${o.centavos}"`), o.id);
-    assert.ok(checkout.html.includes(`<strong>${o.nome}</strong> — ${o.preco} · ${o.prazo}<br><small class="ship-eta">${o.previsao.texto} pagando hoje</small>`), o.linha);
+    assert.ok(checkout.html.includes(`<strong>${o.nome}</strong><b class="ship-card__price">${o.preco}</b></span><small class="ship-card__meta">${o.prazo} · ${o.previsao.texto} pagando hoje</small>`), o.linha);
   }
+  // Logo dos Correios aparece só no cartão do frete expresso (SEDEX), não nos demais.
+  assert.equal((checkout.html.match(/class="carrier-logo"/g) || []).length, 1, 'logo dos Correios só no expresso');
+  assert.ok(checkout.html.includes('ship-card--correios'), 'cartão do expresso marcado com Correios');
   assert.equal(await count(), before, 'consultar CEP não cria pedido nem cobrança');
 });
 

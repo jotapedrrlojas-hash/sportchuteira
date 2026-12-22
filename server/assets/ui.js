@@ -376,7 +376,7 @@
             bar.appendChild(back);
           }
           var next = document.createElement('button');
-          next.type = 'button'; next.className = 'button button--primary etapa-continuar'; next.textContent = 'Continuar';
+          next.type = 'button'; next.className = 'button button--primary etapa-continuar'; next.textContent = i === 1 ? 'Ir para pagamento' : 'Continuar';
           next.addEventListener('click', function () { if (validar(i)) ir(i + 1); });
           bar.appendChild(next);
           return bar;
@@ -443,31 +443,76 @@
       }
     }
 
-    /* CEP: preenche rua, bairro, cidade e estado (consulta feita pelo servidor da loja). */
+    /* CEP primeiro: preenche o endereço, revela os campos e libera o frete; trocar o CEP invalida a cotação anterior. */
     var cep = form.querySelector('input[name="cep"]');
+    var detalhe = form.querySelector('[data-endereco-detalhe]');
+    var freteBloco = form.querySelector('[data-frete-bloco]');
+    var freteVazio = freteBloco ? $('[data-frete-vazio]', freteBloco) : null;
+    var freteCards = freteBloco ? $$('.ship-card', freteBloco) : [];
+    var freteInputs = $$('input[name="frete"]', form);
+    var quotedFor = '';
+    var soDigitos = function (v) { return (v || '').replace(/\D/g, ''); };
+    var mostrarFrete = function (show) {
+      if (freteVazio) freteVazio.hidden = show;
+      freteCards.forEach(function (c) { c.hidden = !show; });
+    };
+    var revelarEndereco = function (show) { if (detalhe) detalhe.hidden = !show; };
+    var escolhidoAntes = '';
+    // Trocar o CEP invalida a cotação: esconde os cartões e desmarca o frete até confirmar o novo CEP.
+    var invalidarFrete = function () {
+      quotedFor = '';
+      var atual = freteInputs.filter(function (r) { return r.checked; })[0];
+      if (atual) escolhidoAntes = atual.value;
+      mostrarFrete(false);
+      var mudou = false;
+      freteInputs.forEach(function (r) { if (r.checked) { r.checked = false; mudou = true; } });
+      if (mudou) update();
+    };
+    // Ao liberar o frete, mantém uma opção marcada (a escolhida antes ou a primeira) para o total ficar certo.
+    var garantirSelecao = function () {
+      if (!freteInputs.length) return;
+      if (!freteInputs.some(function (r) { return r.checked; })) {
+        var alvo = freteInputs.filter(function (r) { return r.value === escolhidoAntes; })[0] || freteInputs[0];
+        if (alvo) alvo.checked = true;
+      }
+      update();
+    };
+    var temEndereco = function () {
+      var rua = form.querySelector('[name="rua"]');
+      return !!(rua && rua.value) || (cep && soDigitos(cep.value).length === 8);
+    };
     var last = '';
     var fill = function (name, value) {
       var field = form.querySelector('[name="' + name + '"]');
       if (field && value && !field.value) field.value = value;
     };
     var lookup = function () {
-      var digits = cep.value.replace(/\D/g, '');
+      var digits = soDigitos(cep.value);
       if (digits.length !== 8 || digits === last) return;
       last = digits;
       cep.setAttribute('aria-busy', 'true');
       fetch('/cep/' + digits, { headers: { Accept: 'application/json' } })
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (data) {
-          if (!data) return;
-          fill('rua', data.rua); fill('bairro', data.bairro); fill('cidade', data.cidade); fill('uf', data.uf);
-          var next = form.querySelector('[name="numero"]');
-          if (next && !next.value && data.rua) next.focus();
+          if (data) {
+            fill('rua', data.rua); fill('bairro', data.bairro); fill('cidade', data.cidade); fill('uf', data.uf);
+            var next = form.querySelector('[name="numero"]');
+            if (next && !next.value && data.rua) next.focus();
+          }
         })
         .catch(function () { /* sem CEP automático: o cliente digita */ })
-        .then(function () { cep.removeAttribute('aria-busy'); });
+        .then(function () {
+          cep.removeAttribute('aria-busy');
+          // 8 dígitos liberam o endereço e o frete (a loja entrega para todo o Brasil); a loja reconfere o CEP no envio.
+          if (soDigitos(cep.value).length === 8) { revelarEndereco(true); quotedFor = soDigitos(cep.value); mostrarFrete(true); garantirSelecao(); }
+        });
     };
     if (cep) {
-      cep.addEventListener('input', lookup); cep.addEventListener('change', lookup);
+      cep.addEventListener('input', function () { if (soDigitos(cep.value) !== quotedFor) invalidarFrete(); lookup(); });
+      cep.addEventListener('change', lookup);
+      // Estado inicial: com endereço/CEP já preenchido (voltar, prévia) mostra tudo; senão esconde até o CEP ser digitado.
+      if (temEndereco()) { revelarEndereco(true); var d0 = soDigitos(cep.value); if (d0.length === 8) quotedFor = d0; mostrarFrete(true); garantirSelecao(); }
+      else { revelarEndereco(false); invalidarFrete(); }
       // CEP calculado na página do produto ou no carrinho: já vem preenchido (o frete é recalculado com o carrinho real).
       var savedCep = '';
       try { savedCep = sessionStorage.getItem('sc_cep') || ''; } catch (e) { savedCep = ''; }
