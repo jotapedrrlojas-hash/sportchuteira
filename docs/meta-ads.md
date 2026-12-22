@@ -1,23 +1,41 @@
 # Meta Ads em Marketing → Tráfego pago
 
-![Prévia local com dados fictícios](meta-ads.png)
+[Visão consolidada](meta-ads.png) · [Uma conta selecionada](meta-ads-conta.png). As duas capturas usam dados fictícios.
 
-## Configuração na infraestrutura existente
+## Configuração após aprovação
 
-1. Após autorização para produção, confira a sequência até a 068 e aplique `db/migrations/069_meta_ads.sql` no Supabase original da loja antes de publicar o código. A migração mantém a RPC `sc_trafego` e suas permissões. Não há migração automática na inicialização.
-2. Use o projeto `sportchuteira` da Vercel. Preserve `DATABASE_URL`, `DATABASE_CA_PEM` (quando configurada), `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `APP_ORIGIN`, `ADMIN_PANEL_ORIGIN` e as demais integrações. O painel usa a conexão existente de `admin-web/conexao.js`. Nenhuma credencial da Meta é necessária no projeto do painel.
-3. Autorize uma conta no aplicativo da Meta com `ads_read`. Configure apenas no serviço da loja, pelo gerenciador de segredos, `META_ADS_ACCESS_TOKEN`, `META_ADS_ACCOUNT_ID` (numérico, com ou sem prefixo act_) e `META_ADS_GRAPH_VERSION` (padrão v27.0). Não use credenciais de Pixel nem inclua o token em URLs, prints ou arquivos.
-4. Entre com perfil ativo superadmin, store_admin, gerente ou marketing. Use **Atualizar Meta** e escolha **Meta** em Resultados. O POST interno só faz consultas GET à [API de Insights](https://developers.facebook.com/docs/marketing-api/insights/). Importa os últimos 30 dias incluindo hoje no fuso da conta. O filtro do painel seleciona o período exibido. Não há cron da Meta.
-5. Em caso de erro, confira a última tentativa, renove a autorização ou aguarde o limite da API e repita. Uma resposta vazia preserva o histórico. A importação atualiza as linhas retornadas sem excluir as ausentes.
+No banco original, a verificação de leitura não encontrou a 069. A alteração está em `db/migrations/069_meta_ads.sql`. Antes da implantação, confirme que o banco continua na versão esperada. Se alguém tiver instalado uma versão anterior da 069, prepare uma migração incremental antes de seguir. A versão anterior de conta única usava outra chave em `sports.meta_sync`.
 
-## Conferência por sete dias
+Após autorização, aplique a 069 sobre a sequência até 068 antes de disponibilizar a versão nova. Não há criação de banco nem migração automática. A RPC pública continua sendo `sc_trafego`.
 
-- Selecione sete dias completos pelo calendário, terminando ontem. No Gerenciador de Anúncios use a mesma conta, moeda, fuso, datas inclusivas, nível campanha, detalhamento diário e **Cliques (todos)**. Compare cada dia e ID usando o filtro de data, depois os totais do intervalo. Registre diferenças antes de considerar qualquer agendamento.
-- Confira CTR = cliques ÷ impressões, CPC = gasto ÷ cliques e CPM = 1.000 × gasto ÷ impressões. Repita a importação e confira se o gasto permanece estável. O dia de mídia segue a conta. Os pedidos seguem o calendário da loja em America/Sao_Paulo. Para validar também a loja, prefira uma conta nesse fuso.
-- Compras da Meta usam apenas a ação `purchase`, sem somar subtipos. Na loja, valide uma atribuição já salva com `utm_source=meta` e `utm_campaign` igual ao ID numérico exato da campanha, além do pagamento confirmado dentro da janela de atribuição do pedido. O nome e o ID do anúncio não vinculam a compra. No filtro Meta, a receita aprovada exige pedido aprovado e pagamento com status `paid`, mesmo quando não há vínculo de campanha. Os pedidos aprovados sem confirmação financeira ficam pendentes. CPA e ROAS ficam em branco (—) quando falta vínculo ou o total mistura plataformas com a Meta.
-- Os totais da loja usam BRL. Outras moedas ficam separadas. Em Gastos manuais, registre os IDs numéricos da conta e da campanha Meta. A importação em BRL substitui na soma apenas lançamentos com a mesma conta, campanha e data. Uma diferença comprovada em qualquer campo mantém o gasto manual no subtotal. Se faltar identificação e ainda houver possível correspondência, ou se a moeda do mesmo registro divergir, o painel mostra o valor em revisão, marca o total como incompleto e apresenta investimento e lucro parciais. O histórico manual permanece intacto.
-- A sincronização permanece exclusivamente manual. Nenhuma conta real foi validada neste PR.
+Na Vercel, use **sportchuteira → Settings → Environment Variables**. Preserve a conexão existente da loja e o projeto do painel. Configure os valores somente no servidor, no ambiente autorizado.
 
-## Testes locais
+| Variável | Uso |
+| --- | --- |
+| `META_ADS_ACCOUNT_IDS` | Lista de IDs, por exemplo `100,act_200,300,400`. Aceita vírgulas, ponto e vírgula ou espaços. Repetições são ignoradas. |
+| `META_ADS_ACCOUNT_ID` | Compatibilidade com uma conta. Só é usado se a lista estiver vazia ou ausente. |
+| `META_ADS_ACCESS_TOKEN` | Credencial compartilhada com `ads_read`. Cada conta deve conceder acesso à identidade autorizada, inclusive em outro portfólio empresarial. Marque como Sensitive. |
+| `META_ADS_ACCESS_TOKEN_200` | Exemplo de credencial opcional e prioritária só para o ID 200. Use o sufixo numérico sem `act_` e marque como Sensitive. A conta deve estar na lista. |
+| `META_ADS_GRAPH_VERSION` | Versão da Graph API, com padrão `v27.0`. |
 
-Execute `npm ci` e depois `node --test tests/meta-ads.test.mjs tests/trafego-pago.test.mjs tests/migracoes-controle.test.mjs tests/admin-http.test.mjs tests/marketing.test.mjs tests/vercel.test.mjs`. Os testes usam respostas fictícias e PostgreSQL local via PGlite.
+Não use credenciais do Pixel. A integração não requer permissão de gestão. Somente o backend envia as credenciais à Meta, no cabeçalho de requisições GET à [API de Insights](https://developers.facebook.com/docs/marketing-api/insights/).
+
+## Operação manual
+
+1. Com perfil ativo superadmin, store_admin, gerente ou marketing, abra **Marketing → Tráfego pago → Resultados → Meta**.
+2. **Atualizar todas** percorre as contas configuradas, mesmo quando uma está filtrada. **Atualizar conta** consulta só o ID daquele cartão. O painel envia uma requisição administrativa por conta. Não há agendamento.
+3. A primeira consulta carrega nome, moeda, fuso e status informado pela Meta. Antes disso, a conta aparece pelo ID. O cartão separa última sincronização bem-sucedida e erro da tentativa mais recente. Uma conta pode estar ativa na Meta e ter falhado na importação.
+4. Cada importação cobre os últimos 30 dias, incluindo hoje no fuso da conta. O período da tela só filtra a consulta. Todas as páginas devem terminar antes da gravação. A chave é plataforma, conta, ID da campanha e dia. Falhas e páginas vazias preservam o histórico. Em caso de limite, aguarde e repita apenas a conta afetada.
+
+## Leitura dos resultados
+
+- O resumo principal combina BRL e America/Sao_Paulo. Cada outro par de moeda e fuso tem tabela e total próprios. O dia do pedido vinculado usa o fuso do grupo. A receita da loja permanece em BRL. Sem câmbio, CPA, ROAS, lucro e margem ficam indisponíveis para gastos em outras moedas. O filtro individual não desconta todo o custo fixo da loja de uma única conta.
+- A loja exige pagamento `paid` e situação aprovada. Compras da Meta vêm somente da ação `purchase`. A atribuição exige `utm_source=meta` e `utm_campaign` com o ID exato. Nomes iguais não vinculam vendas. Uma campanha associada a mais de uma conta, moeda ou fuso no histórico é ambígua mesmo ao filtrar uma conta. Sem vínculo confiável, CPA e ROAS ficam em branco (—). O resumo geral pode incluir receita aprovada sem campanha identificada.
+- A importação em BRL substitui na soma apenas gastos manuais com a mesma conta, campanha e data. Um campo comprovadamente diferente afasta a duplicidade. Sobreposições incertas aparecem em revisão, com total incompleto. Lançamentos sem conta não são atribuídos a uma conta específica.
+- Ao retirar um ID da lista, a importação não exclui o histórico. Se a lista estiver indisponível, a tela sinaliza o uso dos dados salvos.
+
+## Conferência
+
+Execute `npm ci` e `node --test --test-concurrency=2 tests/trafego-pago.test.mjs tests/meta-ads.test.mjs tests/vercel.test.mjs tests/migracoes-controle.test.mjs tests/marketing.test.mjs tests/admin-http.test.mjs`. Os testes usam PostgreSQL local via PGlite e respostas fictícias.
+
+Após autorização, selecione sete dias completos terminando ontem. No Gerenciador de Anúncios use a mesma conta, moeda, fuso, datas inclusivas, nível campanha, detalhamento diário e **Cliques (todos)**. Compare por dia e ID, depois por grupo compatível. Confira CTR = cliques ÷ impressões, CPC = gasto ÷ cliques e CPM = 1.000 × gasto ÷ impressões. Reimporte e confirme que as linhas não duplicam. Nenhuma conta real foi validada nesta etapa.

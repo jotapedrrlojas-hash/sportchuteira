@@ -1703,3 +1703,12 @@ button, a, summary, label, select { touch-action: manipulation; }
 :root[data-tema] .table.table--meta :is(th, td) { padding-inline: 8px; }
 :root[data-tema] .table.table--meta thead th { white-space: normal; line-height: 1.35; }
 .table--meta thead th:nth-child(3), .table--meta thead th:nth-child(9) { min-width: 92px; max-width: 125px; }
+
+.meta-contas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr)); gap: 12px; padding: 0 18px 18px; }
+.meta-conta { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; overflow-wrap: anywhere; }
+.meta-conta.selecionada { box-shadow: inset 0 0 0 2px #086bff; }
+.meta-conta .btn { align-self: flex-start; margin-top: auto; }
+.meta-conta .is-ruim { color: var(--red-text); }
+.meta-cabecalho { gap: 12px; padding-bottom: 14px; }
+.meta-cabecalho .select { width: min(100%, 320px); }
+.meta-contas { padding-top: 8px; }

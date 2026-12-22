@@ -198,14 +198,14 @@ test('Meta: paginação, upsert, isolamento, atribuição e falhas sem perda de 
   assert.equal((await painel('tiktok')).gasto_anuncios, 18000);
   account.currency = 'USD';
   assert.ok((await run({ data: [{ ...row, campaign_id: '999' }] })).ok);
-  assert.equal((await painel()).outras_moedas[0].moeda, 'USD');
+  assert.equal((await painel()).outros_grupos[0].moeda, 'USD');
   assert.ok((await run({ data: [] })).ok);
   row.spend = '999';
   for (const [code, pattern] of [[190, /Token/], [200, /ads_read/], [4, /Limite/]]) {
     const result = await run(first, { error: { code, message: env.META_ADS_ACCESS_TOKEN } });
     assert.match(result.mensagem, pattern);
     const saved = await painel();
-    assert.equal(saved.meta_sync.ok, false);
+    assert.equal(saved.contas_meta[0].ok, false);
     assert.ok(!JSON.stringify(saved).includes(env.META_ADS_ACCESS_TOKEN));
     assert.equal(saved.gasto_anuncios, 3550);
   }
@@ -278,7 +278,7 @@ test('069 sobre banco 068 com dados mantém TikTok, lançamentos antigos e permi
     for (const campo of ['sincronizacao', 'gasto_anuncios', 'situacoes', 'janela_dias']) {
       assert.deepEqual(painel[campo], antes[campo], campo);
     }
-    assert.equal(painel.meta_sync, null);
+    assert.deepEqual(painel.contas_meta, []);
     const meta = await rpc(ids.marketing, 'painel', { origem: 'meta' });
     assert.equal(meta.gasto_manual, 4000);
     assert.equal(meta.gasto_revisao, 0);
@@ -291,4 +291,70 @@ test('069 sobre banco 068 com dados mantém TikTok, lançamentos antigos e permi
       has_table_privilege('authenticated','sports.meta_sync','insert') as escrita`);
     assert.deepEqual(grants, { painel: true, anonimo: false, leitura: false, escrita: false });
   }
+});
+
+test('Meta multi-BM: token por conta, falha parcial, repetição, filtro, fusos e campanhas ambíguas', async t => {
+  const { db, ids, rpc } = await setup(t);
+  await db.exec("set time zone 'America/Sao_Paulo'");
+  await cenario(db);
+  await db.exec("update sports.order_attribution set utm_campaign='111' where utm_source='meta'");
+  const env = { META_ADS_ACCOUNT_IDS: 'act_100,200, 300,400,100', META_ADS_ACCESS_TOKEN: randomUUID(),
+    META_ADS_ACCESS_TOKEN_200: randomUUID() };
+  const now = new Date();
+  const dia = now.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  const chamadas = [];
+  let falha = false;
+  let colisao = false;
+  const fetchImpl = async (url, opts) => {
+    const conta = url.pathname.match(/act_(\d+)/)[1];
+    assert.equal(opts.headers.Authorization, 'Bearer ' + (conta === '200' ? env.META_ADS_ACCESS_TOKEN_200 : env.META_ADS_ACCESS_TOKEN));
+    assert.equal(opts.method || 'GET', 'GET');
+    if (!url.pathname.endsWith('/insights')) {
+      chamadas.push(conta);
+      if (falha && conta === '200') return Response.json({ error: { code: 190, message: env.META_ADS_ACCESS_TOKEN_200 } });
+      return Response.json({ account_id: conta, name: 'Conta ' + conta, account_status: 1,
+        currency: conta === '300' ? 'USD' : 'BRL', timezone_name: conta === '400' ? 'Europe/Lisbon' : 'America/Sao_Paulo' });
+    }
+    return Response.json({ data: [{ campaign_id: conta === '100' || (colisao && conta === '200') ? '111' : conta,
+      campaign_name: 'Mesmo nome', date_start: dia, date_stop: dia, spend: falha && conta === '100' ? '11' : '10',
+      impressions: '500', clicks: '20', actions: [{ action_type: 'purchase', value: '2' }] }] });
+  };
+  const run = conta => syncMeta({ db, env, fetchImpl, now, conta });
+  const painel = (conta, contas) => rpc(ids.marketing, 'painel', { origem: 'meta', conta, contas });
+  assert.equal((await run()).resultados.length, 4);
+  const antes = await painel();
+  assert.equal(antes.gasto_anuncios, 2000);
+  assert.equal(antes.linhas.length, 2);
+  assert.equal(antes.outros_grupos.length, 2);
+  assert.equal(antes.situacoes.aprovadas_valor, 20000);
+  assert.equal((await painel('200')).situacoes.aprovadas_valor, 0);
+  assert.equal((await painel('100')).linhas[0].receita, 20000);
+  assert.equal((await painel(undefined, ['100'])).gasto_anuncios, 1000);
+  falha = true;
+  chamadas.length = 0;
+  const parcial = await run();
+  assert.equal(parcial.parcial, true);
+  assert.deepEqual(chamadas, ['100','200','300','400']);
+  assert.deepEqual(parcial.resultados.map(r => r.ok), [true,false,true,true]);
+  const depois = await painel();
+  assert.equal(depois.gasto_anuncios, 2100);
+  const conta200 = dados => dados.contas_meta.find(c => c.conta === '200');
+  assert.equal(conta200(depois).ok, false);
+  assert.equal(conta200(depois).nome, 'Conta 200');
+  assert.equal(conta200(depois).ultimo_sucesso, conta200(antes).ultimo_sucesso);
+  assert.equal((await painel('200')).gasto_anuncios, 1000);
+  for (const token of [env.META_ADS_ACCESS_TOKEN, env.META_ADS_ACCESS_TOKEN_200])
+    assert.ok(!JSON.stringify([depois, parcial]).includes(token));
+  assert.equal((await db.query('select count(*)::int n from sports.meta_campanhas_dia')).rows[0].n, 4);
+  chamadas.length = 0;
+  assert.equal((await run('999')).ok, false);
+  falha = false;
+  colisao = true;
+  assert.ok((await run('200')).ok);
+  assert.deepEqual(chamadas, ['200']);
+  assert.equal((await painel('100')).linhas[0].aprovadas, 0);
+  assert.equal((await painel('100')).situacoes.aprovadas_valor, 0);
+  const comuns = (await painel()).linhas.filter(l => l.campanha_id === '111');
+  assert.equal(comuns.length, 2);
+  assert.ok(comuns.every(l => !l.aprovadas));
 });
