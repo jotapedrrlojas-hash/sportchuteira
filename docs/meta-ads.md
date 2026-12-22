@@ -20,3 +20,29 @@
 ## Testes locais
 
 Execute `npm ci` e depois `node --test tests/meta-ads.test.mjs tests/trafego-pago.test.mjs tests/migracoes-controle.test.mjs tests/admin-http.test.mjs tests/marketing.test.mjs`. Os testes usam respostas fictícias e PostgreSQL local via PGlite.
+## Prévia isolada do PR 94
+
+Use [o painel no projeto sportchuteira](https://sportchuteira-git-feat-meta-ads-insights-jota-814f.vercel.app/admin#/trafego). O projeto separado admin-web tem endereços fixos da loja e não serve para esta homologação.
+
+Em [Vercel → sportchuteira → Settings → Environment Variables](https://vercel.com/jota-814f/sportchuteira/settings/environment-variables), selecione **Preview** e restrinja cada valor à branch **feat/meta-ads-insights**. Mantenha habilitadas as variáveis de sistema da Vercel. Não marque Production, Development nem todas as branches.
+
+| Nome | Valor |
+| --- | --- |
+| `PR94_DATABASE_URL` | No [Supabase da homologação](https://supabase.com/dashboard/project/fcgjtxaxvtvriwzgilkb), abra Connect → Transaction pooler. Copie a URI PostgreSQL com usuário postgres.fcgjtxaxvtvriwzgilkb, porta 6543, banco postgres e senha dessa branch codificada para URL, sem parâmetros após o nome do banco. Marque como Sensitive. |
+| `PR94_SUPABASE_PUBLISHABLE_KEY` | Chave publicável padrão da mesma branch em Settings → API Keys, com prefixo sb_publishable_. Nunca use service_role ou sb_secret_. |
+| `META_ADS_ACCESS_TOKEN` | Token da conta autorizada com ads_read. Marque como Sensitive. |
+| `META_ADS_ACCOUNT_ID` | ID numérico da conta, com ou sem act_. |
+| `META_ADS_GRAPH_VERSION` | v27.0 (padrão se omitida). |
+| `PR94_DATABASE_CA_PEM` | Apenas se a conexão TLS exigir a CA do Supabase, informe o certificado PEM dessa branch. |
+
+A prévia usa a referência fixa fcgjtxaxvtvriwzgilkb. Não substitua DATABASE_URL ou SUPABASE_URL do projeto. A Vercel aplica as variáveis no próximo build da prévia. Selecione apenas o build de feat/meta-ads-insights em Deployments e use Redeploy em Preview. Não promova a produção.
+
+O banco da branch pr94-meta-homologacao recebeu as migrações até 069. Não reaplique a sequência. Crie um usuário de teste confirmado em Authentication → Users nessa branch. Para conceder o perfil mínimo, use o UID dele no SQL Editor da mesma branch, conferindo antes a referência do projeto.
+
+```sql
+insert into sports.admins(subject_id, role)
+select id, 'marketing' from auth.users where id = '<UID_DO_TESTE>'::uuid and email_confirmed_at is not null
+on conflict (subject_id) do nothing;
+```
+
+Abra a prévia, confira a faixa de homologação antes do login e entre com esse usuário. A API da prévia só atende o painel e a sincronização manual da Meta. Confira os sete dias conforme o roteiro acima. Não publique exportações reais no PR. A branch de banco pode gerar cobrança enquanto ativa. Não mescle a branch de homologação no banco principal.
