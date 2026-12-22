@@ -619,6 +619,12 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   const steps = (current) => '<ol class="checkout-steps" aria-label="Etapas da compra">' +
     ['Carrinho', 'Dados', 'Entrega', 'Pagamento', 'Confirmação'].map((label, i) =>
       `<li data-label="${label}"${i < current ? ' class="is-done"' : ''}${i === current ? ' aria-current="step"' : ''}><span class="sr-only">${label}</span></li>`).join('') + '</ol>';
+  // Tela Pix: situação "aguardando pagamento" (confirmada só pelo servidor) e tutorial curto em 3 passos.
+  const pixStatus = () => '<p class="pix-status" role="status"><span class="pix-status__dot" aria-hidden="true"></span>Quase lá — aguardando o pagamento</p>';
+  const pixPassos = () => '<ol class="pix-passos" aria-label="Como pagar com Pix">' +
+    '<li><span class="pix-passo-n">1</span><span>Copie o código Pix acima.</span></li>' +
+    '<li><span class="pix-passo-n">2</span><span>Abra o app do seu banco e escolha <b>Pix · Copia e cola</b>.</span></li>' +
+    '<li><span class="pix-passo-n">3</span><span>Cole o código, confira o valor e confirme.</span></li></ol>';
   const safe = '<ul class="summary-safe">' +
     `<li>${icon('lock', 16)} ${card ? 'Pix ou cartão, com confirmação do pagamento' : 'Pagamento via Pix, confirmado pelo banco'}</li>` +
     `<li>${icon('shield', 16)} Preços e frete conferidos pela loja antes da cobrança</li>` +
@@ -657,10 +663,21 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       `<progress max="100" value="${progresso(h)}" aria-label="Progresso até ${h.benefit === 'gift' ? 'o brinde' : 'o desconto'}">${progresso(h)}%</progress></div>`;
   };
   /** Total = produtos − desconto da campanha − cupom + frete (o mesmo cálculo que o banco faz no pedido). */
-  const summary = (items, subtotal, option = null, coupon = null, extra = '', benefits = noBenefits()) => {
+  // Linha do resumo. Com `editavel`, mostra foto, modelo, numeração e ±quantidade (o total é refeito no servidor).
+  const sumLine = (i, editavel) => editavel
+    ? `<li class="sum-item"><span class="sum-thumb" aria-hidden="true">${thumb({ storage_key: i.storage_key, alt_text: '' })}</span>` +
+      `<span class="sum-info"><b class="sum-name">${esc(i.product_name)}</b>` +
+      `<small class="sum-meta">${isComboPage(i.slug) ? '' : `nº ${esc(i.size_label)}`}</small>` +
+      `<span class="qty-mini" data-qty-mini data-sku="${esc(i.sku)}">` +
+        `<button type="button" class="icon-btn" data-qty-delta="-1" aria-label="Diminuir quantidade"${i.quantity <= 1 ? ' disabled' : ''}>${icon('minus', 16)}</button>` +
+        `<b data-qty-val>${i.quantity}</b>` +
+        `<button type="button" class="icon-btn" data-qty-delta="1" aria-label="Aumentar quantidade">${icon('plus', 16)}</button>` +
+      `</span></span><b class="sum-price">${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`
+    : `<li><span>${esc(i.product_name)} <small>${isComboPage(i.slug) ? '' : `nº ${esc(i.size_label)} · `}${i.quantity}×</small></span><b>${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`;
+  const summary = (items, subtotal, option = null, coupon = null, extra = '', benefits = noBenefits(), editavel = false) => {
     const campaign = benefits?.discount_cents ?? 0;
-    return '<aside class="checkout-summary"><h2>Resumo do pedido</h2><ul class="summary-lines">' +
-    items.map((i) => `<li><span>${esc(i.product_name)} <small>${isComboPage(i.slug) ? '' : `nº ${esc(i.size_label)} · `}${i.quantity}×</small></span><b>${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`).join('') +
+    return `<aside class="checkout-summary${editavel ? ' checkout-summary--editavel' : ''}"><h2>Resumo do pedido</h2><ul class="summary-lines">` +
+    items.map((i) => sumLine(i, editavel)).join('') +
     giftLines(benefits) +
     `</ul><dl class="totals"><div><dt>Subtotal</dt><dd>${esc(brl(subtotal))}</dd></div>` +
     (campaign ? `<div class="discount"><dt>${esc(benefits.discount?.campaign ?? 'Promoção')}</dt><dd>− ${esc(brl(campaign))}</dd></div>` : '') +
@@ -726,23 +743,30 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     const temProva = opcionalOn(c, 'prova_social') ? social : '';
     // Blocos da finalização extraídos para poderem ser agrupados em etapas no modo compacto.
     const etapas = etapasOn(c);
-    const fsDados = `<fieldset><legend><span class="step-n">1</span>${esc(cTxt(c, 'bloco_dados'))}</legend>` +
+    const stepN = (n) => etapas ? '' : `<span class="step-n">${n}</span>`;
+    const fsDados = `<fieldset><legend>${stepN(1)}${esc(cTxt(c, 'bloco_dados'))}</legend>` +
       field('nome', 'Nome completo', buyer, 'required maxlength="120" autocomplete="name"').replace('<label>', '<label class="wide">') +
       field('email', 'E-mail', buyer, 'type="email" required maxlength="160" autocomplete="email"') +
       field('telefone', 'Celular com DDD', buyer, 'type="tel" required maxlength="20" autocomplete="tel-national" inputmode="tel"') +
       field('cpf', 'CPF', buyer, 'required maxlength="14" inputmode="numeric"') + '</fieldset>';
     // CEP primeiro: o resto do endereço fica em .endereco-detalhe e o JS só o revela quando o CEP é válido
     // (sem JS, tudo aparece normalmente, como hoje).
-    const fsEndereco = `<fieldset><legend><span class="step-n">2</span>${esc(cTxt(c, 'bloco_endereco'))}</legend>` +
+    const fsEndereco = `<fieldset><legend>${stepN(2)}${esc(cTxt(c, 'bloco_endereco'))}</legend>` +
       field('cep', 'CEP', buyer, 'placeholder="Digite o CEP e o endereço se preenche" required maxlength="9" inputmode="numeric" autocomplete="postal-code"').replace('<label>', '<label class="wide">') +
       '<p class="field-hint" data-cep-dica>Digite seu CEP para liberar o endereço e o frete.</p>' +
       '<div class="endereco-detalhe" data-endereco-detalhe>' +
-      field('rua', 'Rua', buyer, 'required maxlength="160" autocomplete="address-line1"').replace('<label>', '<label class="wide">') +
+      '<div class="campo-par campo-par--rua">' +
+      field('rua', 'Rua', buyer, 'required maxlength="160" autocomplete="address-line1"') +
       field('numero', 'Número', buyer, 'required maxlength="20"') +
-      (opcionalOn(c, 'complemento') ? field('complemento', 'Complemento (opcional)', buyer, 'maxlength="80" autocomplete="address-line2"') : '') +
+      '</div>' +
+      '<div class="campo-par">' +
       field('bairro', 'Bairro', buyer, 'required maxlength="80"') +
+      (opcionalOn(c, 'complemento') ? field('complemento', 'Complemento (opcional)', buyer, 'maxlength="80" autocomplete="address-line2"') : '') +
+      '</div>' +
+      '<div class="campo-par campo-par--cidade">' +
       field('cidade', 'Cidade', buyer, 'required maxlength="80" autocomplete="address-level2"') +
       `<label>Estado<select name="uf" required><option value="">Escolha</option>${UFS.map((u) => `<option${buyer.uf === u ? ' selected' : ''}>${u}</option>`).join('')}</select></label>` +
+      '</div>' +
       '</div></fieldset>';
     // Frete em cartões empilhados; só o SEDEX (expresso) leva o logo dos Correios. O JS esconde o bloco até o CEP ser confirmado.
     // Cartão de frete no modelo do print: selo redondo à esquerda (Correios só no expresso), nome + prazo no meio, preço à direita.
@@ -760,7 +784,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `<b class="ship-card__price${gratis ? ' ship-card__price--free' : ''}">${esc(price(o.cents))}</b>` +
         '</label>';
     };
-    const fsEntrega = `<fieldset class="shipping-choice"><legend><span class="step-n">3</span>${esc(cTxt(c, 'bloco_entrega'))}</legend>` +
+    const fsEntrega = `<fieldset class="shipping-choice"><legend>${stepN(3)}${esc(cTxt(c, 'bloco_entrega'))}</legend>` +
       '<div class="ship-list" data-frete-bloco>' +
       '<p class="ship-empty" data-frete-vazio hidden>Confirme o CEP para ver as opções de frete.</p>' +
       shipping.map(freteCard).join('') + '</div></fieldset>';
@@ -775,11 +799,11 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     const blocoPagamento =
       (temCupom ? couponField(coupon, couponHint) : '') +
       (card
-        ? `<fieldset class="pay-choice"><legend><span class="step-n">4</span>${esc(cTxt(c, 'bloco_pagamento'))}</legend>` +
+        ? `<fieldset class="pay-choice"><legend>${stepN(4)}${esc(cTxt(c, 'bloco_pagamento'))}</legend>` +
           `<label class="check pay-option pay-option--pix"><input type="radio" name="pagamento" value="pix"${metodoCartao ? '' : ' checked'} required>${icon('pix')}<span><strong>Pix <span class="pay-chip">Recomendado</span></strong><br><small class="muted">${esc(cTxt(c, 'pix_opcao_texto'))}</small></span></label>` +
           `<label class="check pay-option"><input type="radio" name="pagamento" value="cartao"${metodoCartao ? ' checked' : ''}>${icon('lock')}<span><strong>${esc(cTxt(c, 'cartao_opcao_titulo'))}</strong><br><small class="muted">Na próxima tela, em ambiente seguro ${cardProvider === 'mercadopago' ? `do Mercado Pago. À vista ou em até ${installments?.max ?? 12}x` : 'da Stripe. O valor é o total do pedido'}.</small></span></label>` +
           mpNota + '</fieldset>'
-        : `<fieldset><legend><span class="step-n">4</span>${esc(cTxt(c, 'bloco_pagamento'))}</legend><div class="pay-option">${icon('pix')}<p><strong>Pix</strong><br><small class="muted">${esc(cTxt(c, 'pix_opcao_texto'))}</small></p></div>${mpNota}</fieldset>`) +
+        : `<fieldset><legend>${stepN(4)}${esc(cTxt(c, 'bloco_pagamento'))}</legend><div class="pay-option">${icon('pix')}<p><strong>Pix</strong><br><small class="muted">${esc(cTxt(c, 'pix_opcao_texto'))}</small></p></div>${mpNota}</fieldset>`) +
       (temLembrete ? `<label class="check check--lembrete"><input type="checkbox" name="lembrete" data-lembrete${buyer.lembrete ? ' checked' : ''}><span>Se eu não terminar agora, pode me lembrar deste carrinho pelo WhatsApp ou e-mail. <small class="muted">Guardamos nome, contato e itens por até 30 dias; desmarque para apagar.</small></span></label>` : '') +
       `<label class="check"><input type="checkbox" name="aceite"${buyer.aceite ? ' checked' : ''} required><span>Li e aceito os <a href="/termos" target="_blank">Termos de Uso</a> e a <a href="/trocas-e-devolucoes" target="_blank">Política de Trocas</a>.</span></label>` +
       '<p class="muted">Seus dados são usados para entrega, emissão da cobrança e atendimento, conforme a <a href="/privacidade" target="_blank">Política de Privacidade</a>.</p>' +
@@ -804,12 +828,13 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `<div class="checkout-head"><h1 class="page-title">${esc(cTxt(c, 'final_titulo'))}</h1><a class="continue" href="/carrinho">${icon('back', 18)} Voltar ao carrinho</a></div>` +
         checkoutBanner(c) +
         (errors.length ? `<div class="notice notice--error" role="alert"><strong>Confira os dados:</strong><ul>${errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>` : '') +
-        `<div class="checkout-grid checkout-grid--finalizar"><form ${previaToken ? `method="get" action="/previa-checkout/${esc(previaToken)}"` : 'method="post" action="/finalizar"'} class="checkout-form${etapas ? ' checkout-form--etapas' : ''}"${etapas ? ' data-etapas' : ''} data-subtotal="${subtotal - discount}">` +
+        `<div class="checkout-grid checkout-grid--finalizar">` + etapaNav +
+        `<form ${previaToken ? `method="get" action="/previa-checkout/${esc(previaToken)}"` : 'method="post" action="/finalizar"'} class="checkout-form${etapas ? ' checkout-form--etapas' : ''}"${etapas ? ' data-etapas' : ''} data-subtotal="${subtotal - discount}">` +
         `<input type="hidden" name="tentativa" value="${esc(attempt)}"><input type="hidden" name="validade" value="${esc(validity)}">` +
         // Enter num campo envia o pedido (primeiro botão do formulário), não o "Aplicar" do cupom.
         (temCupom ? `<button class="sr-only" tabindex="-1" aria-hidden="true">${card ? 'Finalizar pedido' : 'Gerar Pix'}</button>` : '') +
-        etapaNav + grupos +
-        '</form>' + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, temProva, benefits) + '</div></section>',
+        grupos +
+        '</form>' + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, temProva, benefits, !previaToken) + '</div></section>',
     }, errors.length ? 422 : 200);
   }
   // "Aplicar" e "Remover" recarregam a tela sem criar pedido (formnovalidate: não exige o resto do formulário).
@@ -996,9 +1021,11 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       }
       if (estado === 'pix') {
         const main = `<div class="pix-box pix-box--pix"><h2>${esc(cTxt(c, 'pix_pagina_titulo'))}</h2>` +
+          pixStatus() +
           `<p class="pix-amount"><span>Valor do Pix</span><strong>${esc(brl(subtotal + ship.cents))}</strong></p>` +
           `<button type="button" class="button button--primary button--lg pix-copy">${icon('check', 18)} <span>${esc(cTxt(c, 'pix_copiar'))}</span></button>` +
           '<label class="pix-code-field">Pix copia e cola<textarea readonly rows="4">00020126&lt;código de exemplo da prévia&gt;5204000053039865802BR</textarea></label>' +
+          pixPassos() +
           `<p class="muted">Válido até 00/00, 00:00 (exemplo). ${esc(cTxt(c, 'pix_instrucao'))}</p></div>`;
         return render(res, { title: 'Prévia · Pix', minimal: true, robots: 'noindex,nofollow', ...checkoutLook(c, token),
           body: aviso + `<section class="wrap block checkout-page checkout-page--min">${steps(3)}<h1 class="page-title">Pague com Pix</h1><div class="checkout-grid"><div>${main}</div><aside class="checkout-summary"><h2>Itens</h2><ul class="summary-lines"><li><span>Chuteira Campo Exemplo <small>nº 40 · 1×</small></span><b>${esc(brl(subtotal))}</b></li></ul></aside></div></section>` });
@@ -1342,14 +1369,16 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         // Celular primeiro: valor, aviso e "Copiar código Pix" antes do QR Code (quem paga no próprio celular não lê o QR).
         // No computador o QR Code fica ao lado (store.css, .pix-box--pix).
         main = `<div class="pix-box pix-box--pix"><h2>${esc(cTxt(c, 'pix_pagina_titulo'))}</h2>` +
+          pixStatus() +
           `<p class="pix-amount"><span>Valor do Pix</span><strong>${esc(brl(o.pay.amount_cents ?? o.total_cents))}</strong></p>` +
           (o.pay.provider === 'mercadopago' ? `<p class="pix-processor">${icon('shield', 18)} <span>${pixProcessorNotice()}</span></p>` : '') +
           // O botão só aparece com JavaScript (ui.js); sem ele o código continua selecionável no campo.
           `<button type="button" class="button button--primary button--lg pix-copy" data-copy-pix aria-controls="pix-code" hidden>${icon('check', 18)} <span data-copy-label>${esc(cTxt(c, 'pix_copiar'))}</span></button>` +
           `<label class="pix-code-field">Pix copia e cola<textarea id="pix-code" readonly rows="4">${esc(o.pay.pix_code)}</textarea></label>` +
           (o.pay.pix_qr_data_uri?.startsWith('data:image/png;base64,') ? `<figure class="pix-qr-wrap"><img class="pix-qr" src="${esc(o.pay.pix_qr_data_uri)}" alt="QR Code Pix do pedido ${esc(o.order_number)}" width="240" height="240"><figcaption>Pagando de outro aparelho? Leia o QR Code no app do banco.</figcaption></figure>` : '') +
+          pixPassos() +
           `<p class="muted">Válido até ${esc(new Date(o.pay.expires_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}. ${esc(cTxt(c, 'pix_instrucao'))}</p>` +
-          `<meta http-equiv="refresh" content="15"><p><a class="button button--ghost" href="/pedido/${esc(o.id)}">Já paguei — atualizar</a></p></div>`;
+          `<meta http-equiv="refresh" content="15"><p><a class="button button--ghost" href="/pedido/${esc(o.id)}">Já paguei — verificar pagamento</a></p></div>`;
       } else if (pending) {
         main = '<div class="pix-box"><h2>Cobrança criada</h2><p>Não conseguimos exibir o QR Code agora. Atualize em alguns instantes ou fale com o atendimento informando o número do pedido.</p>' +
           `<meta http-equiv="refresh" content="20"><p><a class="button button--ghost" href="/pedido/${esc(o.id)}">Atualizar</a></p></div>`;

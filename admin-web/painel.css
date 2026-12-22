@@ -1556,3 +1556,11 @@ button, a, summary, label, select { touch-action: manipulation; }
 .link-row__txt strong { font-weight: 600; }
 .link-row__txt small { color: var(--muted, #667); }
 .link-row .btn { flex: none; }
+
+/* Editor do banner do checkout: prévia da imagem + enviar/escolher/remover. */
+.banner-editor { display: grid; gap: 10px; }
+.banner-editor__preview { border: 1.5px dashed var(--border); border-radius: var(--radius-sm); min-height: 80px; display: grid; place-items: center; overflow: hidden; background: var(--blue-50); }
+.banner-editor__preview img { width: 100%; height: auto; display: block; }
+.banner-editor__preview .field-help { padding: 14px; text-align: center; }
+.banner-editor__acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.banner-editor__acoes label.btn { cursor: pointer; }

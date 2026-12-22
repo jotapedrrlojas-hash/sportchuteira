@@ -192,7 +192,7 @@ function editor({ ctx, h, zona, i }) {
 }
 
 /** Biblioteca: imagens já usadas em banners (publicados e rascunho) + listagem do Storage quando permitido. */
-async function biblioteca(ctx, h, escolher) {
+export async function biblioteca(ctx, h, escolher) {
   const chaves = new Set();
   for (const c of [h.config, h.publicado]) {
     for (const b of c.banners) for (const k of [b.image_desktop, b.image_mobile]) if (k) chaves.add(k);

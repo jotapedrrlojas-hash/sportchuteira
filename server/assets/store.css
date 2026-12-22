@@ -1939,10 +1939,14 @@ body:has(.card-box) .whatsapp { display: none; }
 
 /* Parte 2: endereço revelável pelo CEP, cartões de frete (logo dos Correios só no expresso) e dica do CEP. */
 .checkout-form .field-hint { grid-column: 1 / -1; margin: -6px 0 0; color: var(--ink-soft); font-size: .84rem; }
-.checkout-form .endereco-detalhe { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; }
+/* Endereço compacto: rua+número e cidade+UF lado a lado, inclusive no celular quando couber. */
+.checkout-form .endereco-detalhe { grid-column: 1 / -1; display: grid; gap: 14px; }
 .checkout-form .endereco-detalhe[hidden] { display: none; }
-.checkout-form .endereco-detalhe > label { grid-column: span 3; display: grid; gap: 6px; font-weight: 700; font-size: .84rem; }
-.checkout-form .endereco-detalhe > label.wide { grid-column: 1 / -1; }
+.checkout-form .endereco-detalhe label { display: grid; gap: 6px; font-weight: 700; font-size: .84rem; }
+.checkout-form .campo-par { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: end; }
+.checkout-form .campo-par--rua { grid-template-columns: 2.2fr 1fr; }
+.checkout-form .campo-par--cidade { grid-template-columns: 1.6fr 1fr; }
+.checkout-form .campo-par > label:only-child { grid-column: 1 / -1; }
 .ship-list { grid-column: 1 / -1; display: grid; gap: 10px; }
 .ship-empty { margin: 0; padding: 14px 16px; border-radius: var(--r-md); border: 1.5px dashed var(--line-strong); background: var(--blue-soft); color: var(--ink-soft); font-size: .88rem; font-weight: 600; }
 /* Cartão de frete no modelo do print: selo redondo à esquerda, nome + prazo no meio, preço à direita. */
@@ -1958,9 +1962,10 @@ body:has(.card-box) .whatsapp { display: none; }
 .ship-card__price { color: var(--ink); font-weight: 800; white-space: nowrap; font-size: 1.05rem; }
 .ship-card__price--free { color: var(--green); }
 .ship-card:has(input:checked) .ship-card__logo { border-color: var(--blue); }
-@media (max-width: 899px) {
-  .checkout-form .endereco-detalhe { grid-template-columns: repeat(2, 1fr); }
-  .checkout-form .endereco-detalhe > label { grid-column: 1 / -1; }
+/* Frete escolhido com destaque claro (borda azul + brilho + fundo suave). */
+.ship-card:has(input:checked) { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); background: var(--blue-soft); }
+@media (max-width: 420px) {
+  .checkout-form .campo-par--cidade { grid-template-columns: 1fr .7fr; }
 }
 .ship-card[hidden] { display: none; }
 
@@ -1970,3 +1975,30 @@ body:has(.card-box) .whatsapp { display: none; }
 .pay-processor svg { flex: none; width: 16px; height: 16px; color: var(--blue); }
 .pay-btn-value { font-weight: 800; }
 .pay-btn-value::before { content: "·"; margin: 0 7px; opacity: .65; }
+
+/* Revisão do checkout: resumo editável (foto + numeração + ±quantidade, total refeito no servidor) e cupom no resumo. */
+.checkout-summary--editavel .summary-lines { display: grid; gap: 12px; }
+.sum-item { display: grid; grid-template-columns: 52px 1fr auto; align-items: center; gap: 12px; }
+.sum-thumb { width: 52px; height: 52px; border-radius: var(--r-md); overflow: hidden; background: var(--line); display: grid; place-items: center; }
+.sum-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.sum-info { display: grid; gap: 4px; min-width: 0; }
+.sum-name { font-size: .92rem; line-height: 1.25; }
+.sum-meta { color: var(--ink-soft); font-weight: 600; }
+.qty-mini { display: inline-flex; align-items: center; gap: 2px; justify-self: start; border: 1.5px solid var(--line-strong); border-radius: 999px; padding: 2px; margin-top: 2px; }
+.qty-mini .icon-btn { width: 28px; height: 28px; border: 0; background: transparent; border-radius: 999px; display: grid; place-items: center; cursor: pointer; color: var(--ink); }
+.qty-mini .icon-btn:disabled { opacity: .4; cursor: default; }
+.qty-mini .icon-btn:not(:disabled):hover { background: var(--blue-soft); color: var(--blue); }
+.qty-mini [data-qty-val] { min-width: 20px; text-align: center; font-weight: 800; font-size: .92rem; }
+.sum-price { font-weight: 800; white-space: nowrap; }
+.resumo-cupom-row { display: flex; gap: 8px; margin: 0 18px 14px; }
+.resumo-cupom-input { flex: 1; min-width: 0; padding: 10px 12px; border: 1.5px solid var(--line-strong); border-radius: var(--r-md); font: inherit; text-transform: uppercase; }
+.resumo-cupom-row .button { flex: none; }
+
+/* Tela Pix: situação "aguardando pagamento" e tutorial em 3 passos. */
+.pix-status { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 14px; padding: 7px 14px; border-radius: 999px; background: var(--blue-soft); color: var(--ink); font-weight: 700; font-size: .9rem; }
+.pix-status__dot { width: 9px; height: 9px; border-radius: 999px; background: var(--green); animation: pix-pulse 1.8s infinite; }
+@keyframes pix-pulse { 0% { box-shadow: 0 0 0 0 rgba(23,178,106,.45); } 70% { box-shadow: 0 0 0 7px rgba(23,178,106,0); } 100% { box-shadow: 0 0 0 0 rgba(23,178,106,0); } }
+@media (prefers-reduced-motion: reduce) { .pix-status__dot { animation: none; } }
+.pix-passos { list-style: none; margin: 16px 0 0; padding: 14px 16px; display: grid; gap: 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--white); }
+.pix-passos li { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; font-size: .9rem; color: var(--ink); }
+.pix-passo-n { width: 24px; height: 24px; border-radius: 999px; background: var(--blue); color: var(--white); font-weight: 800; font-size: .8rem; display: grid; place-items: center; }

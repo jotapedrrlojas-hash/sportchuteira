@@ -1287,7 +1287,11 @@ test('Pix MP aguardando: valor, aviso do Mercado Pago e copiar antes do QR Code;
   assert.ok(at('processado pelo Mercado Pago') < at('Copiar código Pix'));
   assert.ok(at('Copiar código Pix') < at('class="pix-qr"'), 'copy button comes before the QR Code');
   assert.match(box, /Válido até/);
-  assert.match(box, /Já paguei — atualizar/);
+  assert.match(box, /Já paguei — verificar pagamento/);
+  // Revisão: situação "aguardando pagamento" e tutorial em 3 passos (confirmação só no servidor).
+  assert.match(box, /class="pix-status"[^>]*>.*aguardando o pagamento/);
+  assert.match(box, /class="pix-passos"/);
+  assert.equal((box.match(/class="pix-passo-n"/g) || []).length, 3, 'tutorial do Pix tem 3 passos');
   assert.deepEqual(await p.state(), { order_status: 'awaiting_payment', pay_status: 'pending' });
 });
 

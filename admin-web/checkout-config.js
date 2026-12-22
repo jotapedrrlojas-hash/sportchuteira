@@ -3,6 +3,7 @@
 import { esc, icon, badge, cabecalho, carregando, campo, confirmar, dataHora } from './ui.js';
 import { CAMPOS_TEXTO, ESTILOS_BOTAO, OPCIONAIS, RESUMO_POSICOES, LAYOUTS, limparCheckout, corValida } from './checkout-textos.mjs';
 import { carregarHome } from './home-estado.js';
+import { biblioteca } from './banners.js';
 
 // Textos por seção (a chave é a mesma do servidor; o padrão aparece como placeholder em cinza).
 const TEXTOS_SECAO = {
@@ -74,8 +75,14 @@ export async function checkoutConfig(box, ctx) {
           '<fieldset class="checkout-config__opcionais"><legend>Banner do checkout</legend>' +
           '<p class="field-help">Aparece abaixo do cabeçalho e acima das etapas. Fica desligado ou sem imagem, não ocupa espaço. No celular aparece em faixa baixa.</p>' +
           checkbox('banner_on', 'Mostrar o banner no checkout', Boolean(cfg.banner_on)) +
-          campo('Imagem do banner (chave)', `<input data-chave-img="banner_img" maxlength="200" value="${esc(cfg.banner_img || '')}" placeholder="Chave de uma imagem já enviada à loja" autocapitalize="off" spellcheck="false">`, 'Use a chave de uma imagem já enviada à loja. Sem imagem, o banner não aparece.') +
+          '<div class="banner-editor">' +
+          '<div class="banner-editor__preview" data-banner-preview></div>' +
+          `<div class="banner-editor__acoes"><label class="btn btn--secondary btn--sm">${icon('upload', 14)} Enviar imagem<input type="file" accept="image/jpeg,image/png,image/webp" data-banner-upload hidden></label>` +
+          `<button type="button" class="btn btn--ghost btn--sm" data-banner-biblioteca>${icon('image', 14)} Escolher enviada</button>` +
+          `<button type="button" class="btn btn--ghost btn--sm" data-banner-remover${cfg.banner_img ? '' : ' hidden'}>${icon('close', 14)} Remover</button></div>` +
+          campo('Imagem do banner (chave)', `<input data-chave-img="banner_img" maxlength="200" value="${esc(cfg.banner_img || '')}" placeholder="Chave de uma imagem já enviada à loja" autocapitalize="off" spellcheck="false">`, 'Envie, escolha uma imagem já enviada, ou cole a chave. Sem imagem, o banner não aparece.') +
           campo('Texto alternativo', `<input data-chave="banner_alt" maxlength="120" value="${esc(cfg.banner_alt || '')}" placeholder="Descreva a imagem (acessibilidade)">`, 'Descreve a imagem para leitores de tela.') +
+          '</div>' +
           '</fieldset>' +
         '</div></div>' +
         '<div class="card"><div class="card-head"><div><h2>Finalização</h2><p>Títulos dos blocos, botões e campos opcionais.</p></div></div><div class="card-body form">' +
@@ -138,8 +145,36 @@ export async function checkoutConfig(box, ctx) {
   for (const inp of box.querySelectorAll('[data-chave-img]')) inp.oninput = () => {
     const k = inp.dataset.chaveImg, v = inp.value.trim();
     if (v) cfg[k] = v; else delete cfg[k];
+    if (k === 'banner_img') pintarBanner();
     atualizar();
   };
+  // Banner: prévia da imagem, enviar (upload) e escolher da biblioteca de imagens já enviadas.
+  const bannerPreview = box.querySelector('[data-banner-preview]');
+  const bannerInput = box.querySelector('[data-chave-img="banner_img"]');
+  const bannerRemover = box.querySelector('[data-banner-remover]');
+  const pintarBanner = () => {
+    if (!bannerPreview) return;
+    const k = cfg.banner_img;
+    bannerPreview.innerHTML = k ? `<img src="${esc(ctx.imagem(k, 720))}" alt="" loading="lazy">` : '<span class="field-help">Nenhuma imagem escolhida — o banner fica desligado.</span>';
+    if (bannerRemover) bannerRemover.hidden = !k;
+  };
+  const definirBanner = (k) => {
+    if (k) cfg.banner_img = k; else delete cfg.banner_img;
+    if (bannerInput) bannerInput.value = k || '';
+    pintarBanner(); atualizar();
+  };
+  pintarBanner();
+  const bannerUpload = box.querySelector('[data-banner-upload]');
+  if (bannerUpload) bannerUpload.onchange = async () => {
+    const f = bannerUpload.files && bannerUpload.files[0];
+    if (!f) return;
+    try { definirBanner(await ctx.enviarFoto('banners', f)); ctx.aviso('Imagem do banner enviada.'); }
+    catch (e) { ctx.falha(e); }
+    finally { bannerUpload.value = ''; }
+  };
+  const bannerBiblioteca = box.querySelector('[data-banner-biblioteca]');
+  if (bannerBiblioteca) bannerBiblioteca.onclick = () => biblioteca(ctx, h, definirBanner);
+  if (bannerRemover) bannerRemover.onclick = () => definirBanner('');
   // Cor
   const cor = box.querySelector('[data-cor]');
   const corLimpar = box.querySelector('[data-cor-limpar]');
