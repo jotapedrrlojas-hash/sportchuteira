@@ -11,6 +11,18 @@
     return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   };
 
+  /* Camisa de brinde: trocar o tamanho reenvia o formulário (o servidor guarda a escolha e recarrega).
+     Na finalização, guarda antes o que já foi digitado para não perder nada. */
+  var brindeSalvar = null;
+  document.addEventListener('change', function (e) {
+    var sel = e.target && e.target.closest ? e.target.closest('[data-brinde-select]') : null;
+    if (!sel) return;
+    var f = sel.closest('form');
+    if (!f) return;
+    if (brindeSalvar) { try { brindeSalvar(); } catch (err) { /* segue sem guardar */ } }
+    f.submit();
+  });
+
   /* Aviso rápido no rodapé da tela. */
   var toastEl = $('[data-toast]');
   var toastTimer;
@@ -353,6 +365,7 @@
         sessionStorage.setItem('sc_checkout_campos', JSON.stringify(dados));
       } catch (e) { /* navegação privada: segue sem guardar */ }
     };
+    brindeSalvar = salvarCampos;
     (function restaurarCampos() {
       var raw = null;
       try { raw = sessionStorage.getItem('sc_checkout_campos'); sessionStorage.removeItem('sc_checkout_campos'); } catch (e) { return; }

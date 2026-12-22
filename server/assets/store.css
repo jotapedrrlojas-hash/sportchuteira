@@ -2042,3 +2042,9 @@ body:has(.card-box) .whatsapp { display: none; }
 .pix-passos { list-style: none; margin: 16px 0 0; padding: 14px 16px; display: grid; gap: 10px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--white); }
 .pix-passos li { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; font-size: .9rem; color: var(--ink); }
 .pix-passo-n { width: 24px; height: 24px; border-radius: 999px; background: var(--blue); color: var(--white); font-weight: 800; font-size: .8rem; display: grid; place-items: center; }
+/* Camisa de brinde: seletor de tamanho (PP–GG) no card do brinde e no resumo. Só o rótulo muda. */
+.brinde-tamanho { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.brinde-tamanho__campo { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: .82rem; font-weight: 700; color: var(--ink); }
+.brinde-tamanho select { min-width: 76px; padding: 8px 10px; }
+.gift-line .brinde-tamanho { margin-top: 6px; }
+.gift-line > span { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; }

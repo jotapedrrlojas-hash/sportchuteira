@@ -122,6 +122,19 @@ export function parseCart(value) {
 }
 const serializeCart = (lines) => [...lines].slice(0, MAX_LINES).map(([s, q]) => `${s}*${q}`).join('~');
 
+// Tamanho escolhido para a camisa de brinde (cookie sc_brinde). É só o rótulo do pedido: preço, SKU e estoque não mudam.
+const BRINDE = 'sc_brinde';
+const TAMANHOS_BRINDE = ['PP', 'P', 'M', 'G', 'GG'];
+export function parseGiftSizes(value) {
+  const sizes = new Map();
+  for (const piece of String(value ?? '').split('~').slice(0, MAX_LINES)) {
+    const [sku, size] = piece.split('*');
+    if (SKU.test(sku ?? '') && TAMANHOS_BRINDE.includes(size)) sizes.set(sku, size);
+  }
+  return sizes;
+}
+const serializeGiftSizes = (sizes) => [...sizes].slice(0, MAX_LINES).map(([s, t]) => `${s}*${t}`).join('~');
+
 /** Transação no pg.Pool (produção) ou no PGlite (testes). */
 async function inTransaction(db, fn) {
   if (typeof db.connect === 'function') {
@@ -616,6 +629,18 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     res.redirect(303, '/carrinho');
   });
 
+  // Camisa de brinde: o cliente escolhe o tamanho (PP–GG). Guardado no cookie e aplicado ao rótulo do item do pedido.
+  router.post('/carrinho/brinde-tamanho', limiter(60), sameOrigin, form, (req, res) => {
+    const sku = String(req.body.sku ?? '');
+    const tamanho = String(req.body.tamanho ?? '');
+    if (SKU.test(sku) && TAMANHOS_BRINDE.includes(tamanho)) {
+      const sizes = parseGiftSizes(readCookie(req, BRINDE));
+      sizes.set(sku, tamanho);
+      cookie(res, BRINDE, serializeGiftSizes(sizes), 60 * 60 * 24 * 30);
+    }
+    res.redirect(303, req.body.destino === 'finalizar' ? '/finalizar' : '/carrinho');
+  });
+
   const steps = (current) => '<ol class="checkout-steps" aria-label="Etapas da compra">' +
     ['Carrinho', 'Dados', 'Entrega', 'Pagamento', 'Confirmação'].map((label, i) =>
       `<li data-label="${label}"${i < current ? ' class="is-done"' : ''}${i === current ? ' aria-current="step"' : ''}><span class="sr-only">${label}</span></li>`).join('') + '</ol>';
@@ -631,9 +656,24 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     `<li>${icon('swap', 16)} <span>Troca de numeração conforme a <a href="/trocas-e-devolucoes">política de trocas</a></span></li></ul>` +
     paymentBadges({ card, className: 'pay-badges--sm' });
   /** Linhas de brinde (preço zero) e avisos de "quanto falta" para ganhar um benefício. */
+  // Seletor de tamanho da camisa de brinde (só quando o tamanho é de vestuário). Troca só o rótulo; preço/SKU/estoque não mudam.
+  const brindeSeletor = (g, destino) => TAMANHOS_BRINDE.includes(g.size)
+    ? `<form method="post" action="/carrinho/brinde-tamanho" class="brinde-tamanho" data-brinde-form><input type="hidden" name="sku" value="${esc(g.sku)}"><input type="hidden" name="destino" value="${destino}">` +
+      `<label class="brinde-tamanho__campo"><span>Tamanho da camisa</span><select class="select" name="tamanho" data-brinde-select aria-label="Tamanho da camisa do brinde">${TAMANHOS_BRINDE.map((t) => `<option value="${t}"${t === g.size ? ' selected' : ''}>${t}</option>`).join('')}</select></label>` +
+      '<noscript><button class="button button--ghost">Trocar tamanho</button></noscript></form>'
+    : '';
+  // Tamanho escolhido pelo cliente (cookie): sobrescreve só o rótulo exibido do brinde de vestuário.
+  const aplicarTamanhoBrinde = (req, benefits) => {
+    const escolhas = parseGiftSizes(readCookie(req, BRINDE));
+    for (const g of benefits?.gifts ?? []) {
+      const t = escolhas.get(g.sku);
+      if (t && TAMANHOS_BRINDE.includes(g.size)) g.size = t;
+    }
+    return benefits;
+  };
   // Brinde: linha a R$ 0,00 (o pedido grava o item com preço zero; sports.apply_order_campaigns).
-  const giftLines = (benefits) => (benefits?.gifts ?? []).map((g) =>
-    `<li class="gift-line"><span>${icon('box', 14)} <b>Brinde:</b> ${esc(g.product_name)} <small>${g.size ? esc(g.size) + ' · ' : ''}1× · ${esc(g.campaign)}</small></span><b>R$ 0,00</b></li>`).join('');
+  const giftLines = (benefits, seletor = false) => (benefits?.gifts ?? []).map((g) =>
+    `<li class="gift-line"><span>${icon('box', 14)} <b>Brinde:</b> ${esc(g.product_name)} <small>${g.size ? esc(g.size) + ' · ' : ''}1× · ${esc(g.campaign)}</small>${seletor ? brindeSeletor(g, 'finalizar') : ''}</span><b>R$ 0,00</b></li>`).join('');
   // "Quanto falta" das outras promoções (a principal aparece em destaque no topo do carrinho). Texto de admin-web/regra-promocao.mjs.
   const hintsBox = (benefits) => {
     // Regras cujo benefício já está aplicado (brinde ganho ou desconto ativo): não mostram "falta X".
@@ -674,11 +714,11 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `<button type="button" class="icon-btn" data-qty-delta="1" aria-label="Aumentar quantidade">${icon('plus', 16)}</button>` +
       `</span></span><b class="sum-price">${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`
     : `<li><span>${esc(i.product_name)} <small>${isComboPage(i.slug) ? '' : `nº ${esc(i.size_label)} · `}${i.quantity}×</small></span><b>${esc(brl(i.unit_price_cents * i.quantity))}</b></li>`;
-  const summary = (items, subtotal, option = null, coupon = null, extra = '', benefits = noBenefits(), editavel = false) => {
+  const summary = (items, subtotal, option = null, coupon = null, extra = '', benefits = noBenefits(), editavel = false, brindeSeletorOn = false) => {
     const campaign = benefits?.discount_cents ?? 0;
     return `<aside class="checkout-summary${editavel ? ' checkout-summary--editavel' : ''}"><h2>Resumo do pedido</h2><ul class="summary-lines">` +
     items.map((i) => sumLine(i, editavel)).join('') +
-    giftLines(benefits) +
+    giftLines(benefits, brindeSeletorOn) +
     `</ul><dl class="totals"><div><dt>Subtotal</dt><dd>${esc(brl(subtotal))}</dd></div>` +
     (campaign ? `<div class="discount"><dt>${esc(benefits.discount?.campaign ?? 'Promoção')}</dt><dd>− ${esc(brl(campaign))}</dd></div>` : '') +
     (coupon?.discount ? `<div class="discount"><dt>Cupom ${esc(coupon.code)}</dt><dd>− ${esc(brl(coupon.discount))}</dd></div>` : '') +
@@ -692,13 +732,14 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   router.get('/carrinho', async (req, res, next) => {
     try {
       const { items, subtotal, missing, benefits } = await priced(parseCart(readCookie(req, CART)));
+      aplicarTamanhoBrinde(req, benefits);
       const saved = items.length ? await savedCouponFor(req, res, subtotal - (benefits.discount_cents ?? 0)) : {};
       const savedNote = saved.coupon ? `<p class="coupon-saved is-ok">${icon('tag', 16)} <span>Cupom <b>${esc(saved.coupon.code)}</b> aplicado ✅</span></p>`
         : saved.hint ? `<p class="coupon-saved">${icon('tag', 16)} <span>${esc(saved.hint)}</span></p>` : '';
       const giftCards = (benefits.gifts ?? []).map((g) =>
         `<article class="cart-line cart-line--gift"><span class="cart-thumb" aria-hidden="true">${thumb({ storage_key: g.storage_key, alt_text: '' })}</span><div><p class="gift-flag">${icon('box', 14)} Brinde da promoção ${esc(g.campaign)}</p><strong>${esc(g.product_name)}</strong>` +
         `<p class="muted">${g.size ? 'Tamanho ' + esc(g.size) + ' · ' : ''}${esc(g.color ?? '')} · 1 unidade</p><p class="price"><b>R$ 0,00</b> <small class="gift-free">Brinde</small></p></div>` +
-        '<div class="cart-line-actions"><small class="muted">Incluído automaticamente enquanto a compra cumprir a condição.</small></div></article>').join('');
+        `<div class="cart-line-actions">${brindeSeletor(g, 'carrinho')}<small class="muted">Incluído automaticamente enquanto a compra cumprir a condição.</small></div></article>`).join('');
       const social = items.length ? await proof().catch(() => '') : '';
       const body = !items.length
         ? `<section class="wrap block"><div class="empty">${icon('bag', 40)}<h1 class="page-title">Seu carrinho está vazio</h1><p>Escolha sua chuteira por tipo de campo, marca ou numeração.</p><p><a class="button button--primary button--lg" href="/catalogo">Ver chuteiras ${icon('arrow')}</a></p></div></section>`
@@ -835,7 +876,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         // Enter num campo envia o pedido (primeiro botão do formulário), não o "Aplicar" do cupom.
         (temCupom ? `<button class="sr-only" tabindex="-1" aria-hidden="true">${card ? 'Finalizar pedido' : 'Gerar Pix'}</button>` : '') +
         grupos +
-        '</form>' + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, temProva, benefits, !previaToken) + '</div></section>',
+        '</form>' + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, temProva, benefits, !previaToken, !previaToken) + '</div></section>',
     }, errors.length ? 422 : 200);
   }
   // "Aplicar" e "Remover" recarregam a tela sem criar pedido (formnovalidate: não exige o resto do formulário).
@@ -975,6 +1016,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       scopeOf(req, res);
       const { items, subtotal, benefits } = await priced(parseCart(readCookie(req, CART)));
       if (!items.length) return res.redirect(303, '/carrinho');
+      aplicarTamanhoBrinde(req, benefits);
       const saved = await savedCouponFor(req, res, subtotal - (benefits.discount_cents ?? 0));
       const eventId = conversions ? eventIdFrom(null, 'ini') : '';
       if (conversions) {
@@ -1047,6 +1089,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       const scope = scopeOf(req, res);
       const { items, subtotal, benefits } = await priced(parseCart(readCookie(req, CART)));
       if (!items.length) return res.redirect(303, '/carrinho');
+      aplicarTamanhoBrinde(req, benefits);
       let attempt = UUID.test(req.body.tentativa ?? '') ? req.body.tentativa.toLowerCase() : randomUUID();
       let validity = keptValidity(req.body.validade);
       if (!validity) { validity = freshValidity(); attempt = randomUUID(); }
@@ -1113,8 +1156,13 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
             // cobrança expira sozinho; o cliente confere as novas condições antes de pagar.
             log('checkout.campanha.mudou', order.order_id);
             const fresh = await priced(parseCart(readCookie(req, CART)));
+            aplicarTamanhoBrinde(req, fresh.benefits);
             return checkoutForm(res, { ...fresh, buyer: { ...buyer, cpf: '' }, couponsOn, remind, cfg: checkoutCfg, attempt: randomUUID(), coupon: coupon?.code ? { code: coupon.code } : null,
               errors: ['As condições da promoção mudaram agora há pouco. Confira o resumo atualizado e finalize de novo.'] });
+          }
+          // Tamanho escolhido para a camisa de brinde: ajusta só o rótulo do item (preço, SKU e estoque reservado não mudam).
+          for (const [sku, size] of parseGiftSizes(readCookie(req, BRINDE))) {
+            await db.query('UPDATE sports.order_items SET size_snapshot = $2 WHERE order_id = $1 AND sku_snapshot = $3 AND is_gift AND unit_price_cents = 0', [order.order_id, size, sku]);
           }
         } catch (error) {
           log('checkout.campanha.erro', error?.code ?? 'SEM_CODIGO');
