@@ -1568,3 +1568,133 @@ button, a, summary, label, select { touch-action: manipulation; }
 .link-row__txt strong { font-weight: 600; }
 .link-row__txt small { color: var(--muted, #667); }
 .link-row .btn { flex: none; }
+
+
+/* Funil e conversão. Tema local à aba. */
+.sc-funnel{container-type:inline-size;display:grid;gap:17px;min-width:0;--f-accent:#086bff;--f-edge:#dbe4f1;--f-panel:#fff;--f-blue:#125ccf;--f-wash:#eff6ff}
+[data-tema=escuro] .sc-funnel{--f-edge:#24324a;--f-panel:#101827;--f-blue:#8dbbff;--f-wash:#142646}
+.sc-funnel__head{display:flex;justify-content:space-between;align-items:flex-end;gap:18px;padding:4px 0 9px}
+.sc-funnel__head h2{font-size:clamp(31px,4cqi,48px);line-height:1.08;letter-spacing:-.05em;font-weight:750;margin:10px 0 7px}
+.sc-funnel__head p{font-size:14px;color:var(--muted)}
+.sc-funnel__eyebrow{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.16em;font-weight:800;color:var(--f-blue)}
+.sc-funnel__eyebrow i{display:inline-block;width:7px;height:7px;border-radius:100%;background:var(--f-accent);margin-right:5px}
+.sc-funnel__period{display:flex;gap:3px;padding:4px;border:1px solid var(--f-edge);border-radius:11px;background:var(--f-panel);align-self:flex-end;flex:none}
+.sc-funnel__period button{border:0;border-radius:7px;background:none;color:var(--muted);min-height:34px;padding:0 12px;font:650 12px var(--font);white-space:nowrap;cursor:pointer}
+.sc-funnel__period button:hover{background:var(--hover);color:var(--text)}
+.sc-funnel__period button[aria-pressed=true]{background:var(--f-accent);color:#fff}
+.sc-funnel__metrics{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:var(--f-panel);border:1px solid var(--f-edge);border-radius:14px}
+.sc-funnel__metric{display:grid;align-content:start;gap:5px;padding:14px 13px;min-width:0}
+.sc-funnel__metric+.sc-funnel__metric{border-left:1px solid var(--f-edge)}
+.sc-funnel__metric small{font-size:11px;line-height:1.25;font-weight:650;color:var(--muted);min-height:2.5em}
+.sc-funnel__metric strong{font-size:clamp(21px,2.9cqi,33px);letter-spacing:-.055em;line-height:1.08;font-variant-numeric:tabular-nums}
+.sc-funnel__metric span{color:var(--muted);font-size:10px;line-height:1.35}
+.sc-funnel__metric:first-child strong{color:var(--f-blue)}
+.sc-funnel__overview{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:14px;align-items:stretch}
+.sc-funnel .panel{min-width:0;border:1px solid var(--f-edge);border-radius:16px;background:var(--f-panel);padding:19px;margin:0;box-shadow:none}
+.sc-funnel h3{font-size:19px;letter-spacing:-.027em;margin-top:5px}
+.sc-funnel .panel>p,.sc-funnel__muted{font-size:12px;color:var(--muted);margin-top:5px}
+.sc-funnel .funil{display:grid;gap:0;margin:10px 0 0;padding:0;list-style:none}
+.sc-funnel .funil li{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 8px;border:0;border-bottom:1px solid var(--f-edge);padding:7px 0;background:none;border-radius:0;font-size:12px}
+.sc-funnel .funil li:last-child{border-bottom:0}
+.sc-funnel .funil li b{font-size:15px;font-variant-numeric:tabular-nums}
+.sc-funnel .funil .barra{grid-column:1/-1;height:4px;margin:0;background:var(--track);border-radius:10px}
+.sc-funnel .funil .barra i{display:block;height:100%;background:linear-gradient(90deg,#1962ec,#4eb9fa);border-radius:10px}
+.sc-funnel .funil small{grid-column:1/-1;font-size:10px;color:var(--muted)}
+.sc-funnel .funil small:empty{display:none}
+.sc-funnel__visits .funil li{grid-template-columns:27px minmax(0,1fr) auto}
+.sc-funnel__visits .sc-step-icon{display:grid;place-items:center;width:25px;height:23px;border-radius:6px;background:var(--f-wash);color:var(--f-blue);font-size:10px;font-weight:750;font-variant-numeric:tabular-nums}
+.sc-funnel__visits .funil .barra,.sc-funnel__visits .funil small{grid-column:2/-1}
+.sc-funnel__visits .sc-step-name{font-weight:630}
+.sc-funnel [data-diagnostico] .funil{grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}
+.sc-funnel [data-diagnostico] .funil li{background:var(--surface-2);border:1px solid var(--f-edge);border-radius:10px;padding:10px}
+.sc-funnel [data-diagnostico] .funil li:last-child .barra i{background:#25a86f}
+.sc-funnel .sc-status-title{margin-top:17px;font-size:15px}
+.sc-funnel .kpis--compacto{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 19px;margin-top:8px}
+.sc-funnel .kpis--compacto .kpi{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;gap:1px 9px;padding:9px 4px;min-height:0;border:0;border-top:1px solid var(--f-edge);border-radius:0;background:none;box-shadow:none;text-align:left;opacity:1;transform:none;animation:none}
+.sc-funnel .kpis--compacto .kpi::before,.sc-funnel .kpis--compacto .kpi::after{display:none}
+.sc-funnel .kpis--compacto .kpi .kpi-top{font-size:12px;grid-column:1;grid-row:1;min-height:0;font-weight:650}
+.sc-funnel .kpis--compacto .kpi strong{font-size:17px;grid-column:2;grid-row:1/3;align-self:center;margin:0}
+.sc-funnel .kpis--compacto .kpi small{font-size:10px;color:var(--muted)}
+.sc-funnel .kpis--compacto button:hover,.sc-funnel .kpi[aria-expanded=true]{background:var(--f-wash)}
+.sc-funnel [data-situacao=pix_aberto] strong{color:var(--amber-ink)}
+.sc-funnel [data-situacao=cartao_recusado] strong{color:var(--red-text)}
+.sc-funnel__notes,.sc-funnel>p{font-size:12px;color:var(--muted)}
+.sc-funnel>p+.sc-funnel__notes{margin-top:-10px}
+.sc-funnel__notes summary{color:var(--f-blue);font-weight:650;cursor:pointer;min-height:26px;align-content:center}
+.sc-funnel__notes p{padding:6px 0}
+.sc-funnel__detail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.sc-funnel .tabela{overflow-x:auto;margin-top:10px}
+.sc-funnel .tabela th{font-size:11px;white-space:nowrap;color:var(--muted)}
+.sc-funnel .tabela td{font-size:13px;font-variant-numeric:tabular-nums}
+.sc-funnel__daily table{min-width:610px}
+@container(max-width:850px){.sc-funnel__metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.sc-funnel__metric:nth-child(4){border-left:0}.sc-funnel__metric:nth-child(n+4){border-top:1px solid var(--f-edge)}}
+@container(max-width:680px){.sc-funnel__overview,.sc-funnel__detail{grid-template-columns:minmax(0,1fr)}}
+@container(max-width:450px){.sc-funnel__head{display:grid;align-items:start;gap:12px}.sc-funnel__head p{font-size:12px}.sc-funnel__period button{flex:1}.sc-funnel__metric{padding:10px}.sc-funnel__metric small{font-size:10px}.sc-funnel__metric span{font-size:9px}.sc-funnel .panel{padding:14px}.sc-funnel [data-diagnostico] .funil,.sc-funnel .kpis--compacto{grid-template-columns:1fr}}
+.sc-funnel .kpis--compacto button strong::after{content:'›';color:var(--f-blue);margin-left:8px;font-size:14px}
+.sc-funnel .kpis--compacto button[aria-expanded=true] strong::after{content:'⌄'}
+.sc-funnel__overview{grid-template-columns:minmax(0,2.45fr) minmax(0,1fr)}
+.sc-funnel__journey-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sc-funnel__journey-head h3{font-size:24px}
+.sc-funnel__measure{flex:none;padding:4px 8px;border:1px solid var(--f-edge);border-radius:6px;font-size:10px;color:var(--muted)}
+.sc-funnel__visits .funil{margin:15px 0}
+.sc-funnel__visits .funil li{grid-template-columns:31px minmax(0,1fr) minmax(54px,auto);gap:5px 10px;padding:9px 0 10px}
+.sc-funnel__visits .funil li b{font-size:20px;line-height:1.1;text-align:right;letter-spacing:-.02em}
+.sc-funnel__visits .funil small{font-size:11px}
+.sc-funnel__visits .funil .barra{height:7px}
+.sc-funnel__visits .sc-step-icon{width:29px;height:26px}
+.sc-funnel__visits .sc-step-name{font-size:13px}
+.sc-funnel__visits .funil li.sc-step-drop .barra i{background:#df9b46}
+.sc-funnel__visits .sc-step-drop small{color:var(--amber-ink);font-weight:650}
+.sc-funnel__reading{display:grid;grid-template-rows:1fr 1fr;border:1px solid var(--f-edge);border-radius:16px;background:var(--f-panel);overflow:hidden}
+.sc-funnel__reading section{display:flex;flex-direction:column;justify-content:center;padding:19px;gap:5px;min-width:0}
+.sc-funnel__reading strong{display:block;font-size:clamp(29px,4.2cqi,52px);line-height:1.05;font-weight:740;letter-spacing:-.06em;font-variant-numeric:tabular-nums}
+.sc-funnel__conversion{background:radial-gradient(ellipse at 95% 0%,var(--f-wash),transparent 90%);color:var(--f-blue)}
+.sc-funnel__drop{border-top:1px solid var(--f-edge)}
+.sc-funnel__drop .sc-funnel__eyebrow{color:var(--amber-ink)}
+.sc-funnel__reading p{color:var(--muted);font-size:12px;line-height:1.35}
+.sc-funnel__metrics{grid-template-columns:repeat(5,minmax(0,1fr))}
+.sc-funnel__metric:first-child strong{color:var(--text)}
+.sc-funnel__metric .sc-funnel__eyebrow{display:none}
+@container(max-width:700px){.sc-funnel__overview{grid-template-columns:minmax(0,1fr)}.sc-funnel__reading{grid-template-columns:1fr 1fr;grid-template-rows:1fr}.sc-funnel__reading section{padding:14px}.sc-funnel__drop{border-top:0;border-left:1px solid var(--f-edge)}.sc-funnel__metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container(max-width:420px){.sc-funnel__measure{display:none}.sc-funnel__journey-head h3{font-size:21px}.sc-funnel__visits .funil li{gap:4px 7px}.sc-funnel__visits .funil li b{font-size:18px}.sc-funnel__reading .sc-funnel__eyebrow{font-size:9px;letter-spacing:.1em}}
+
+/* Histórico visual e sinais de conversão. */
+.sc-funnel .sc-history-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.sc-funnel .sc-history-head h3{font-size:23px}
+.sc-funnel .sc-series-toggle{align-self:auto}
+.sc-funnel .sc-series-toggle button{min-height:31px;padding-inline:9px}
+.sc-history-chart{margin-top:17px;padding:12px 16px 11px;background:var(--surface-2);border:1px solid var(--f-edge);border-radius:12px}
+.sc-chart-legend{display:flex;align-items:center;gap:6px;color:var(--text-2);font-size:12px;font-weight:650}
+.sc-chart-legend i{width:7px;height:7px;border-radius:50%;background:var(--f-accent)}
+.sc-chart-grid{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:10px}
+.sc-chart-axis{height:148px;padding:8px 0;display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-size:10px;color:var(--muted)}
+.sc-chart-grid svg{width:100%;height:148px;display:block;overflow:visible}
+.sc-chart-lines{stroke:var(--f-edge);fill:none;vector-effect:non-scaling-stroke}
+.sc-chart-series{stroke:var(--f-accent);stroke-width:2.6;stroke-linejoin:round;fill:none;vector-effect:non-scaling-stroke}
+[data-tema=escuro] .sc-chart-series{stroke:#6eaeff}
+.sc-chart-dot{fill:var(--f-blue);stroke:var(--f-panel);stroke-width:1.3;vector-effect:non-scaling-stroke}
+.sc-chart-dates{grid-column:2;display:flex;justify-content:space-between;color:var(--muted);font-size:10px}
+.sc-history-table{margin-top:12px}
+.sc-history-table summary{color:var(--f-blue);font-size:12px;font-weight:700;cursor:pointer;padding:6px 0}
+.sc-funnel [data-diagnostico] .funil li{grid-template-columns:25px minmax(0,1fr);gap:6px 8px;padding:12px;background:var(--surface-2)}
+.sc-funnel [data-diagnostico] .sc-pay-step{display:grid;place-items:center;border-radius:5px;width:24px;height:23px;background:var(--f-wash);color:var(--f-blue);font-size:10px;font-weight:750}
+.sc-funnel [data-diagnostico] .sc-pay-label{font-weight:650}
+.sc-funnel [data-diagnostico] .funil b{grid-column:1/-1;font-size:25px;line-height:1.1;grid-row:2;letter-spacing:-.045em}
+.sc-funnel [data-diagnostico] .funil li:last-child b{color:var(--green-ink)}
+.sc-funnel .kpis.kpis--compacto{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.sc-funnel .kpis--compacto .kpi{border:1px solid var(--f-edge);border-radius:9px;padding:8px 10px;grid-template-columns:8px minmax(0,1fr) auto}
+.sc-funnel .kpis--compacto .kpi::before{content:'';display:block;position:static;grid-column:1;grid-row:1/3;align-self:center;width:6px;height:6px;border-radius:100%;background:var(--muted)}
+.sc-funnel .kpis--compacto .kpi[data-tom=warning]::before{background:#d39342}
+.sc-funnel .kpis--compacto .kpi[data-tom=danger]::before{background:#ef7c79}
+.sc-funnel .kpis--compacto .kpi .kpi-top,.sc-funnel .kpis--compacto .kpi small{grid-column:2}
+.sc-funnel .kpis--compacto .kpi strong{grid-column:3}
+.sc-funnel .sc-rank{list-style:none;margin:10px 0 0;padding:0}
+.sc-funnel .sc-rank li{display:grid;grid-template-columns:26px minmax(0,1fr) auto;align-items:center;gap:9px;padding:10px 0;border-bottom:1px solid var(--f-edge)}
+.sc-funnel .sc-rank li:last-child{border-bottom:0;padding-bottom:0}
+.sc-rank-index{display:grid;place-items:center;width:24px;height:24px;border-radius:6px;background:var(--f-wash);color:var(--f-blue);font-size:10px;font-weight:750}
+.sc-funnel .sc-rank b{display:block;font-size:13px;line-height:1.2;overflow-wrap:anywhere}
+.sc-funnel .sc-rank small{display:block;color:var(--muted);font-size:10px;font-weight:500;padding-top:2px}
+.sc-funnel .sc-rank strong{font-size:15px;font-variant-numeric:tabular-nums;text-align:right;line-height:1.2}
+.sc-funnel .sc-rank .sc-rank-gap{color:var(--amber-ink);font-weight:700}
+@container(max-width:680px){.sc-funnel .sc-history-head{flex-direction:column}.sc-funnel .sc-series-toggle{width:100%}}
+@container(max-width:450px){.sc-funnel .sc-series-toggle button{padding-inline:5px;min-height:37px}.sc-history-chart{padding-inline:10px}.sc-funnel .kpis.kpis--compacto{grid-template-columns:1fr}.sc-funnel [data-diagnostico] .funil li{padding:9px}.sc-funnel [data-diagnostico] .funil b{grid-row:1;grid-column:3;font-size:20px}.sc-funnel [data-diagnostico] .funil li{grid-template-columns:25px minmax(0,1fr) auto}}
