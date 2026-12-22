@@ -15,6 +15,7 @@ import { createPixAvulsoPainel, aplicarPixAvulso, PREFIXO_AVULSO } from './pix-a
 import { integrationStatus, reportIntegrations } from './integracoes.mjs';
 import { createRastrocodeClient } from './rastrocode.mjs';
 import { createRastrocodePainel } from './rastrocode-painel.mjs';
+import { metaRoutes } from './meta-ads.mjs';
 import { tiktokAdsConfig, createTikTokAdsClient, createTikTokAdsRoutes } from './tiktok-ads.mjs';
 import { cpfKey as lerChaveCpf } from './cpf-cripto.mjs';
 import { whatsappCloudConfig, createWhatsAppCloudClient, createPaymentWhatsApp } from './whatsapp-cloud.mjs';
@@ -226,6 +227,7 @@ export async function createServerApp(env = process.env) {
     },
     log: (...a) => console.error(...a),
   }));
+  app.use(metaRoutes({ db, env, express, auth: api, panelOrigins }));
   // TikTok Ads (migração 031): métricas reais por campanha, buscadas com o token guardado só na Vercel.
   const tiktokAds = tiktokAdsConfig(env);
   if (tiktokAds && !tiktokAds.error) {
