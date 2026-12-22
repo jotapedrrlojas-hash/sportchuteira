@@ -6,12 +6,12 @@ import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { createTikTokAdsClient, syncTikTokAds, alertasTrafego } from '../server/tiktok-ads.mjs';
 
-async function setup(t) {
+async function setup(t, ate = Infinity) {
   const db = new PGlite();
   t.after(() => db.close());
   await db.exec("create role anon; create role authenticated; create schema auth; create function auth.uid() returns uuid language sql as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;");
   const dir = new URL('../db/migrations/', import.meta.url);
-  for (const n of (await readdir(dir)).filter((s) => s.endsWith('.sql')).sort()) await db.exec(await readFile(new URL(n, dir), 'utf8'));
+  for (const n of (await readdir(dir)).filter((s) => s.endsWith('.sql') && Number(s.slice(0, 3)) <= ate).sort()) await db.exec(await readFile(new URL(n, dir), 'utf8'));
   const ids = { dono: randomUUID(), marketing: randomUUID(), atendimento: randomUUID() };
   await db.query("insert into sports.admins (subject_id, role) values ($1, 'superadmin'), ($2, 'marketing'), ($3, 'atendimento')", [ids.dono, ids.marketing, ids.atendimento]);
   const rpc = async (who, acao, dados = {}) => {
@@ -262,4 +262,33 @@ test('Meta exige pagamento paid na receita aprovada e mantém as compras da plat
   assert.equal(unpaid.situacoes.pendentes, 1);
   assert.equal(unpaid.linhas[0].receita, 0);
   assert.equal(unpaid.linhas[0].compras_plataforma, 3);
+});
+
+test('069 sobre banco 068 com dados mantém TikTok, lançamentos antigos e permissões ao reaplicar', async t => {
+  const { db, ids, rpc } = await setup(t, 68);
+  await db.exec("set time zone 'America/Sao_Paulo'");
+  await cenario(db);
+  await db.exec(`insert into sports.ads_sincronizacao (plataforma, ok, mensagem, campanhas, sincronizado_em)
+    values ('tiktok', true, 'Sincronizado', 2, now())`);
+  const antes = await rpc(ids.marketing, 'painel');
+  const sql = await readFile(new URL('../db/migrations/069_meta_ads.sql', import.meta.url), 'utf8');
+  for (let i = 0; i < 2; i++) {
+    await db.exec(sql);
+    const painel = await rpc(ids.marketing, 'painel');
+    for (const campo of ['sincronizacao', 'gasto_anuncios', 'situacoes', 'janela_dias']) {
+      assert.deepEqual(painel[campo], antes[campo], campo);
+    }
+    assert.equal(painel.meta_sync, null);
+    const meta = await rpc(ids.marketing, 'painel', { origem: 'meta' });
+    assert.equal(meta.gasto_manual, 4000);
+    assert.equal(meta.gasto_revisao, 0);
+    assert.equal(meta.total_incompleto, false);
+    await assert.rejects(rpc(ids.atendimento, 'painel'), /privilege/i);
+    const { rows: [grants] } = await db.query(`select
+      has_function_privilege('authenticated','public.sc_trafego(text,jsonb)','execute') as painel,
+      has_function_privilege('anon','public.sc_trafego(text,jsonb)','execute') as anonimo,
+      has_table_privilege('authenticated','sports.meta_campanhas_dia','select') as leitura,
+      has_table_privilege('authenticated','sports.meta_sync','insert') as escrita`);
+    assert.deepEqual(grants, { painel: true, anonimo: false, leitura: false, escrita: false });
+  }
 });

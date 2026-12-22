@@ -48,27 +48,3 @@ test('the static output folder is not empty (Vercel refuses an empty one) and ho
   const { readdir } = await import('node:fs/promises');
   assert.deepEqual(await readdir(new URL('../public/', import.meta.url)), ['healthz.txt']);
 });
-
-test('PR 94: prévia rejeita banco herdado e só publica o painel e a rota Meta isolados', async () => {
-  const preview = { ...env, VERCEL_ENV: 'preview', VERCEL_GIT_COMMIT_REF: 'feat/meta-ads-insights',
-    VERCEL_URL: 'homologacao.vercel.app', PR94_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_homologacao' };
-  await assert.rejects(createServerApp(preview), /banco isolado/);
-  const pool = ref => `postgresql://postgres.${ref}:fake@aws-0-us-west-2.pooler.supabase.com:6543/postgres`;
-  await assert.rejects(createServerApp({ ...preview, PR94_DATABASE_URL: pool('nneaotdeglzugxyecztz') }), /banco isolado/);
-  const isolated = pool('fcgjtxaxvtvriwzgilkb');
-  await assert.rejects(createServerApp({ ...preview, PR94_DATABASE_URL: isolated + '?user=postgres' }), /banco isolado/);
-  const app = await createServerApp({ ...preview, PR94_DATABASE_URL: isolated });
-  await serve(app, async base => {
-    for (const path of ['/admin', '/admin/conexao.js', '/admin/index.html']) {
-      const res = await fetch(base + path);
-      assert.equal(res.status, 200);
-      const body = await res.text();
-      assert.match(body, /fcgjtxaxvtvriwzgilkb/);
-      assert.doesNotMatch(body, /nneaotdeglzugxyecztz|www\.sportschuteiras\.com|postgresql:/);
-    }
-    assert.equal((await fetch(base + '/admin/trafego.js')).status, 200);
-    assert.equal((await fetch(base + '/api/meta-ads/sincronizar', { method: 'POST' })).status, 401);
-    assert.equal((await fetch(base + '/api/cron/tiktok-ads')).status, 404);
-    assert.equal((await fetch(base + '/api/checkout', { method: 'POST' })).status, 404);
-  });
-});

@@ -15,7 +15,6 @@ import { createPixAvulsoPainel, aplicarPixAvulso, PREFIXO_AVULSO } from './pix-a
 import { integrationStatus, reportIntegrations } from './integracoes.mjs';
 import { createRastrocodeClient } from './rastrocode.mjs';
 import { createRastrocodePainel } from './rastrocode-painel.mjs';
-import { isMetaPreview, previewConfig, mountMetaPreview } from './meta-preview.mjs';
 import { metaRoutes } from './meta-ads.mjs';
 import { tiktokAdsConfig, createTikTokAdsClient, createTikTokAdsRoutes } from './tiktok-ads.mjs';
 import { cpfKey as lerChaveCpf } from './cpf-cripto.mjs';
@@ -50,8 +49,7 @@ export function proxyTrust(env) {
 
 /** Monta a aplicação da loja + painel sem abrir porta (usada por start.mjs e pela Vercel). */
 export async function createServerApp(env = process.env) {
-  const preview = isMetaPreview(env) ? previewConfig(env) : null;
-  const { APP_ORIGIN, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, DATABASE_URL, DATABASE_CA_PEM } = preview ?? env;
+  const { APP_ORIGIN, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, DATABASE_URL } = env;
   if (!APP_ORIGIN || !SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY || !DATABASE_URL) {
     throw new Error('Configure APP_ORIGIN, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY e DATABASE_URL.');
   }
@@ -62,7 +60,7 @@ export async function createServerApp(env = process.env) {
   for (const key of ['sslmode', 'sslcert', 'sslkey', 'sslrootcert', 'ssl', 'uselibpqcompat']) url.searchParams.delete(key);
   const db = new pg.Pool({
     connectionString: url.toString(),
-    ssl: { rejectUnauthorized: true, ...(DATABASE_CA_PEM ? { ca: DATABASE_CA_PEM.replaceAll('\\n', '\n') } : {}) },
+    ssl: { rejectUnauthorized: true, ...(env.DATABASE_CA_PEM ? { ca: env.DATABASE_CA_PEM.replaceAll('\\n', '\n') } : {}) },
     connectionTimeoutMillis: 5000,
     query_timeout: 5000,
     statement_timeout: 5000,
@@ -91,7 +89,6 @@ export async function createServerApp(env = process.env) {
   };
   const app = express();
   app.disable('x-powered-by');
-  if (preview) return mountMetaPreview({ app, db, express, auth: api, env, endpoint: SUPABASE_URL, key: SUPABASE_PUBLISHABLE_KEY });
   // CPF criptografado (CPF_ENCRYPTION_KEY) e confirmação de pagamento pelo WhatsApp (API oficial da Meta).
   const chaveCpf = lerChaveCpf(env);
   if (chaveCpf?.error) console.error('CPF não será gravado:', chaveCpf.error);
