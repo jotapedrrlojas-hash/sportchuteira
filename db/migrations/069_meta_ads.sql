@@ -1,0 +1,160 @@
+begin;
+create table if not exists sports.meta_campanhas_dia (
+  plataforma text not null check (plataforma='meta'),
+  conta text not null, campanha_id text not null, dia date not null,
+  campanha_nome text not null, moeda text not null, fuso text not null,
+  gasto numeric not null, impressoes bigint not null, cliques bigint not null, compras bigint not null,
+  primary key(plataforma, conta, campanha_id, dia)
+);
+create index if not exists meta_dia on sports.meta_campanhas_dia(dia);
+create table if not exists sports.meta_sync (
+  singleton boolean primary key check (singleton),
+  sincronizado_em timestamptz not null default now(), ok boolean not null, mensagem text not null
+);
+alter table sports.meta_sync enable row level security;
+alter table sports.meta_campanhas_dia enable row level security;
+revoke all on sports.meta_sync, sports.meta_campanhas_dia from public, anon, authenticated;
+
+-- Mesma função interna da 050, mantendo a autorização de sc_trafego.
+create or replace function sports.trafego_dados(inicio date, fim date, origem text default 'tiktok')
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  c sports.ads_config;
+  desde timestamptz := inicio::timestamp at time zone 'America/Sao_Paulo';
+  ate_ts timestamptz := (fim + 1)::timestamp at time zone 'America/Sao_Paulo';
+  r jsonb;
+begin
+  select * into c from sports.ads_config where singleton;
+  if not found then c := row(true, 0, 0, 0, null, null, 0, 30, null, null, null, now(), null)::sports.ads_config; end if;
+
+  with
+  anuncios as (
+    select d.campanha_id, max(d.campanha_nome) campanha_nome, max(d.conjunto_id) conjunto_id, max(d.conjunto_nome) conjunto_nome,
+           d.anuncio_id, max(d.anuncio_nome) anuncio_nome, max(d.status) status, sum(d.gasto_centavos)::bigint gasto,
+           sum(d.impressoes)::bigint impressoes, sum(d.cliques)::bigint cliques, sum(d.compras)::bigint compras_plataforma
+    from sports.ads_anuncios_dia d where d.plataforma = 'tiktok' and d.dia between inicio and fim
+    group by d.campanha_id, d.anuncio_id),
+  -- Campanhas que só têm o resumo por campanha (antes da sincronização por anúncio).
+  so_campanha as (
+    select d.campanha_id, max(d.campanha_nome) campanha_nome, null::text conjunto_id, null::text conjunto_nome, null::text anuncio_id,
+           null::text anuncio_nome, max(d.status) status, sum(d.gasto_centavos)::bigint gasto, sum(d.impressoes)::bigint impressoes,
+           sum(d.cliques)::bigint cliques, sum(d.compras)::bigint compras_plataforma
+    from sports.ads_campanhas_dia d where d.plataforma = 'tiktok' and d.dia between inicio and fim
+      and not exists (select 1 from anuncios a where a.campanha_id = d.campanha_id)
+    group by d.campanha_id),
+  meta as (
+    select d.*
+    from sports.meta_campanhas_dia d
+    where origem in ('meta','todas') and d.dia between inicio and fim),
+  linhas as (
+    select 'tiktok' plataforma, a.* from anuncios a where origem in ('tiktok','todas')
+    union all select 'tiktok', a.* from so_campanha a where origem in ('tiktok','todas')
+    union all
+    select 'meta', m.campanha_id, (array_agg(m.campanha_nome order by dia desc))[1],
+      null,null,null,null,null,round(sum(m.gasto)*100)::bigint,
+      sum(m.impressoes),sum(m.cliques),sum(m.compras)
+    from meta m where moeda='BRL'
+    group by m.campanha_id),
+
+  -- Anúncios conhecidos (inclui dias antes do período: o clique pode ter sido antes).
+  catalogo as (
+    select distinct on (d.anuncio_id) d.anuncio_id, d.anuncio_nome, d.conjunto_nome, d.campanha_id
+    from sports.ads_anuncios_dia d where d.plataforma = 'tiktok' and d.dia >= inicio - 60 order by d.anuncio_id, d.dia desc),
+  pedidos as (
+    select o.id, o.total_cents::bigint total, a.utm_source, a.utm_campaign,
+      case when o.status in ('confirmed', 'preparing', 'shipped', 'in_transit', 'delivered') then 'aprovada'
+           when o.status = 'awaiting_payment' then 'pendente' when o.status = 'cancelled' then 'recusada' else 'reembolsada' end situacao,
+      ad.anuncio_id, case when a.utm_source='meta' then (
+        select m.campanha_id from meta m where m.campanha_id=a.utm_campaign and m.moeda='BRL'
+          and exists (select 1 from sports.payments pay where pay.order_id=o.id and pay.status='paid')
+        group by m.campanha_id having count(distinct m.conta)=1)
+        else coalesce(ad.campanha_id, cp.campanha_id) end campanha_id, custo.produtos, custo.incompleto,
+      (o.total_cents * (case pg.metodo when 'cartao' then c.taxa_cartao_bp else c.taxa_pix_bp end) / 10000)
+        + (o.total_cents * c.imposto_bp / 10000) + coalesce(c.frete_custo_cents, o.shipping_cents) despesas
+    from sports.orders o
+    join sports.order_attribution a on a.order_id = o.id
+    left join lateral (
+      select k.anuncio_id, k.campanha_id from catalogo k
+      where (a.ad_id is not null and k.anuncio_id = a.ad_id)
+         or (a.ad_id is null and a.utm_source = 'tiktok' and lower(k.anuncio_nome) = lower(a.utm_content)
+             and (a.utm_term is null or lower(coalesce(k.conjunto_nome, '')) = lower(a.utm_term)))
+      order by (k.anuncio_id = a.ad_id) desc limit 1) ad on a.utm_source <> 'meta'
+    left join lateral (
+      select coalesce(x.ads_campanha_id, y.campanha_id) campanha_id
+      from (select 1) z
+      left join sports.campanhas x on x.utm_campaign = a.utm_campaign and x.ads_campanha_id is not null
+      left join lateral (select d.campanha_id from sports.ads_campanhas_dia d where d.plataforma = 'tiktok'
+                         and lower(d.campanha_nome) = lower(a.utm_campaign) limit 1) y on true
+      where a.utm_source = 'tiktok' limit 1) cp on true
+    left join lateral (
+      select coalesce(sum(i.quantity * coalesce(v.cost_cents, i.unit_price_cents * c.custo_padrao_bp / 10000)), 0)::bigint produtos,
+             bool_or(v.cost_cents is null and c.custo_padrao_bp is null) incompleto
+      from sports.order_items i join sports.variants v on v.id = i.variant_id where i.order_id = o.id) custo on true
+    left join lateral (
+      select sports.payment_method(p) metodo from sports.payments p where p.order_id = o.id
+      order by (p.status in ('paid', 'refunded')) desc, p.created_at desc limit 1) pg on true
+    where o.created_at >= desde and o.created_at < ate_ts
+      and (origem = 'todas' or a.utm_source = origem)
+      and (a.clicked_at is null or o.created_at <= a.clicked_at + make_interval(days => c.janela_dias))),
+  vendas as (
+    select p.*, case when p.situacao = 'aprovada' then p.total - p.produtos - p.despesas else 0 end lucro_bruto from pedidos p),
+  revisar as (
+    select g.dia, g.campanha, g.valor_cents from sports.ads_gastos_manuais g
+    where g.plataforma='meta' and exists(select 1 from meta m where m.dia=g.dia)),
+  manuais as (
+    select g.plataforma, g.campanha, sum(g.valor_cents)::bigint gasto from sports.ads_gastos_manuais g
+    where g.dia between inicio and fim and (origem = 'todas' or g.plataforma = origem)
+      and not (g.plataforma='meta' and exists(select 1 from meta m where m.dia=g.dia))
+    group by g.plataforma, g.campanha)
+  select jsonb_build_object(
+    'inicio', inicio, 'fim', fim, 'origem', origem,
+    'meta_sync', (select to_jsonb(ms) from sports.meta_sync ms),
+    'revisar', (select jsonb_agg(rm) from revisar rm),
+    'outras_moedas', (select jsonb_agg(x) from (
+      select moeda, campanha_id, max(campanha_nome) campanha, sum(gasto) gasto,
+             sum(impressoes) impressoes, sum(cliques) cliques, sum(compras) compras
+      from meta where moeda <> 'BRL' group by moeda,campanha_id) x),
+    'linhas', coalesce((select jsonb_agg(jsonb_build_object(
+        'plataforma', l.plataforma, 'campanha_id', l.campanha_id, 'campanha', l.campanha_nome, 'conjunto_id', l.conjunto_id, 'conjunto', l.conjunto_nome,
+        'anuncio_id', l.anuncio_id, 'anuncio', l.anuncio_nome, 'status', l.status, 'gasto', l.gasto, 'impressoes', l.impressoes,
+        'cliques', l.cliques, 'compras_plataforma', l.compras_plataforma,
+        'aprovadas', s.aprovadas, 'receita', s.receita, 'lucro_bruto', s.lucro_bruto, 'pendentes', s.pendentes,
+        'recusadas', s.recusadas, 'reembolsadas', s.reembolsadas) order by l.gasto desc)
+      from linhas l
+      cross join lateral (
+        select count(*) filter (where v.situacao = 'aprovada') aprovadas,
+               coalesce(sum(v.total) filter (where v.situacao = 'aprovada'), 0) receita,
+               coalesce(sum(v.lucro_bruto), 0) lucro_bruto,
+               count(*) filter (where v.situacao = 'pendente') pendentes,
+               count(*) filter (where v.situacao = 'recusada') recusadas,
+               count(*) filter (where v.situacao = 'reembolsada') reembolsadas
+        from vendas v where v.utm_source=l.plataforma and ((l.anuncio_id is not null and v.anuncio_id = l.anuncio_id)
+                         or (l.anuncio_id is null and v.anuncio_id is null and v.campanha_id = l.campanha_id))) s), '[]'),
+    'manuais', coalesce((select jsonb_agg(jsonb_build_object('plataforma', m.plataforma, 'campanha', m.campanha, 'gasto', m.gasto,
+        'aprovadas', s.aprovadas, 'receita', s.receita, 'lucro_bruto', s.lucro_bruto) order by m.gasto desc)
+      from manuais m cross join lateral (
+        select count(*) filter (where v.situacao = 'aprovada') aprovadas, coalesce(sum(v.total) filter (where v.situacao = 'aprovada'), 0) receita,
+               coalesce(sum(v.lucro_bruto), 0) lucro_bruto
+        from vendas v where m.plataforma <> 'meta' and v.utm_source = m.plataforma and v.utm_campaign = m.campanha) s), '[]'),
+    'nao_identificados', coalesce((select jsonb_agg(jsonb_build_object('origem', x.utm_source, 'campanha', x.utm_campaign, 'aprovadas', x.aprovadas,
+        'receita', x.receita, 'lucro_bruto', x.lucro_bruto) order by x.receita desc)
+      from (select v.utm_source, v.utm_campaign, count(*) filter (where v.situacao = 'aprovada') aprovadas,
+                   coalesce(sum(v.total) filter (where v.situacao = 'aprovada'), 0) receita, coalesce(sum(v.lucro_bruto), 0) lucro_bruto
+            from vendas v where v.anuncio_id is null and v.campanha_id is null
+              and not exists (select 1 from manuais m where m.plataforma <> 'meta' and m.plataforma = v.utm_source and m.campanha = v.utm_campaign)
+            group by v.utm_source, v.utm_campaign) x), '[]'),
+    'situacoes', (select jsonb_build_object(
+        'aprovadas', count(*) filter (where situacao = 'aprovada'), 'aprovadas_valor', coalesce(sum(total) filter (where situacao = 'aprovada'), 0),
+        'pendentes', count(*) filter (where situacao = 'pendente'), 'pendentes_valor', coalesce(sum(total) filter (where situacao = 'pendente'), 0),
+        'recusadas', count(*) filter (where situacao = 'recusada'), 'recusadas_valor', coalesce(sum(total) filter (where situacao = 'recusada'), 0),
+        'reembolsadas', count(*) filter (where situacao = 'reembolsada'), 'reembolsadas_valor', coalesce(sum(total) filter (where situacao = 'reembolsada'), 0),
+        'lucro_bruto', coalesce(sum(lucro_bruto), 0),
+        'custo_incompleto', count(*) filter (where situacao = 'aprovada' and incompleto)) from vendas),
+    'gasto_anuncios', (select coalesce(sum(gasto), 0) from linhas),
+    'gasto_manual', (select coalesce(sum(gasto), 0) from manuais),
+    'custo_fixo', (c.custo_fixo_mes_cents * (fim - inicio + 1) / 30),
+    'janela_dias', c.janela_dias
+  ) into r;
+  return r;
+end $$;
+commit;

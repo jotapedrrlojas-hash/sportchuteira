@@ -58,6 +58,8 @@ from (values
   ('064_combo_produto_escolhido', to_regclass('sports.public_combo_products') is not null),
   ('065_textos_notificacoes', to_regclass('sports.push_config') is not null),
   ('066_diagnostico_pagamento', to_regprocedure('public.sc_diagnostico_pagamento(text,jsonb)') is not null),
-  ('067_checkout_publicavel', exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'sc_home' and p.prosrc like '%''checkout''%'))
+  ('067_checkout_publicavel', exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'sc_home' and p.prosrc like '%''checkout''%')),
+  ('068_funil_buscas', exists (select 1 from pg_proc p where p.oid=to_regprocedure('public.sc_funil(integer)') and p.prosrc like '%sem_resultado_count%')),
+  ('069_meta_ads', to_regclass('sports.meta_campanhas_dia') is not null and to_regclass('sports.meta_sync') is not null)
 ) as m(migracao, aplicada)
 order by migracao;

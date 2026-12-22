@@ -1698,3 +1698,8 @@ button, a, summary, label, select { touch-action: manipulation; }
 .sc-funnel .sc-rank .sc-rank-gap{color:var(--amber-ink);font-weight:700}
 @container(max-width:680px){.sc-funnel .sc-history-head{flex-direction:column}.sc-funnel .sc-series-toggle{width:100%}}
 @container(max-width:450px){.sc-funnel .sc-series-toggle button{padding-inline:5px;min-height:37px}.sc-history-chart{padding-inline:10px}.sc-funnel .kpis.kpis--compacto{grid-template-columns:1fr}.sc-funnel [data-diagnostico] .funil li{padding:9px}.sc-funnel [data-diagnostico] .funil b{grid-row:1;grid-column:3;font-size:20px}.sc-funnel [data-diagnostico] .funil li{grid-template-columns:25px minmax(0,1fr) auto}}
+
+/* Colunas adicionais da Meta na tabela de tráfego. */
+:root[data-tema] .table.table--meta :is(th, td) { padding-inline: 8px; }
+:root[data-tema] .table.table--meta thead th { white-space: normal; line-height: 1.35; }
+.table--meta thead th:nth-child(3), .table--meta thead th:nth-child(9) { min-width: 92px; max-width: 125px; }

@@ -1,3 +1,4 @@
+import { syncMeta } from '../server/meta-ads.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
@@ -71,7 +72,7 @@ test('paid traffic: sales matched to ad by id, by name and by campaign, with pro
   assert.equal(r.gasto_manual, 0, 'meta spend is not part of the TikTok view');
 
   const todas = await rpc(ids.dono, 'painel', { origem: 'todas' });
-  assert.deepEqual(todas.manuais, [{ plataforma: 'meta', campanha: 'promo', gasto: 4000, aprovadas: 1, receita: 20000, lucro_bruto: 20000 - 8000 - 200 - 1200 }]);
+  assert.deepEqual(todas.manuais, [{ plataforma: 'meta', campanha: 'promo', gasto: 4000, aprovadas: 0, receita: 0, lucro_bruto: 0 }]);
   assert.equal(todas.situacoes.aprovadas, 3);
   assert.equal(todas.editor, true);
 });
@@ -156,4 +157,56 @@ test('tiktok sync by ad for several accounts, then alerts once per campaign, day
   assert.equal(enviados.length, 2);
   assert.equal(enviados[0].tipo, 'trafego');
   assert.match(enviados[0].corpo, /Camp 70001: R\$\s80,00 gastos hoje sem nenhuma venda aprovada/);
+});
+
+test('Meta: paginação, upsert, isolamento, atribuição e falhas sem perda de histórico', async t => {
+  const { db, ids, rpc } = await setup(t);
+  await cenario(db);
+  const painel = (origem = 'meta') => rpc(ids.marketing, 'painel', { origem });
+  const now = new Date();
+  const dia = now.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  const env = { META_ADS_ACCOUNT_ID: 'act_123', META_ADS_ACCESS_TOKEN: randomUUID() };
+  const account = { account_id: '123', currency: 'BRL', timezone_name: 'America/Sao_Paulo' };
+  const row = { date_start: dia, date_stop: dia, campaign_id: '111', campaign_name: 'promo',
+    spend: '25.50', impressions: '500', clicks: '10', actions: [{ action_type: 'purchase', value: '3' }] };
+  const run = (...pages) => syncMeta({ db, env, now, fetchImpl: async (url, opts) => {
+    assert.equal(url.host, 'graph.facebook.com');
+    assert.equal(opts.headers.Authorization, 'Bearer ' + env.META_ADS_ACCESS_TOKEN);
+    assert.ok(!url.href.includes(env.META_ADS_ACCESS_TOKEN));
+    if (!url.pathname.endsWith('/insights')) return Response.json(account);
+    assert.equal(url.searchParams.get('level'), 'campaign');
+    assert.equal(url.searchParams.get('time_increment'), '1');
+    if (pages.length === 1 && pages[0].after) assert.equal(url.searchParams.get('after'), 'next');
+    return Response.json(pages.shift());
+  } });
+  const first = { data: [row], paging: { next: 'https://example.invalid/', cursors: { after: 'next' } } };
+  const second = { after: true, data: [{ ...row, campaign_id: '222' }] };
+  assert.equal((await run(first, second)).ok, true);
+  assert.equal((await painel()).gasto_anuncios, 5100);
+  row.spend = '10';
+  assert.equal((await run(first, second)).ok, true);
+  const d = await painel();
+  assert.equal(d.linhas.length, 2);
+  assert.equal(d.gasto_anuncios, 3550);
+  assert.equal(d.gasto_manual, 0);
+  assert.equal(d.revisar.length, 1);
+  assert.ok(d.linhas.every(l => !l.aprovadas && l.compras_plataforma === 3));
+  await db.exec("update sports.order_attribution set utm_campaign='111' where utm_source='meta'");
+  const all = await painel('todas');
+  assert.equal(all.linhas.find(l => l.plataforma === 'meta' && l.campanha_id === '111').receita, 20000);
+  assert.equal(all.linhas.find(l => l.anuncio_id === '333').receita, 21500);
+  assert.equal((await painel('tiktok')).gasto_anuncios, 18000);
+  account.currency = 'USD';
+  assert.ok((await run({ data: [{ ...row, campaign_id: '999' }] })).ok);
+  assert.equal((await painel()).outras_moedas[0].moeda, 'USD');
+  assert.ok((await run({ data: [] })).ok);
+  row.spend = '999';
+  for (const [code, pattern] of [[190, /Token/], [200, /ads_read/], [4, /Limite/]]) {
+    const result = await run(first, { error: { code, message: env.META_ADS_ACCESS_TOKEN } });
+    assert.match(result.mensagem, pattern);
+    const saved = await painel();
+    assert.equal(saved.meta_sync.ok, false);
+    assert.ok(!JSON.stringify(saved).includes(env.META_ADS_ACCESS_TOKEN));
+    assert.equal(saved.gasto_anuncios, 3550);
+  }
 });

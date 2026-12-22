@@ -20,15 +20,24 @@ const porcento = (b) => (b == null ? '' : (Number(b) / 100).toString().replace('
 function medir(linhas) {
   const s = linhas.reduce((a, l) => {
     for (const k of ['gasto', 'impressoes', 'cliques', 'aprovadas', 'receita', 'lucro_bruto', 'pendentes', 'recusadas', 'reembolsadas']) a[k] += Number(l[k] || 0);
+    if (l.plataforma !== 'meta') a.outra = true;
+    if (l.plataforma === 'meta') {
+      a.meta = true;
+      a.compras += Number(l.compras_plataforma || 0);
+      if (!l.aprovadas) a.semVinculo = true;
+    }
     return a;
-  }, { gasto: 0, impressoes: 0, cliques: 0, aprovadas: 0, receita: 0, lucro_bruto: 0, pendentes: 0, recusadas: 0, reembolsadas: 0 });
+  }, { compras: 0, gasto: 0, impressoes: 0, cliques: 0, aprovadas: 0, receita: 0, lucro_bruto: 0, pendentes: 0, recusadas: 0, reembolsadas: 0 });
+  if (s.meta && s.outra) s.semVinculo = true;
   const lucro = s.lucro_bruto - s.gasto;
-  return { ...s, lucro, roas: s.gasto ? s.receita / s.gasto : NaN, cpa: s.aprovadas ? s.gasto / s.aprovadas : NaN,
+  return { ...s, lucro, roas: s.gasto && !s.semVinculo ? s.receita / s.gasto : NaN, cpa: s.aprovadas && !s.semVinculo ? s.gasto / s.aprovadas : NaN,
     ctr: s.impressoes ? s.cliques / s.impressoes : NaN, cpc: s.cliques ? s.gasto / s.cliques : NaN, cpm: s.impressoes ? (s.gasto * 1000) / s.impressoes : NaN,
     margem: s.receita ? lucro / s.receita : NaN };
 }
-const tomRoas = (m) => (!m.gasto ? '' : m.roas >= 2 ? 'is-bom' : m.roas >= 1 ? 'is-medio' : 'is-ruim');
-const celulas = (m) => `<td class="num">${esc(brl(m.gasto))}</td><td class="num">${esc(num(m.cliques))}</td><td class="num">${pct(m.ctr)}</td>` +
+const tomRoas = (m) => (!Number.isFinite(m.roas) ? '' : m.roas >= 2 ? 'is-bom' : m.roas >= 1 ? 'is-medio' : 'is-ruim');
+const mostrarMeta = () => ['meta', 'todas'].includes(estado.origem);
+const celulas = (m) => (mostrarMeta() ? `<td class="num">${num(m.impressoes)}</td><td class="num">${m.meta ? num(m.compras) : '—'}</td>` : '') +
+  `<td class="num">${esc(brl(m.gasto))}</td><td class="num">${esc(num(m.cliques))}</td><td class="num">${pct(m.ctr)}</td>` +
   `<td class="num">${Number.isFinite(m.cpc) ? esc(brl(m.cpc)) : '—'}</td><td class="num">${Number.isFinite(m.cpm) ? esc(brl(m.cpm)) : '—'}</td>` +
   `<td class="num">${esc(num(m.aprovadas))}${m.pendentes ? `<small class="muted"> +${m.pendentes} pend.</small>` : ''}</td><td class="num">${esc(brl(m.receita))}</td>` +
   `<td class="num ${tomRoas(m)}"><b>${dec(m.roas)}</b></td><td class="num">${Number.isFinite(m.cpa) ? esc(brl(m.cpa)) : '—'}</td>` +
@@ -46,10 +55,18 @@ function periodo() {
 export async function trafego(box, ctx) {
   const abas = [['resultados', 'Resultados'], ['gastos', 'Gastos manuais'], ['custos', 'Custos e alertas']];
   const topo = (descr) => cabecalho('Tráfego pago', descr,
-    `<button type="button" class="btn btn--secondary" data-sync>${icon('refresh', 16)} Atualizar TikTok</button>`) +
+    `<button type="button" class="btn btn--secondary" data-meta>${icon('refresh', 16)} Atualizar Meta</button>
+    <button type="button" class="btn btn--secondary" data-sync>${icon('refresh', 16)} Atualizar TikTok</button>`) +
     `<div class="tabs" role="tablist">${abas.map(([k, t]) => `<button type="button" role="tab" data-aba="${k}" aria-selected="${estado.aba === k}">${t}</button>`).join('')}</div>`;
   const ligar = () => {
     box.querySelectorAll('[data-aba]').forEach((b) => { b.onclick = () => { estado.aba = b.dataset.aba; trafego(box, ctx); }; });
+    box.querySelector('[data-meta]').onclick = (e) => carregando(e.currentTarget, async () => {
+      try {
+        const r = await ctx.chamarLoja('/api/meta-ads/sincronizar');
+        toast(r.mensagem, 'success');
+      } catch (err) { toast(err.message, 'error'); }
+      if (ctx.ativo()) await trafego(box, ctx);
+    });
     box.querySelector('[data-sync]').onclick = (e) => carregando(e.currentTarget, async () => {
       try { const r = await ctx.chamarLoja('/api/tiktok-ads/sincronizar'); toast(r.mensagem || 'Campanhas atualizadas.', 'success'); trafego(box, ctx); }
       catch (err) { toast(err.message, 'error'); }
@@ -73,7 +90,17 @@ async function abaResultados(box, ctx, topo) {
   const [inicio, fim] = periodo();
   const d = await ctx.request('/rest/v1/rpc/sc_trafego', { acao: 'painel', dados: { inicio, fim, origem: estado.origem } });
   if (!ctx.ativo()) return;
-  const tudo = medir([...d.linhas, ...d.manuais]);
+  const titulo = estado.origem === 'meta' ? CABECA.replace('Campanha › conjunto › anúncio', 'Campanha') : CABECA;
+  const cabeca = mostrarMeta() ? titulo.replace('</th>', '</th><th class="num">Impressões</th><th class="num">Compras atribuídas pela Meta</th>')
+    .replace('>Vendas<', '>Pedidos pagos na loja<') : CABECA;
+  const meta = d.meta_sync;
+  const moedaExterna = x => {
+    const m = medir([x]);
+    return `<div class="notice notice--info">Fora do total em BRL · ${esc(x.campanha)} (#${esc(x.campanha_id)}) · ${esc(x.moeda)} ${dec(x.gasto)} · ${num(x.impressoes)} impressões · ${num(x.cliques)} cliques · CTR ${pct(m.ctr)} · CPC ${dec(m.cpc)} · CPM ${dec(m.cpm)} · ${num(x.compras)} compras atribuídas pela Meta</div>`;
+  };
+  const anuncios = medir(d.linhas);
+  const comMeta = mostrarMeta() && (estado.origem === 'meta' || anuncios.meta || d.manuais.some(m => m.plataforma === 'meta') || d.outras_moedas?.length || d.nao_identificados.some(x => x.origem === 'meta'));
+  const vinculado = d.linhas.every(l => l.plataforma === 'meta') && anuncios.aprovadas && !anuncios.semVinculo && !d.gasto_manual && !d.outras_moedas?.length;
   const gasto = Number(d.gasto_anuncios) + Number(d.gasto_manual);
   const lucroFinal = Number(d.situacoes.lucro_bruto) - gasto - Number(d.custo_fixo);
   const receita = Number(d.situacoes.aprovadas_valor);
@@ -82,7 +109,8 @@ async function abaResultados(box, ctx, topo) {
   // Árvore campanha › conjunto › anúncio.
   const campanhas = new Map();
   for (const l of d.linhas) {
-    const c = campanhas.get(l.campanha_id) ?? { id: l.campanha_id, nome: l.campanha || 'Campanha ' + l.campanha_id, status: l.status, linhas: [], conjuntos: new Map() };
+    const chave = l.plataforma === 'meta' ? 'meta:' + l.campanha_id : l.campanha_id;
+    const c = campanhas.get(chave) ?? { id: chave, nome: l.plataforma === 'meta' ? `Meta · ${l.campanha} (#${l.campanha_id})` : l.campanha || 'Campanha ' + l.campanha_id, status: l.status, linhas: [], conjuntos: new Map() };
     c.linhas.push(l);
     if (l.anuncio_id) {
       const k = l.conjunto_id || '-';
@@ -90,7 +118,7 @@ async function abaResultados(box, ctx, topo) {
       g.linhas.push(l);
       c.conjuntos.set(k, g);
     }
-    campanhas.set(l.campanha_id, c);
+    campanhas.set(chave, c);
   }
   const ordem = [...campanhas.values()].map((c) => ({ ...c, m: medir(c.linhas) })).sort((a, b) => b.m.gasto - a.m.gasto);
   const linhasHtml = ordem.map((c) => {
@@ -108,28 +136,32 @@ async function abaResultados(box, ctx, topo) {
   }).join('');
 
   const kpi = (t, v, nota = '', tom = '') => `<article class="kpi${tom ? ' kpi--' + tom : ''}"><span class="kpi-top">${esc(t)}</span><strong>${v}</strong>${nota ? `<small>${nota}</small>` : ''}</article>`;
-  box.innerHTML = topo('Quanto cada campanha, conjunto e anúncio gastou e vendeu (último clique, janela de ' + d.janela_dias + ' dias), com o lucro depois de custos, taxas e anúncios.') +
+  box.innerHTML = topo(estado.origem === 'meta' ? 'Gastos e compras informados pela Meta. Os pedidos da loja são vinculados pelo ID da campanha.' : 'Quanto cada campanha, conjunto e anúncio gastou e vendeu (último clique, janela de ' + d.janela_dias + ' dias), com o lucro depois de custos, taxas e anúncios.') +
     `<div class="row filtros-trafego"><div class="segmented" role="group" aria-label="Período">${PERIODOS.map(([k, t]) => `<button type="button" data-per="${k}" aria-pressed="${estado.periodo === k}">${t}</button>`).join('')}` +
     `<button type="button" data-per="custom" aria-pressed="${estado.periodo === 'custom'}" aria-label="Período personalizado">${icon('calendar', 15)}</button></div>` +
-    `<select class="select" data-origem aria-label="Origem das vendas">${[['tiktok', 'TikTok'], ['todas', 'Todas as origens'], ...d.origens.filter((o) => o !== 'tiktok').map((o) => [o, o])].map(([v, t]) => `<option value="${esc(v)}"${estado.origem === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></div>` +
+    `<select class="select" data-origem aria-label="Origem das vendas">${[['tiktok', 'TikTok'], ['meta', 'Meta'], ['todas', 'Todas as origens'], ...d.origens.filter((o) => !['tiktok', 'meta'].includes(o)).map((o) => [o, o])].map(([v, t]) => `<option value="${esc(v)}"${estado.origem === v ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></div>` +
     `<form class="period mt-1" data-custom${estado.periodo === 'custom' ? '' : ' hidden'}><label class="field"><span class="field-label">De</span><input type="date" name="inicio" required value="${esc(inicio)}"></label>` +
     `<label class="field"><span class="field-label">Até</span><input type="date" name="fim" required value="${esc(fim)}"></label><button class="btn btn--primary">Aplicar</button></form>` +
-    (sync ? `<p class="muted mt-1"><small>${sync.ok ? 'TikTok atualizado' : 'Última tentativa com erro'} em ${esc(dataHora(sync.sincronizado_em))}${sync.mensagem ? ' · ' + esc(sync.mensagem) : ''}</small></p>`
+    `<p class="muted mt-1"><small>Meta · ${meta ? (meta.ok ? 'Atualizada' : 'Erro') + ' em ' + esc(dataHora(meta.sincronizado_em)) + ' · ' + esc(meta.mensagem) : 'Ainda sem sincronização'} · atualização manual de 30 dias</small></p>` +
+    (d.revisar || []).map(g => `<div class="notice notice--warning">Revisar gasto manual Meta de ${esc(g.dia)} · ${esc(g.campanha)} · ${brl(g.valor_cents)} fora do total por possível duplicidade.</div>`).join('') +
+    (d.outras_moedas || []).map(moedaExterna).join('') +
+    (estado.origem === 'meta' ? '' : sync ? `<p class="muted mt-1"><small>${sync.ok ? 'TikTok atualizado' : 'Última tentativa com erro'} em ${esc(dataHora(sync.sincronizado_em))}${sync.mensagem ? ' · ' + esc(sync.mensagem) : ''}</small></p>`
       : `<div class="notice notice--info">${icon('info', 18)}<div>O TikTok ainda não foi sincronizado. Com <span class="mono">TIKTOK_ADS_ACCESS_TOKEN</span> e <span class="mono">TIKTOK_ADS_ADVERTISER_ID</span> na Vercel, toque em “Atualizar TikTok”. Sem eles, lance o gasto em “Gastos manuais”.</div></div>`) +
     (d.situacoes.custo_incompleto ? `<div class="notice notice--warning">${icon('alert', 18)}<div>${d.situacoes.custo_incompleto} venda(s) aprovada(s) sem custo de produto cadastrado: o lucro aparece maior do que é. Cadastre em <b>Custos e alertas</b>.</div></div>` : '') +
     '<div class="kpis kpis--compacto mt-1">' +
       kpi('Investimento', esc(brl(gasto)), d.gasto_manual ? `inclui ${esc(brl(d.gasto_manual))} lançados à mão` : 'gasto nos anúncios') +
       kpi('Receita aprovada', esc(brl(receita)), `${num(d.situacoes.aprovadas)} venda(s)`, 'green') +
-      kpi('ROAS', dec(gasto ? receita / gasto : NaN), 'receita ÷ investimento') +
-      kpi('CPA', d.situacoes.aprovadas ? esc(brl(gasto / d.situacoes.aprovadas)) : '—', 'investimento por venda aprovada') +
+      kpi('ROAS', dec(comMeta ? (vinculado ? anuncios.roas : NaN) : gasto ? receita / gasto : NaN), comMeta ? 'requer vínculo por ID' : 'receita ÷ investimento') +
+      kpi('CPA', comMeta ? (vinculado ? brl(anuncios.cpa) : '—') : d.situacoes.aprovadas ? esc(brl(gasto / d.situacoes.aprovadas)) : '—', 'investimento por venda aprovada') +
       kpi('Lucro', esc(brl(lucroFinal)), (d.custo_fixo ? `já descontados ${esc(brl(d.custo_fixo))} de custos fixos · ` : '') + 'margem ' + pct(receita ? lucroFinal / receita : NaN), lucroFinal < 0 ? 'red' : 'green') +
     '</div>' +
     `<div class="row chips-situacao mt-1">${[['aprovadas', 'Aprovadas', 'success'], ['pendentes', 'Pendentes', 'warning'], ['recusadas', 'Recusadas', 'danger'], ['reembolsadas', 'Reembolsadas', 'neutral']]
       .map(([k, t, tom]) => badge(`${t}: ${num(d.situacoes[k])} · ${brl(d.situacoes[k + '_valor'])}`, tom)).join(' ')}</div>` +
-    `<section class="card mt-1"><div class="card-body p-0">${ordem.length ? `<div class="table-wrap"><table class="table table--trafego"><thead>${CABECA}</thead><tbody>${linhasHtml}</tbody>` +
+    (comMeta ? '<p class="muted mt-1">A receita geral inclui pedidos sem vínculo. A tabela usa apenas pedidos pagos vinculados à campanha. Cliques da Meta incluem todos os cliques.</p>' : '') +
+    `<section class="card mt-1"><div class="card-body p-0">${ordem.length ? `<div class="table-wrap"><table class="table table--trafego${mostrarMeta() ? ' table--meta' : ''}"><thead>${cabeca}</thead><tbody>${linhasHtml}</tbody>` +
       `<tfoot><tr><th scope="row">Total dos anúncios</th>${celulas(medir(d.linhas))}</tr></tfoot></table></div>`
-      : empty({ icone: 'chart', titulo: 'Nenhum gasto de anúncio no período', texto: estado.origem === 'tiktok' ? 'Sincronize o TikTok ou escolha outro período.' : '' })}</div></section>` +
-    (d.manuais.length ? `<section class="card mt-1"><div class="card-head"><h3>Outras plataformas (gasto manual)</h3></div><div class="card-body p-0"><div class="table-wrap"><table class="table table--trafego"><thead>${CABECA.replace('Campanha › conjunto › anúncio', 'Plataforma · campanha')}</thead><tbody>` +
+      : empty({ icone: 'chart', titulo: d.outras_moedas?.length ? 'Nenhum gasto de anúncio em BRL' : 'Nenhum gasto de anúncio no período', texto: estado.origem === 'tiktok' ? 'Sincronize o TikTok ou escolha outro período.' : '' })}</div></section>` +
+    (d.manuais.length ? `<section class="card mt-1"><div class="card-head"><h3>Outras plataformas (gasto manual)</h3></div><div class="card-body p-0"><div class="table-wrap"><table class="table table--trafego${mostrarMeta() ? ' table--meta' : ''}"><thead>${cabeca.replace(/Campanha( › conjunto › anúncio)?/, 'Plataforma · campanha')}</thead><tbody>` +
       d.manuais.map((m) => `<tr><th scope="row">${esc(m.plataforma)} · <span class="mono">${esc(m.campanha)}</span></th>${celulas(medir([m]))}</tr>`).join('') + '</tbody></table></div></div></section>' : '') +
     (d.nao_identificados.length ? `<section class="card mt-1"><div class="card-head"><h3>Vendas sem anúncio identificado</h3></div><div class="card-body">` +
       '<p class="muted"><small>Pedidos com UTM que não bateram com nenhum anúncio sincronizado nem com gasto manual. Use o link gerado em Marketing → Campanhas (ele leva o ID do anúncio) ou lance o gasto da campanha.</small></p><ul class="list-plain">' +
@@ -230,7 +262,7 @@ async function abaCustos(box, ctx, topo) {
     `<section class="card mt-1"><div class="card-head"><h3>${icon('tag', 18)} Custo dos produtos</h3>${semCusto ? badge(semCusto + ' sem custo', 'warning') : badge('todos com custo', 'success')}</div><div class="card-body p-0">` +
       (produtos.length ? `<div class="row p-1"><input class="input" type="search" data-busca placeholder="Buscar produto" aria-label="Buscar produto">` +
         `<label class="check"><input type="checkbox" data-so-sem${semCusto ? ' checked' : ''}> <span>Só sem custo</span></label></div>` +
-        `<div class="table-wrap"><table class="table table--trafego"><thead><tr><th>Produto</th><th class="num">Preço</th><th class="num">Custo (R$)</th><th class="num">Margem bruta</th></tr></thead><tbody>` +
+        `<div class="table-wrap"><table class="table table--trafego${mostrarMeta() ? ' table--meta' : ''}"><thead><tr><th>Produto</th><th class="num">Preço</th><th class="num">Custo (R$)</th><th class="num">Margem bruta</th></tr></thead><tbody>` +
         produtos.map((p) => {
           const custo = p.custo_min === p.custo_max ? p.custo_min : null;
           const margem = custo != null && p.preco_min ? 1 - custo / p.preco_min : NaN;
