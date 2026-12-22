@@ -5,6 +5,12 @@ const brl=c=>(Number(c||0)/100).toLocaleString('pt-BR',{style:'currency',currenc
 const pct=(a,b)=>b?(Math.round(a*1000/b)/10).toLocaleString('pt-BR')+'%':'—';
 const num=n=>Number(n||0).toLocaleString('pt-BR');
 const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+function detalheBusca({vezes,com_resultado_count:com,sem_resultado_count:sem,sem_informacao_count:ausentes}){
+ if(![com,sem,ausentes].every(Number.isInteger)||com+sem+ausentes!==vezes)
+  return '<small>Detalhamento indisponível</small>';
+ return '<small class="'+(sem?'sc-rank-gap':'')+'">'+num(sem)+' de '+num(vezes)+' buscas sem resultado</small>'+
+  '<small>'+num(com)+' com resultado'+(ausentes?' · '+num(ausentes)+' sem informação':'')+'</small>';
+}
 // Aceita as duas formas de chamada do painel: render(box, ctx) (painel v2) ou (box, request, esc, message).
 export async function funil(box,request,esc=escape,message=()=>{},dias=30){
  let ctx=null;
@@ -49,7 +55,7 @@ export async function funil(box,request,esc=escape,message=()=>{},dias=30){
   '<section class="panel sc-funnel__daily"><div class="sc-history-head"><div><span class="sc-funnel__eyebrow">03 / Histórico</span><h3>Evolução da jornada</h3><p class="sc-funnel__muted">Compare os dias, uma métrica por vez.</p></div><div class="sc-funnel__period sc-series-toggle" role="group" aria-label="Métrica do gráfico">'+[['visitantes','Visitas'],['carrinho','Carrinho'],['checkout','Checkout'],['pedidos','Pagos']].map(([k,t],i)=>'<button type="button" data-serie="'+k+'" aria-pressed="'+(!i)+'">'+t+'</button>').join('')+'</div></div><div data-grafico class="sc-history-chart" aria-live="polite"></div><details class="sc-history-table"><summary>Ver tabela por dia</summary><div class="tabela" tabindex="0" role="region" aria-label="Detalhamento diário"><table><thead><tr><th>Dia</th><th>Visitantes</th>'+(leads?'<th>Leads</th>':'')+'<th>Carrinho</th><th>Finalização</th><th>Pedidos pagos</th><th>Receita</th></tr></thead><tbody>'+
   d.por_dia.slice().reverse().map(r=>'<tr><td>'+esc(new Date(r.dia+'T12:00:00').toLocaleDateString('pt-BR'))+'</td><td>'+num(r.visitantes)+'</td>'+(leads?'<td>'+num(leadsDia.get(r.dia)||0)+'</td>':'')+'<td>'+num(r.carrinho)+'</td><td>'+num(r.checkout)+'</td><td>'+num(r.pedidos)+'</td><td>'+esc(brl(r.receita_centavos))+'</td></tr>').join('')+ '</tbody></table></div></details></section>'+
   '<div class="sc-funnel__detail"><section class="panel"><span class="sc-funnel__eyebrow">04 / Busca interna</span><h3>O que mais buscam</h3>'+(d.buscas.length?'<ol class="sc-rank">'+
-  d.buscas.map((b,i)=>'<li><span class="sc-rank-index">'+String(i+1).padStart(2,'0')+'</span><div><b>'+esc(b.termo)+'</b><small class="'+(b.sem_resultado?'sc-rank-gap':'')+'">'+(b.sem_resultado?'Sem resultado':num(b.resultados)+' resultados')+'</small></div><strong>'+num(b.vezes)+'<small>buscas</small></strong></li>').join('')+'</ol>':'<p>Nenhuma busca registrada no período.</p>')+'</section>'+
+  d.buscas.map((b,i)=>'<li><span class="sc-rank-index">'+String(i+1).padStart(2,'0')+'</span><div><b>'+esc(b.termo)+'</b>'+detalheBusca(b)+'</div><strong>'+num(b.vezes)+'<small>buscas</small></strong></li>').join('')+'</ol>':'<p>Nenhuma busca registrada no período.</p>')+'</section>'+
   '<section class="panel"><span class="sc-funnel__eyebrow">05 / Produtos</span><h3>Produtos mais vistos</h3>'+(d.produtos.length?'<ol class="sc-rank">'+
   d.produtos.map((p,i)=>'<li><span class="sc-rank-index">'+String(i+1).padStart(2,'0')+'</span><div><b>'+esc(String(p.slug??'').replace(/-/g,' '))+'</b><small>'+num(p.visitantes)+' visitas · '+num(p.adicionaram)+' adições</small></div><strong>'+pct(p.adicionaram,p.visitantes)+'<small>ao carrinho</small></strong></li>').join('')+'</ol>':'<p>Nenhum produto visto no período.</p>')+'</section></div></div>';
  const series=box.querySelector('[data-grafico]');
