@@ -77,7 +77,7 @@ test('funnel: anonymous daily visitors, rates from real paid orders, admin-only 
   assert.equal(r.pedidos_pagos, 1);
   assert.equal(Number(r.receita_centavos), 19990);
   assert.equal(r.por_dia.length, 7);
-  assert.deepEqual(r.buscas, [{ termo: 'mercurial', vezes: 1, sem_resultado: true, resultados: 0 }]);
+  assert.deepEqual(r.buscas, [{ termo: 'mercurial', vezes: 1, sem_resultado: true, resultados: 0, com_resultado_count: 0, sem_resultado_count: 1, sem_informacao_count: 0 }]);
   assert.deepEqual(r.produtos, [{ slug: 'modelo-x', visitantes: 2, adicionaram: 1 }]);
 });
 
@@ -85,4 +85,28 @@ test('funnel endpoint is a silent no-op until migration 019 runs', async (t) => 
   const db = await setup(t, { upTo: '018' });
   const funnel = createFunnel({ db, log: () => {} });
   assert.equal(await funnel.record(parseFunnelEvent({ e: 'page_view' }), { ip: '1', ua: 'x' }), false);
+});
+
+test('sc_funil mantém o contrato e separa buscas por resultado e período', async (t) => {
+  const db = await setup(t, { upTo: '067' });
+  const marketing = randomUUID();
+  await db.query("insert into sports.admins(subject_id, role) values ($1, 'marketing')", [marketing]);
+  await db.exec(`
+    insert into sports.funnel_events(day, event, visitor, search_term, results)
+    select (now() at time zone 'America/Sao_Paulo')::date - atraso, 'search', '0123456789abcdef', termo, n
+    from (values ('f50',0,0), ('f50',1,0), ('f50',4,0), ('f50',null,0), ('f50',0,10),
+                 ('campo',0,0), ('campo',0,0), ('society',2,0), ('society',5,0), ('society',1,0),
+                 ('futsal',null,0)) as buscas(termo,n,atraso)`);
+  const report = async dias => (await asAdmin(db, marketing, 'select public.sc_funil($1) r', [dias])).r;
+  const antes = await report(30);
+  await db.exec(await readFile(new URL('../db/migrations/068_funil_buscas.sql', import.meta.url), 'utf8'));
+  const mes = await report(30);
+  const semana = await report(7);
+  const legado = mes.buscas.map(({ termo, vezes, sem_resultado, resultados }) => ({ termo, vezes, sem_resultado, resultados }));
+  assert.deepEqual({ ...mes, buscas: legado }, antes);
+  const contagens = r => r.buscas.map(b => [b.termo, b.vezes, b.com_resultado_count, b.sem_resultado_count, b.sem_informacao_count]);
+  assert.deepEqual(contagens(mes), [
+    ['f50', 5, 2, 2, 1], ['society', 3, 3, 0, 0], ['campo', 2, 0, 2, 0], ['futsal', 1, 0, 0, 1]
+  ]);
+  assert.deepEqual(contagens(semana)[0], ['f50', 4, 2, 1, 1]);
 });
