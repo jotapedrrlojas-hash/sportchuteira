@@ -100,7 +100,7 @@ async function abaResultados(box, ctx, topo) {
   };
   const anuncios = medir(d.linhas);
   const comMeta = mostrarMeta() && (estado.origem === 'meta' || anuncios.meta || d.manuais.some(m => m.plataforma === 'meta') || d.outras_moedas?.length || d.nao_identificados.some(x => x.origem === 'meta'));
-  const vinculado = d.linhas.every(l => l.plataforma === 'meta') && anuncios.aprovadas && !anuncios.semVinculo && !d.gasto_manual && !d.outras_moedas?.length;
+  const vinculado = !d.total_incompleto && d.linhas.every(l => l.plataforma === 'meta') && anuncios.aprovadas && !anuncios.semVinculo && !d.gasto_manual && !d.outras_moedas?.length;
   const gasto = Number(d.gasto_anuncios) + Number(d.gasto_manual);
   const lucroFinal = Number(d.situacoes.lucro_bruto) - gasto - Number(d.custo_fixo);
   const receita = Number(d.situacoes.aprovadas_valor);
@@ -143,17 +143,19 @@ async function abaResultados(box, ctx, topo) {
     `<form class="period mt-1" data-custom${estado.periodo === 'custom' ? '' : ' hidden'}><label class="field"><span class="field-label">De</span><input type="date" name="inicio" required value="${esc(inicio)}"></label>` +
     `<label class="field"><span class="field-label">Até</span><input type="date" name="fim" required value="${esc(fim)}"></label><button class="btn btn--primary">Aplicar</button></form>` +
     `<p class="muted mt-1"><small>Meta · ${meta ? (meta.ok ? 'Atualizada' : 'Erro') + ' em ' + esc(dataHora(meta.sincronizado_em)) + ' · ' + esc(meta.mensagem) : 'Ainda sem sincronização'} · atualização manual de 30 dias</small></p>` +
-    (d.revisar || []).map(g => `<div class="notice notice--warning">Revisar gasto manual Meta de ${esc(g.dia)} · ${esc(g.campanha)} · ${brl(g.valor_cents)} fora do total por possível duplicidade.</div>`).join('') +
+    (d.total_incompleto ? `<div class="notice notice--warning"><strong>Total incompleto · ${brl(d.gasto_revisao)} em revisão</strong> · Confira os IDs em Gastos manuais. O subtotal não inclui esses valores.</div>` : '') +
+    (d.gasto_duplicado ? `<p class="muted">Meta · ${brl(d.gasto_duplicado)} em lançamentos manuais já cobertos pela importação da mesma conta, campanha e dia.</p>` : '') +
+    (d.revisar || []).map(g => `<div class="notice notice--warning">Revisar lançamento #${esc(g.id)} da Meta de ${esc(g.dia)} · ${esc(g.campanha)} · ${brl(g.valor_cents)} fora do total por possível duplicidade.</div>`).join('') +
     (d.outras_moedas || []).map(moedaExterna).join('') +
     (estado.origem === 'meta' ? '' : sync ? `<p class="muted mt-1"><small>${sync.ok ? 'TikTok atualizado' : 'Última tentativa com erro'} em ${esc(dataHora(sync.sincronizado_em))}${sync.mensagem ? ' · ' + esc(sync.mensagem) : ''}</small></p>`
       : `<div class="notice notice--info">${icon('info', 18)}<div>O TikTok ainda não foi sincronizado. Com <span class="mono">TIKTOK_ADS_ACCESS_TOKEN</span> e <span class="mono">TIKTOK_ADS_ADVERTISER_ID</span> na Vercel, toque em “Atualizar TikTok”. Sem eles, lance o gasto em “Gastos manuais”.</div></div>`) +
     (d.situacoes.custo_incompleto ? `<div class="notice notice--warning">${icon('alert', 18)}<div>${d.situacoes.custo_incompleto} venda(s) aprovada(s) sem custo de produto cadastrado: o lucro aparece maior do que é. Cadastre em <b>Custos e alertas</b>.</div></div>` : '') +
     '<div class="kpis kpis--compacto mt-1">' +
-      kpi('Investimento', esc(brl(gasto)), d.gasto_manual ? `inclui ${esc(brl(d.gasto_manual))} lançados à mão` : 'gasto nos anúncios') +
+      kpi(d.total_incompleto ? 'Investimento parcial' : 'Investimento', esc(brl(gasto)), d.gasto_manual ? `inclui ${esc(brl(d.gasto_manual))} lançados à mão` : 'gasto nos anúncios') +
       kpi('Receita aprovada', esc(brl(receita)), `${num(d.situacoes.aprovadas)} venda(s)`, 'green') +
       kpi('ROAS', dec(comMeta ? (vinculado ? anuncios.roas : NaN) : gasto ? receita / gasto : NaN), comMeta ? 'requer vínculo por ID' : 'receita ÷ investimento') +
       kpi('CPA', comMeta ? (vinculado ? brl(anuncios.cpa) : '—') : d.situacoes.aprovadas ? esc(brl(gasto / d.situacoes.aprovadas)) : '—', 'investimento por venda aprovada') +
-      kpi('Lucro', esc(brl(lucroFinal)), (d.custo_fixo ? `já descontados ${esc(brl(d.custo_fixo))} de custos fixos · ` : '') + 'margem ' + pct(receita ? lucroFinal / receita : NaN), lucroFinal < 0 ? 'red' : 'green') +
+      kpi(d.total_incompleto ? 'Lucro parcial' : 'Lucro', esc(brl(lucroFinal)), (d.custo_fixo ? `já descontados ${esc(brl(d.custo_fixo))} de custos fixos · ` : '') + 'margem ' + pct(receita ? lucroFinal / receita : NaN), lucroFinal < 0 ? 'red' : 'green') +
     '</div>' +
     `<div class="row chips-situacao mt-1">${[['aprovadas', 'Aprovadas', 'success'], ['pendentes', 'Pendentes', 'warning'], ['recusadas', 'Recusadas', 'danger'], ['reembolsadas', 'Reembolsadas', 'neutral']]
       .map(([k, t, tom]) => badge(`${t}: ${num(d.situacoes[k])} · ${brl(d.situacoes[k + '_valor'])}`, tom)).join(' ')}</div>` +
@@ -196,10 +198,12 @@ async function abaGastos(box, ctx, topo) {
   ]);
   if (!ctx.ativo()) return;
   const editor = painel.editor;
-  box.innerHTML = topo('Gasto de plataformas sem integração automática (Meta, Google, Kwai, influenciador…) ou ajustes. Entra no ROAS, CPA e lucro da campanha com o mesmo identificador do link.') +
+  box.innerHTML = topo('Para conciliar gastos da Meta, informe os IDs numéricos da conta e da campanha. Sem esses dados, uma possível sobreposição fica em revisão.') +
     (editor ? `<section class="card mt-1"><div class="card-head"><h3>${icon('plus', 18)} Lançar gasto</h3></div><div class="card-body"><form class="form grid-form" data-gasto novalidate>
       <label class="field"><span class="field-label">Plataforma</span><select class="select" name="plataforma">${PLATAFORMAS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>
       <label class="field"><span class="field-label">Campanha (identificador do link)</span><input class="input" name="campanha" required maxlength="100" placeholder="ex.: black-friday" list="campanhas-utm" autocapitalize="off"></label>
+      <label class="field" data-meta-id hidden><span class="field-label">ID da conta Meta (opcional)</span><input class="input" name="meta_conta_id" inputmode="numeric" maxlength="30"></label>
+      <label class="field" data-meta-id hidden><span class="field-label">ID da campanha Meta (opcional)</span><input class="input" name="meta_campanha_id" inputmode="numeric" maxlength="30"></label>
       <label class="field"><span class="field-label">Dia</span><input class="input" type="date" name="dia" required max="${hoje}" value="${hoje}"></label>
       <label class="field"><span class="field-label">Valor (R$)</span><input class="input" name="valor" required inputmode="decimal" placeholder="150,00"></label>
       <label class="field"><span class="field-label">Observação (opcional)</span><input class="input" name="descricao" maxlength="200"></label>
@@ -207,18 +211,25 @@ async function abaGastos(box, ctx, topo) {
       <datalist id="campanhas-utm">${[...new Set(painel.nao_identificados.map((x) => x.campanha))].map((c) => `<option value="${esc(c)}">`).join('')}</datalist></form></div></section>` : '') +
     `<section class="card mt-1"><div class="card-head"><h3>Últimos 60 dias</h3></div><div class="card-body">` +
       (lista.length ? '<ul class="list-plain">' + lista.map((g) => `<li class="row"><span><b>${esc(brl(g.valor_cents))}</b> · ${esc(g.plataforma)} · <span class="mono">${esc(g.campanha)}</span><br>` +
-        `<small class="muted">${esc(g.dia.split('-').reverse().join('/'))}${g.descricao ? ' · ' + esc(g.descricao) : ''}</small></span>` +
+        `<small class="muted">#${esc(g.id)} · ${g.meta_conta_id ? 'Conta ' + esc(g.meta_conta_id) + ' · ' : ''}${g.meta_campanha_id ? 'Campanha ' + esc(g.meta_campanha_id) + ' · ' : ''}${esc(g.dia.split('-').reverse().join('/'))}${g.descricao ? ' · ' + esc(g.descricao) : ''}</small></span>` +
         (editor ? `<button type="button" class="btn btn--ghost btn--sm" data-apagar="${esc(g.id)}" aria-label="Apagar gasto">${icon('trash', 15)}</button>` : '') + '</li>').join('') + '</ul>'
         : '<p class="muted">Nenhum gasto lançado.</p>') + '</div></section>';
   const f = box.querySelector('[data-gasto]');
+  if (f) f.plataforma.onchange = () => {
+    f.querySelectorAll('[data-meta-id]').forEach(label => { label.hidden = f.plataforma.value !== 'meta'; });
+  };
   if (f) f.onsubmit = (e) => {
     e.preventDefault();
+    const ids = f.plataforma.value === 'meta' ? {
+      meta_conta_id: f.meta_conta_id.value.trim(), meta_campanha_id: f.meta_campanha_id.value.trim()
+    } : {};
+    if (Object.values(ids).some(id => id && !/^\d{1,30}$/.test(id))) return toast('Informe apenas números nos IDs da Meta.', 'error');
     const valor = centavos(f.valor.value);
     if (!valor) return toast('Digite o valor gasto (ex.: 150,00).', 'error');
     if (!/^[a-z0-9][a-z0-9_-]{0,99}$/i.test(f.campanha.value.trim())) return toast('Use o identificador da campanha do link (letras, números e hífen).', 'error');
     carregando(f.querySelector('button'), async () => {
       try {
-        await ctx.request('/rest/v1/rpc/sc_trafego', { acao: 'salvar_gasto', dados: { plataforma: f.plataforma.value, campanha: f.campanha.value, dia: f.dia.value, valor_cents: valor, descricao: f.descricao.value } });
+        await ctx.request('/rest/v1/rpc/sc_trafego', { acao: 'salvar_gasto', dados: { ...ids, plataforma: f.plataforma.value, campanha: f.campanha.value, dia: f.dia.value, valor_cents: valor, descricao: f.descricao.value } });
         toast('Gasto lançado.', 'success'); trafego(box, ctx);
       } catch (err) { toast(err.message, 'error'); }
     });

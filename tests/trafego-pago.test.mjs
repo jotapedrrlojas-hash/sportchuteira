@@ -210,3 +210,56 @@ test('Meta: paginação, upsert, isolamento, atribuição e falhas sem perda de 
     assert.equal(saved.gasto_anuncios, 3550);
   }
 });
+
+test('Meta concilia por conta, campanha e dia, preservando valores distintos e isolando os incertos', async t => {
+  const { db, ids, rpc } = await setup(t);
+  const painel = (origem = 'meta') => rpc(ids.marketing, 'painel', { origem });
+  const dia = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  const ontem = new Date(Date.parse(dia) - 86400000).toISOString().slice(0, 10);
+  await db.query(`insert into sports.meta_campanhas_dia values
+    ('meta','123','111',$1,'promo','BRL','America/Sao_Paulo',30,100,10,3)`, [dia]);
+  const manual = (valor_cents, meta_conta_id, meta_campanha_id, data = dia) =>
+    rpc(ids.dono, 'salvar_gasto', { plataforma: 'meta', campanha: 'promo', dia: data,
+      valor_cents, meta_conta_id, meta_campanha_id });
+  await manual(3000, '123', '111');
+  await manual(100, '456', '111');
+  await manual(200, '123', '222');
+  await manual(400, '123', '111', ontem);
+  await manual(800, null, '999');
+  const d = await painel();
+  assert.equal(d.gasto_anuncios, 3000);
+  assert.equal(d.gasto_duplicado, 3000);
+  assert.equal(d.gasto_manual, 1500);
+  assert.equal(d.total_incompleto, false);
+  await manual(1600, '123', null);
+  await manual(3200, null, '111');
+  await manual(6400);
+  for (const origem of ['meta', 'todas']) {
+    const r = await painel(origem);
+    assert.equal(r.total_incompleto, true);
+    assert.equal(r.gasto_revisao, 11200);
+    assert.equal(r.revisar.length, 3);
+    assert.equal(r.gasto_manual + r.gasto_anuncios, 4500);
+  }
+  assert.equal((await painel('tiktok')).total_incompleto, false);
+});
+
+test('Meta exige pagamento paid na receita aprovada e mantém as compras da plataforma independentes', async t => {
+  const { db, ids, rpc } = await setup(t);
+  await cenario(db);
+  await db.exec(`insert into sports.meta_campanhas_dia values
+    ('meta','123','111',(now() at time zone 'America/Sao_Paulo')::date,'promo','BRL','America/Sao_Paulo',30,100,10,3);
+    update sports.order_attribution set utm_campaign='111' where utm_source='meta';`);
+  const painel = () => rpc(ids.marketing, 'painel', { origem: 'meta' });
+  const paid = await painel();
+  assert.equal(paid.situacoes.aprovadas_valor, 20000);
+  assert.equal(paid.linhas[0].receita, 20000);
+  await db.exec(`update sports.payments set status='pending', paid_at=null
+    where order_id in (select order_id from sports.order_attribution where utm_source='meta')`);
+  const unpaid = await painel();
+  assert.equal(unpaid.situacoes.aprovadas_valor, 0);
+  assert.equal(unpaid.situacoes.aprovadas, 0);
+  assert.equal(unpaid.situacoes.pendentes, 1);
+  assert.equal(unpaid.linhas[0].receita, 0);
+  assert.equal(unpaid.linhas[0].compras_plataforma, 3);
+});
