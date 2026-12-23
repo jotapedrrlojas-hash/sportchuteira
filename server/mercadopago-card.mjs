@@ -85,13 +85,13 @@ export function rejectionMessage(detail) {
  * "Checkout Transparente" novas; nelas o antigo POST /v1/payments responde 401 "Unauthorized use of live credentials".
  */
 export function createMercadoPagoCardClient({ accessToken, publicKey, collectorId, fetchImpl = fetch, now = () => new Date() }) {
-  async function call(path, { method = 'GET', body, idempotencyKey } = {}) {
+  async function call(path, { method = 'GET', body, idempotencyKey, headers } = {}) {
     let res;
     try {
       res = await fetchImpl(API + path, {
         method, signal: AbortSignal.timeout(10_000),
         headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json',
-          ...(body ? { 'Content-Type': 'application/json' } : {}), ...(idempotencyKey ? { 'X-Idempotency-Key': idempotencyKey } : {}) },
+          ...(body ? { 'Content-Type': 'application/json' } : {}), ...(idempotencyKey ? { 'X-Idempotency-Key': idempotencyKey } : {}), ...(headers ?? {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
     } catch (cause) {
@@ -122,7 +122,7 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
      * form: { token, payment_method_id, payment_type_id, issuer_id, installments, payer: { identification: { type, number } } }
      * Se a resposta se perder, reenvia com a MESMA chave de idempotência: o Mercado Pago devolve a mesma order.
      */
-    async createPayment({ order, items = [], buyer = {}, form, idempotencyKey }) {
+    async createPayment({ order, items = [], buyer = {}, form, idempotencyKey, deviceId = null }) {
       const [first, ...rest] = String(buyer.name ?? '').trim().split(/\s+/);
       const phone = String(buyer.phone ?? '').replace(/\D/g, '');
       const amount = toAmount(order.total_cents);
@@ -148,12 +148,14 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
       // A soma dos itens pode diferir do total (frete, descontos): nesse caso não envia itens.
       const itemsCents = body.items.reduce((s, i) => s + toCents(i.unit_price) * i.quantity, 0);
       if (itemsCents !== order.total_cents) delete body.items;
+      // Device ID (impressão digital do dispositivo): enviado ao antifraude do Mercado Pago para reduzir recusas de pagamentos legítimos.
+      const headers = deviceId ? { 'X-meli-session-id': deviceId } : undefined;
       let json;
       try {
-        json = await call('/v1/orders', { method: 'POST', body, idempotencyKey });
+        json = await call('/v1/orders', { method: 'POST', body, idempotencyKey, headers });
       } catch (error) {
         if (!error.retryable) throw error;
-        json = await call('/v1/orders', { method: 'POST', body, idempotencyKey });
+        json = await call('/v1/orders', { method: 'POST', body, idempotencyKey, headers });
       }
       return own(paymentSnapshot(json, now()));
     },

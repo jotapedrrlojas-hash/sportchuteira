@@ -1490,6 +1490,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       if (cardProvider !== 'mercadopago') return reply(404, { erro: 'Pagamento com cartão indisponível.' });
       const form = cardForm(req.body);
       if (!form) return reply(400, { erro: 'Confira os dados do cartão e o CPF do titular.' });
+      // Device ID gerado pelo SDK do Mercado Pago no navegador (melhora a aprovação no antifraude). Opcional.
+      const deviceId = /^[A-Za-z0-9._-]{8,128}$/.test(String(req.body.deviceId ?? '')) ? String(req.body.deviceId) : null;
       const o = await loadOrder(req, req.params.id);
       if (!o || o.status !== 'awaiting_payment' || !mpWaiting(o.pay) || o.pay.status !== 'pending' || new Date(o.pay.expires_at) <= now()) {
         return reply(409, { erro: 'Este pedido não está mais aguardando pagamento com cartão. Atualize a página.' });
@@ -1505,7 +1507,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         if (pay?.status !== 'pending' || !String(pay.provider_charge_id).startsWith(MP_PLACEHOLDER)) return { status: 'already' };
         let c;
         try {
-          c = await card.createPayment({ order: o, items: o.items, buyer, form, idempotencyKey: randomUUID() });
+          c = await card.createPayment({ order: o, items: o.items, buyer, form, idempotencyKey: randomUUID(), deviceId });
         } catch (error) {
           if (!error?.retryable) throw error;
           // A cobrança pode ter sido feita mesmo sem resposta: procura pelo pedido antes de dizer que falhou.
