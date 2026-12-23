@@ -28,6 +28,7 @@ import { createPainelRoutes } from './painel-api.mjs';
 import { createMpRelatorios } from './mercadopago-relatorios.mjs';
 import { gmailConfig, createGmail } from './gmail.mjs';
 import { createRecuperacaoEmail } from './recuperacao-email.mjs';
+import { createRecuperacaoWhatsapp, createWhatsappWebhook } from './recuperacao-whatsapp.mjs';
 import { vapidConfig, createWebPush } from './web-push.mjs';
 import { createNotificacoesPainel } from './notificacoes-painel.mjs';
 import { createResumoIA } from './resumo-ia.mjs';
@@ -105,7 +106,9 @@ export async function createServerApp(env = process.env) {
     metaCapi && !metaCapi.error ? createMetaConversions({ db, ...metaCapi, origin: APP_ORIGIN, pixelId: () => analytics.metaPixel }) : null,
     tiktokEv && !tiktokEv.error ? createTikTokEvents({ db, ...tiktokEv, origin: APP_ORIGIN, pixelId: () => analytics.tiktokPixel }) : null,
   ]);
-  const avisoPago = createPaymentWhatsApp({ db, client: whats && !whats.error ? createWhatsAppCloudClient(whats) : null });
+  // Cliente da WhatsApp Cloud compartilhado pela confirmação de pagamento e pela recuperação por WhatsApp.
+  const whatsClient = whats && !whats.error ? createWhatsAppCloudClient(whats) : null;
+  const avisoPago = createPaymentWhatsApp({ db, client: whatsClient });
   const panelOrigins = (env.ADMIN_PANEL_ORIGIN || 'https://www.sportschuteiras.org,https://sportschuteiras.org').split(',').map((v) => v.trim()).filter(Boolean);
   // Notificações push do painel (migração 039): chaves VAPID só na Vercel; sem elas, nada é enviado.
   const vapid = vapidConfig(env);
@@ -144,6 +147,12 @@ export async function createServerApp(env = process.env) {
   app.use(createRecuperacaoEmail({ db, auth: api, origem: origemLoja, allowedOrigins: [origemLoja, ...panelOrigins], faltam: gmailCfg.faltam ?? [],
     painelUrl: panelOrigins[0] ? panelOrigins[0] + '/admin#/recuperacao-email' : null, liberado: env.EMAIL_RECUPERACAO_ENVIO?.trim() === 'ligado',
     gmail: gmailCfg.faltam ? null : createGmail({ ...gmailCfg, redirectUri: origemLoja + '/api/gmail/callback' }) }));
+  // Recuperação por WhatsApp (migração 070): modelos aprovados da Meta, fila de envios e webhook de status.
+  // O envio para clientes exige WHATSAPP_MARKETING_ENVIO=ligado; sem ela, só o teste para o número do admin.
+  app.use(createRecuperacaoWhatsapp({ db, auth: api, client: whatsClient, allowedOrigins: [origemLoja, ...panelOrigins],
+    liberado: env.WHATSAPP_MARKETING_ENVIO?.trim() === 'ligado', cronSecret: env.CRON_SECRET || '',
+    faltam: whats?.error ? [whats.error] : (!whats ? ['WHATSAPP_CLOUD_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID'] : (whats.businessAccountId ? [] : ['WHATSAPP_BUSINESS_ACCOUNT_ID'])) }));
+  app.use(createWhatsappWebhook({ db, verifyToken: env.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim() || '', appSecret: env.WHATSAPP_APP_SECRET?.trim() || '' }));
   const checkoutQuote = await configureCheckoutQuote({ db, enabled: env.CHECKOUT_QUOTE_ENABLED });
   if (checkoutQuote) {
     const checkoutApp = express();
