@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { mercadoPagoSettings, paymentSnapshot, validWebhookSignature, rejectionMessage } from '../server/mercadopago-card.mjs';
+import { mercadoPagoSettings, paymentSnapshot, validWebhookSignature, rejectionMessage, createMercadoPagoCardClient } from '../server/mercadopago-card.mjs';
 
 // Valores fictícios no formato das credenciais (não são chaves reais).
 const pk = 'APP_USR-00000000-0000-4000-8000-000000000000';
@@ -28,6 +28,24 @@ test('snapshot: maps order statuses, cents and approval time', () => {
   assert.equal(paymentSnapshot({ id: 'ORDTST3', status: 'action_required', total_amount: '1.00' }).status, 'pending');
   assert.match(rejectionMessage('bad_filled_security_code'), /CVV/);
   assert.match(rejectionMessage('cc_rejected_insufficient_amount'), /limite/);
+});
+
+test('createPayment: envia o Device ID no header X-meli-session-id (e não envia quando ausente)', async () => {
+  const headersVistos = [];
+  const fetchImpl = async (url, opts) => {
+    headersVistos.push(opts.headers);
+    return { ok: true, status: 201, json: async () => ({ id: 'ORDX', status: 'processed', status_detail: 'accredited',
+      currency: 'BRL', total_amount: '149.00', external_reference: 'o1', user_id: '555000',
+      transactions: { payments: [{ status_detail: 'accredited', payment_method: { id: 'master', type: 'credit_card' } }] } }) };
+  };
+  const client = createMercadoPagoCardClient({ accessToken: at, publicKey: pk, collectorId: '555000', fetchImpl });
+  const form = { token: 'a'.repeat(32), payment_method_id: 'master', payment_type_id: 'credit_card', installments: 3,
+    payer: { identification: { type: 'CPF', number: '12345678909' } } };
+  const order = { id: 'o1', order_number: '1001', total_cents: 14900 };
+  await client.createPayment({ order, items: [], buyer: { email: 'c@x.test' }, form, idempotencyKey: 'k1', deviceId: 'dev-ABC_123' });
+  assert.equal(headersVistos[0]['X-meli-session-id'], 'dev-ABC_123');
+  await client.createPayment({ order, items: [], buyer: { email: 'c@x.test' }, form, idempotencyKey: 'k2' });
+  assert.equal(headersVistos[1]['X-meli-session-id'], undefined);
 });
 
 test('webhook signature: HMAC of id, request-id and ts', () => {

@@ -23,10 +23,13 @@
         onError: (e) => { console.error('Mercado Pago:', e); },
         onSubmit: (dados) => new Promise((resolve, reject) => {
           mostrar('');
+          // Device ID do dispositivo (o SDK do Mercado Pago o cria nesta variável): ajuda o antifraude a aprovar pagamentos legítimos.
+          var deviceId = window.MP_DEVICE_SESSION_ID;
+          var corpo = (deviceId && typeof deviceId === 'string') ? Object.assign({}, dados, { deviceId: deviceId }) : dados;
           fetch(box.dataset.endpoint, {
             method: 'POST', credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(dados),
+            body: JSON.stringify(corpo),
           })
             .then((r) => r.json().catch(() => ({})).then((json) => ({ ok: r.ok, json })))
             .then(({ ok, json }) => {
