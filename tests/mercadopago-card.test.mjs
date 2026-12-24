@@ -28,6 +28,10 @@ test('snapshot: maps order statuses, cents and approval time', () => {
   assert.equal(paymentSnapshot({ id: 'ORDTST3', status: 'action_required', total_amount: '1.00' }).status, 'pending');
   assert.match(rejectionMessage('bad_filled_security_code'), /CVV/);
   assert.match(rejectionMessage('cc_rejected_insufficient_amount'), /limite/);
+  // Antifraude do Mercado Pago não é recusa do banco; e motivo desconhecido não culpa o emissor.
+  assert.match(rejectionMessage('high_risk'), /segurança do Mercado Pago/);
+  assert.match(rejectionMessage('cc_rejected_high_risk'), /segurança do Mercado Pago/);
+  assert.doesNotMatch(rejectionMessage('outro'), /emissor/);
 });
 
 test('createPayment: envia o Device ID no header X-meli-session-id (e não envia quando ausente)', async () => {

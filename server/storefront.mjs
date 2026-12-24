@@ -1,6 +1,6 @@
 import express from 'express';
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { eventIdFrom } from './meta-conversoes.mjs';
 import { rateLimit } from 'express-rate-limit';
 import { limitar } from './limite-banco.mjs';
@@ -957,11 +957,16 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
     const stripePage = body.includes('data-stripe-key=');
     // Card Payment Brick do Mercado Pago: SDK, campos seguros (iframes) e estilos injetados pelo próprio Brick.
     const mpPage = body.includes('data-mp-key=');
+    // O SDK do Mercado Pago injeta um script inline que identifica o aparelho para o antifraude (Device ID). Ele muda a cada
+    // carga, então não dá para liberar por hash: usa um nonce novo por resposta (opção deviceProfileCspNonce do SDK e atributo
+    // nonce do security.js).
+    const mpNonce = mpPage ? randomBytes(16).toString('base64') : null;
+    if (mpNonce) body = body.replace('data-mp-key=', `data-mp-nonce="${mpNonce}" data-mp-key=`).replace('data-mp-device ', `nonce="${mpNonce}" `);
     const MP = 'https://*.mercadopago.com https://*.mercadolibre.com https://*.mercadolivre.com https://*.mlstatic.com';
     // Diretivas conforme docs.stripe.com/security/guide (Stripe.js + Link); *.js.stripe.com abre iframes
     // em outras origens (carteiras como Apple Pay/Google Pay e desempenho).
     const pixels = analyticsOrigins();
-    const scriptSrc = ["'self'", hashes, trackerOrigin, pixels.script, stripePage && 'https://js.stripe.com https://*.js.stripe.com', mpPage && 'https://sdk.mercadopago.com ' + MP].filter(Boolean).join(' ');
+    const scriptSrc = ["'self'", hashes, trackerOrigin, pixels.script, stripePage && 'https://js.stripe.com https://*.js.stripe.com', mpPage && `'nonce-${mpNonce}' https://sdk.mercadopago.com ` + MP].filter(Boolean).join(' ');
     // Atenção (auditoria 06/12/2026): o widget da Rastrocode GERA a linha do tempo no navegador
     // (horários pseudoaleatórios e eventos calculados por prazo), não mostra movimentações reais.
     // Não liberar contornos para ele funcionar; ver docs/AUDITORIA.md.
