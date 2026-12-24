@@ -75,9 +75,11 @@ export function rejectionMessage(detail) {
     max_attempts: 'Limite de tentativas atingido. Use outro cartão ou pague com Pix.',
     max_attempts_exceeded: 'Limite de tentativas atingido. Use outro cartão ou pague com Pix.',
     card_error: 'O cartão não pôde ser processado. Tente outro cartão.',
+    high_risk: 'O pagamento não passou na análise de segurança do Mercado Pago. Não tente de novo com o mesmo cartão agora: pague com Pix ou use outro cartão.',
+    required_call_for_authorize: 'O banco pediu autorização para este pagamento. Ligue para a central do cartão e tente de novo, ou use outro cartão.',
     invalid_installments: 'O cartão não aceita esse número de parcelas. Escolha outro.',
   };
-  return m[String(detail ?? '').replace(/^cc_rejected_/, '')] ?? 'O pagamento não foi aprovado pelo emissor do cartão. Tente outro cartão ou pague com Pix.';
+  return m[String(detail ?? '').replace(/^cc_rejected_/, '')] ?? 'O pagamento com cartão não foi aprovado. Tente outro cartão ou pague com Pix.';
 }
 
 /**
