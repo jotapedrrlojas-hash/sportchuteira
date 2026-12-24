@@ -111,7 +111,7 @@ async function setup({ withParadise = true, withOmega = false, withVizzion = fal
     gateways.vizzionpay = { client: vizzionClient, webhookToken: vizzionToken };
     app.use(createVizzionPayWebhook({ client: vizzionClient, token: vizzionToken, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id) }));
   }
-  const card = mp ? createMercadoPagoCardClient({ accessToken: 'TEST-1', publicKey: 'TEST-pk', collectorId: '777', origin, fetchImpl: mp.fetchImpl, now: () => clock })
+  const card = mp ? createMercadoPagoCardClient({ accessToken: 'TEST-1', publicKey: 'TEST-pk', collectorId: '777', threeDs: mp.threeDs === true, fetchImpl: mp.fetchImpl, now: () => clock })
     : stripe ? createStripeCardClient({ stripe, publishableKey: 'pk_test_123', origin, now: () => clock }) : null;
   if (mp) app.use(createMercadoPagoWebhook({ client: card, secret: null, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
   if (card) app.use(createStripeWebhook({ stripe, secret: 'whsec_test', client: card, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
@@ -943,6 +943,12 @@ function fakeMercadoPago() {
           date_of_expiration: '2026-12-06T13:34:50.000+00:00',
           payment_method: { ...pm, qr_code: '00020126580014br.gov.bcb.pix0136' + id + '5204000053039865802BR6304ABCD' } }] } };
     }
+    if (result === 'challenge') {
+      return { id, type: 'online', user_id: '777', external_reference: body.external_reference, total_amount: body.total_amount, currency: 'BRL',
+        status: 'action_required', status_detail: 'pending_challenge', last_updated_date: '2026-12-06T13:04:50.000Z',
+        transactions: { payments: [{ id: 'PAY' + id.slice(3), amount: body.total_amount, status: 'action_required', status_detail: 'pending_challenge',
+          payment_method: { ...pm, transaction_security: { url: 'https://www.mercadopago.com.br/auth/card/validation/pages/remedies/x?guest_token=segredo-' + id, validation: 'on_fraud_risk' } } }] } };
+    }
     if (result === 'in_review' || result === 'status_novo') {
       return { id, type: 'online', user_id: '777', external_reference: body.external_reference, total_amount: body.total_amount, currency: 'BRL',
         status: result, status_detail: result, last_updated_date: '2026-12-06T13:04:50.000Z',
@@ -971,6 +977,12 @@ function fakeMercadoPago() {
       return o.status === 'failed' ? res(402, { errors: [{ code: 'failed' }], data: o }) : res(201, o);
     }
     if (u.pathname === '/v1/orders') return res(200, { data: [...orders.values()].filter((o) => o.external_reference === u.searchParams.get('external_reference')) });
+    const c = /^\/v1\/orders\/(ORD\w+)\/cancel$/.exec(u.pathname);
+    if (c && options.method === 'POST') {
+      if (orders.get(c[1])?.status !== 'action_required') return res(409, { errors: [{ code: 'cannot_cancel_order' }] });
+      finish(c[1], 'canceled', 'canceled_transaction');
+      return res(200, orders.get(c[1]));
+    }
     const m = /^\/v1\/orders\/(ORD\w+)$/.exec(u.pathname);
     if (m && orders.has(m[1])) return res(200, orders.get(m[1]));
     return res(404, { errors: [{ code: 'not_found' }] });
@@ -978,7 +990,9 @@ function fakeMercadoPago() {
   // Pix pago: a order passa a processed/accredited (como o Mercado Pago faz quando o Pix cai).
   const payPix = (id) => { const o = orders.get(id); o.status = 'processed'; o.status_detail = 'accredited'; o.last_updated_date = '2026-12-06T13:05:10.000Z';
     Object.assign(o.transactions.payments[0], { status: 'processed', status_detail: 'accredited' }); };
-  return { orders, created, fetchImpl, payPix, set: (r) => { result = r; }, drop: () => { dropResponse = true; } };
+  const finish = (id, status, detail) => { const o = orders.get(id); o.status = status; o.status_detail = status; o.last_updated_date = '2026-12-06T13:05:00.000Z';
+    Object.assign(o.transactions.payments[0], { status, status_detail: detail }); };
+  return { orders, created, fetchImpl, payPix, finish, set: (r) => { result = r; }, drop: () => { dropResponse = true; } };
 }
 const brick = (extra = {}) => ({ token: 'a'.repeat(32), issuer_id: '24', payment_method_id: 'master', transaction_amount: 1, installments: 3,
   payer: { email: 'outro@example.test', identification: { type: 'CPF', number: '12345678909' } }, ...extra });
@@ -1014,6 +1028,11 @@ test('card (Mercado Pago): Brick token pays exactly the order total; a refusal a
   assert.match((await s.request('/assets/mercadopago-card.js')).html, /cardPayment/);
 
   const pagar = (json, headers = { origin }) => s.request(orderPath + '/cartao/pagar', { method: 'POST', json, headers });
+  // Erro do formulário antes do envio: só registra a causa, sem tocar no pagamento.
+  const erroForm = (origem) => s.request(orderPath + '/cartao/erro', { method: 'POST', json: { causa: 'secure_fields_card_token_creation_failed' }, headers: { origin: origem } });
+  assert.equal((await erroForm(origin)).res.status, 204);
+  assert.equal((await erroForm('https://evil.example')).res.status, 403);
+  assert.equal(mp.created.length, 0);
   assert.equal((await pagar(brick(), { origin: 'https://evil.example' })).res.status, 403);
   assert.equal((await pagar(brick({ token: 'x' }))).res.status, 400);
   assert.equal((await pagar(brick({ payer: { identification: { type: 'CPF', number: '1' } } }))).res.status, 400);
@@ -1026,7 +1045,8 @@ test('card (Mercado Pago): Brick token pays exactly the order total; a refusal a
   assert.equal((await s.db.query('SELECT status FROM sports.orders WHERE id = $1', [orderId])).rows[0].status, 'awaiting_payment');
 
   mp.set('approved');
-  const deviceId = 'A1'.repeat(32); // formato real do Device ID: 64 caracteres hexadecimais
+  const deviceId = 'armor.' + 'a1'.repeat(96) + '.' + 'b2'.repeat(16); // formato real do security.js: 231 caracteres
+  assert.equal(deviceId.length, 231);
   const approved = await pagar(brick({ deviceId }));
   assert.equal(mp.created.at(-1).headers['X-meli-session-id'], deviceId);
   assert.deepEqual(JSON.parse(approved.html), { status: 'aprovado' });
@@ -1037,6 +1057,11 @@ test('card (Mercado Pago): Brick token pays exactly the order total; a refusal a
   assert.equal(body.external_reference, orderId);
   assert.ok(body.items.every((i) => i.external_code.length <= 30), 'Mercado Pago aceita external_code de até 30 caracteres');
   assert.equal(body.payer.email, 'c@example.test');
+  // Visitante na primeira compra: não há cadastro anterior, então a data não vai (a tentativa recusada não conta como compra).
+  assert.deepEqual(body.additional_info, { 'payer.is_first_purchase_online': true });
+  assert.equal(body.config, undefined, '3DS desligado: a order não muda');
+  assert.equal(body.capture_mode, undefined);
+  assert.ok(!JSON.stringify(s.logs).includes(deviceId) && s.logs.some((l) => l.join(' ') === 'checkout.cartao.device_id presente'), 'só a presença vai para o log');
   assert.deepEqual(body.payer.identification, { type: 'CPF', number: '12345678909' });
   assert.ok(mp.created.at(-1).headers['X-Idempotency-Key']);
   const { rows: [o] } = await s.db.query('SELECT o.status, p.status AS pay, p.provider_charge_id FROM sports.orders o JOIN sports.payments p ON p.order_id = o.id WHERE o.id = $1', [orderId]);
@@ -1048,6 +1073,16 @@ test('card (Mercado Pago): Brick token pays exactly the order total; a refusal a
   assert.equal(hook.res.status, 200);
   assert.equal(mp.created.length, 2);
   assert.match((await s.request(orderPath)).html, /Pagamento com cartão aprovado/);
+
+  // Segunda compra do mesmo cliente: informa a data da última compra paga.
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '39|Preta, branca' } });
+  const outro = (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor((await s.request('/finalizar')).html), pagamento: 'cartao' } })).res.headers.get('location');
+  await s.request(outro + '/cartao/pagar', { method: 'POST', json: brick(), headers: { origin } });
+  const info = mp.created.at(-1).body.additional_info;
+  const { rows: [cli] } = await s.db.query("SELECT created_at FROM sports.customers WHERE email = 'c@example.test'");
+  assert.equal(info['payer.registration_date'], new Date(cli.created_at).toISOString());
+  assert.equal(info['payer.is_first_purchase_online'], false);
+  assert.equal(info['payer.last_purchase'], '2026-12-06T13:04:50.000Z');
 });
 
 test('card (Mercado Pago): an instant refusal is recorded for the admin funnel without changing the charge, and never breaks the answer', async (t) => {
@@ -1111,6 +1146,102 @@ test('card (Mercado Pago): a payment under review is never shown as refused, blo
       assert.match((await s.request(path)).html, /Refazer pedido/);
     }
   }
+});
+
+test('card (Mercado Pago) 3DS: challenge shown in the order page, approved only by the server; failure, cancel and expiry let the customer retry', async (t) => {
+  const mp = fakeMercadoPago();
+  mp.threeDs = true;
+  const s = await setup({ mp });
+  t.after(s.close);
+  let clock = new Date('2026-12-06T13:05:00.000Z');
+  const novo = async () => {
+    await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '39|Preta, branca' } });
+    return (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor((await s.request('/finalizar')).html), pagamento: 'cartao' } })).res.headers.get('location');
+  };
+  const linha = async (path) => (await s.db.query(`SELECT o.status AS pedido, p.status, p.provider_charge_id AS cobranca, p.expires_at AS prazo
+    FROM sports.payments p JOIN sports.orders o ON o.id = p.order_id WHERE o.id = $1`, [path.split('/').pop()])).rows[0];
+  const pagar = (path) => s.request(path + '/cartao/pagar', { method: 'POST', json: brick(), headers: { origin } });
+  const situacao = async (path) => JSON.parse((await s.request(path + '/cartao/situacao')).html).status;
+  const avisar = (id) => s.request('/webhooks/mercadopago?type=order&data.id=' + id.toLowerCase(), { method: 'POST', json: {} });
+
+  // 1) Desafio aberto: a página mostra a tela do banco, sem gravar o endereço dela e sem aceitar segunda cobrança.
+  mp.set('challenge');
+  const path = await novo();
+  const r = await pagar(path);
+  assert.deepEqual(JSON.parse(r.html), { status: 'desafio' });
+  assert.deepEqual(mp.created.at(-1).body.config, { online: { transaction_security: { validation: 'on_fraud_risk', liability_shift: 'required' } } });
+  assert.equal(mp.created.at(-1).body.capture_mode, 'automatic_async');
+  const l = await linha(path);
+  assert.deepEqual([l.pedido, l.status, new Date(l.prazo).toISOString()], ['awaiting_payment', 'pending', '2026-12-06T13:50:00.000Z']);
+  const page = await s.request(path);
+  assert.match(page.html, /<iframe class="card-3ds" src="https:\/\/www\.mercadopago\.com\.br\//);
+  assert.doesNotMatch(page.html, /http-equiv="refresh"|id="mp-card"/, 'a tela do banco não é recarregada no meio');
+  const csp = page.res.headers.get('content-security-policy');
+  assert.match(csp, /frame-src [^;]*https:\/\/\*\.mercadopago\.com\.br/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.equal((await pagar(path)).res.status, 409);
+  assert.equal(await situacao(path), 'desafio');
+  assert.equal((await s.request(path + '/cartao/situacao', { cookies: false })).res.status, 404, 'só o navegador do pedido consulta');
+  assert.ok(!JSON.stringify(s.logs).includes('segredo-'));
+  // Aprovado: quem confirma é a order relida, pelo aviso, sem o cliente voltar à página.
+  mp.finish(l.cobranca, 'processed', 'accredited');
+  mp.orders.get(l.cobranca).status_detail = 'accredited';
+  assert.equal((await avisar(l.cobranca)).res.status, 200);
+  assert.deepEqual([(await linha(path)).pedido, (await linha(path)).status], ['confirmed', 'paid']);
+  assert.equal(await situacao(path), 'encerrado');
+
+  // 2) Banco não confirmou: volta ao formulário com o motivo e outro cartão paga o mesmo pedido.
+  const nega = await novo();
+  await pagar(nega);
+  const antiga = (await linha(nega)).cobranca;
+  mp.finish(antiga, 'failed', '3ds_challenge_failed');
+  assert.equal(await situacao(nega), 'encerrado');
+  assert.match((await linha(nega)).cobranca, /^mp-pendente:/);
+  const form = await s.request(nega);
+  assert.match(form.html, /id="mp-card"/);
+  assert.match(form.html, /data-mp-erro role="alert">O banco não confirmou a sua identidade[^<]*Nada foi cobrado\./);
+  assert.equal((await avisar(antiga)).res.status, 200); // aviso atrasado da tentativa antiga não mexe na nova
+  assert.match((await linha(nega)).cobranca, /^mp-pendente:/);
+  mp.set('approved');
+  assert.deepEqual(JSON.parse((await pagar(nega)).html), { status: 'aprovado' });
+
+  // 3) Cancelar: só pela própria loja; cancela no Mercado Pago e libera nova tentativa. Se o banco já aprovou, vale o pagamento.
+  mp.set('challenge');
+  const cancela = await novo();
+  await pagar(cancela);
+  const id = (await linha(cancela)).cobranca;
+  assert.equal((await s.request(cancela + '/cartao/cancelar', { method: 'POST', headers: { origin: 'https://evil.example' } })).res.status, 403);
+  assert.equal((await s.request(cancela + '/cartao/cancelar', { method: 'POST', headers: { origin } })).res.status, 303);
+  assert.equal(mp.orders.get(id).status, 'canceled');
+  assert.match((await s.request(cancela)).html, /A confirmação com o banco foi cancelada\. Nada foi cobrado\./);
+  await pagar(cancela);
+  const id2 = (await linha(cancela)).cobranca;
+  mp.finish(id2, 'processed', 'accredited');
+  mp.orders.get(id2).status_detail = 'accredited';
+  await s.request(cancela + '/cartao/cancelar', { method: 'POST', headers: { origin } });
+  assert.deepEqual([(await linha(cancela)).pedido, (await linha(cancela)).status], ['confirmed', 'paid']);
+
+  // 4) Confirmado no banco, mas em análise: a página não mostra mais o desafio e vale o prazo da análise.
+  const analise = await novo();
+  await pagar(analise);
+  const id3 = (await linha(analise)).cobranca;
+  mp.finish(id3, 'in_review', 'pending_review_manual');
+  assert.equal(await situacao(analise), 'encerrado');
+  assert.match((await s.request(analise)).html, /em análise/);
+  assert.equal(new Date((await linha(analise)).prazo).toISOString(), '2026-12-09T13:05:00.000Z');
+
+  // 5) Vencido: em até 1 h o cliente tenta de novo no mesmo pedido; bem depois, a cobrança é encerrada.
+  const vence = await novo();
+  await pagar(vence);
+  mp.finish((await linha(vence)).cobranca, 'canceled', 'expired');
+  s.setClock(clock = new Date('2026-12-06T13:47:00.000Z'));
+  assert.match((await s.request(vence)).html, /O tempo para confirmar com o banco terminou\./);
+  const tarde = await novo();
+  await pagar(tarde);
+  mp.finish((await linha(tarde)).cobranca, 'canceled', 'expired');
+  s.setClock(clock = new Date(clock.getTime() + 3 * 3_600_000));
+  assert.match((await s.request(tarde)).html, /Refazer pedido/);
+  assert.equal((await linha(tarde)).status, 'cancelled');
 });
 
 test('card (Mercado Pago): a lost response is recovered with the same idempotency key, and the webhook adopts a paid order', async (t) => {

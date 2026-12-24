@@ -973,7 +973,9 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
     // (horários pseudoaleatórios e eventos calculados por prazo), não mostra movimentações reais.
     // Não liberar contornos para ele funcionar; ver docs/AUDITORIA.md.
     const connectSrc = ["'self'", pixels.connect, trackerOrigin, stripePage && 'https://api.stripe.com https://merchant-ui-api.stripe.com https://link.com https://*.link.com', mpPage && MP].filter(Boolean).join(' ');
-    const frameSrc = [trackerOrigin, stripePage && 'https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://link.com https://*.link.com', mpPage && MP].filter(Boolean).join(' ');
+    // Tela do 3DS: abre em www.mercadopago.com.br (os outros endereços do Mercado Pago são .com).
+    const mp3ds = body.includes('data-mp-3ds') && 'https://*.mercadopago.com https://*.mercadopago.com.br';
+    const frameSrc = [trackerOrigin, mp3ds, stripePage && 'https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://link.com https://*.link.com', mpPage && MP].filter(Boolean).join(' ');
     res.status(status).set({
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'same-origin',
@@ -1015,6 +1017,8 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
   router.get('/assets/stripe-form.js', (_, r) => asset(r, stripeFormJs, 'application/javascript'));
   const mpCardJs = readFileSync(new URL('./assets/mercadopago-card.js', import.meta.url), 'utf8');
   router.get('/assets/mercadopago-card.js', (_, r) => asset(r, mpCardJs, 'application/javascript'));
+  const mp3dsJs = readFileSync(new URL('./assets/mercadopago-3ds.js', import.meta.url), 'utf8');
+  router.get('/assets/mercadopago-3ds.js', (_, r) => asset(r, mp3dsJs, 'application/javascript'));
   // Logo oficial (arquivos gerados a partir da arte enviada; nomes fixos, cache longo).
   for (const [file, type] of [['logo-96.webp', 'image/webp'], ['logo-320.webp', 'image/webp'], ['logo-640.jpg', 'image/jpeg'], ['favicon-64.png', 'image/png'], ['correios.webp', 'image/webp']]) {
     const body = readFileSync(new URL('./assets/' + file, import.meta.url));

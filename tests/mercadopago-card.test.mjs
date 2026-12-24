@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { mercadoPagoSettings, paymentSnapshot, validWebhookSignature, rejectionMessage, createMercadoPagoCardClient, orderItems } from '../server/mercadopago-card.mjs';
+import express from 'express';
+import { createMercadoPagoWebhook, mercadoPagoSettings, paymentSnapshot, validWebhookSignature, rejectionMessage, createMercadoPagoCardClient, orderItems } from '../server/mercadopago-card.mjs';
 
 // Valores fictícios no formato das credenciais (não são chaves reais).
 const pk = 'APP_USR-00000000-0000-4000-8000-000000000000';
@@ -59,7 +60,7 @@ test('orderItems: a soma é sempre o total do pedido (frete como item, desconto 
   const soma = (l) => l.reduce((s, i) => s + Math.round(Number(i.unit_price) * 100) * i.quantity, 0);
   const a = { sku: 'A', name: 'Chuteira', size: '40', quantity: 2, unit_price_cents: 14900 }, b = { sku: 'B', name: 'Meião', size: 'U', quantity: 3, unit_price_cents: 1999 };
   const brinde = { sku: 'G', name: 'Camisa', size: 'GG', quantity: 1, unit_price_cents: 0 };
-  assert.deepEqual(orderItems({ items: [a, brinde], totalCents: 29800 }), [{ external_code: 'A', title: 'Chuteira nº 40', category_id: 'sports', quantity: 2, unit_price: '149.00' }]);
+  assert.deepEqual(orderItems({ items: [a, brinde], totalCents: 29800 }), [{ external_code: 'A', title: 'Chuteira nº 40', description: 'Chuteira, numeração 40', category_id: 'sports', quantity: 2, unit_price: '149.00' }]);
   assert.deepEqual(orderItems({ items: [a], shippingCents: 1990, totalCents: 31790 }).at(-1), { title: 'Frete', quantity: 1, unit_price: '19.90' });
   for (const [frete, desconto] of [[0, 1], [0, 2980], [1990, 3333], [1990, 35000], [0, 7]]) {
     const total = 29800 + 5997 + frete - desconto;
@@ -83,6 +84,67 @@ test('createPayment: endereço completo no pagador e na entrega, nos limites da 
   assert.equal('items' in body, false);
   await pagar(null);
   assert.equal('shipment' in body || 'address' in body.payer, false);
+});
+
+test('settings and snapshot: 3DS can be switched off and only Mercado Pago pages are accepted as the bank screen', () => {
+  const base = { APP_ORIGIN: 'https://x.test', MERCADOPAGO_PUBLIC_KEY: pk, MERCADOPAGO_ACCESS_TOKEN: at };
+  assert.equal(mercadoPagoSettings(base).threeDs, true);
+  assert.equal(mercadoPagoSettings({ ...base, MERCADOPAGO_3DS: 'desligado' }).threeDs, false);
+  assert.match(mercadoPagoSettings({ ...base, MERCADOPAGO_3DS: 'sim' }).error, /MERCADOPAGO_3DS/);
+  const snap = (url) => paymentSnapshot({ id: 'ORDTST1', status: 'action_required', status_detail: 'pending_challenge', total_amount: '1.00',
+    transactions: { payments: [{ status_detail: 'pending_challenge', payment_method: { id: 'visa', type: 'credit_card', transaction_security: { url } } }] } });
+  assert.equal(snap('https://www.mercadopago.com.br/auth/x?guest_token=1').challengeUrl, 'https://www.mercadopago.com.br/auth/x?guest_token=1');
+  for (const url of ['http://www.mercadopago.com.br/x', 'https://mercadopago.com.br.evil.test/x', 'https://evilmercadopago.com/x', 'https://a@www.mercadopago.com/x', 'javascript:alert(1)', undefined]) {
+    assert.deepEqual([snap(url).challenge, snap(url).challengeUrl], [true, null], String(url));
+  }
+});
+
+test('3DS: only the card order asks for it, always by risk; Pix is untouched', async () => {
+  const bodies = [];
+  const fetchImpl = async (url, opts) => { const b = JSON.parse(opts.body); bodies.push(b); const pm = b.transactions.payments[0].payment_method;
+    return { ok: true, status: 201, json: async () => ({ id: 'ORDTST0000000001', status: 'action_required', currency: 'BRL', total_amount: b.total_amount, user_id: '555000', external_reference: b.external_reference,
+      transactions: { payments: [{ payment_method: { ...pm, qr_code: '000201TESTE' } }] } }) }; };
+  const client = createMercadoPagoCardClient({ accessToken: at, publicKey: pk, collectorId: '555000', threeDs: true, fetchImpl });
+  await client.createPayment({ order: { id: 'o1', order_number: '1', total_cents: 14900 }, buyer: { email: 'c@x.test' }, idempotencyKey: 'k', form: { token: 't', payment_method_id: 'visa', installments: 1 } });
+  await client.createPix({ amountCents: 14900, reference: 'o1', customer: { name: 'A B', email: 'c@x.test' } });
+  assert.equal(bodies[0].config.online.transaction_security.validation, 'on_fraud_risk');
+  assert.equal(bodies[1].transactions.payments[0].payment_method.id, 'pix');
+  assert.equal('config' in bodies[1] || 'capture_mode' in bodies[1], false);
+});
+
+test('webhook: received, ignored, rejected and processed are told apart', async (t) => {
+  const secret = 's'.repeat(32), logs = [], aplicados = [];
+  const charge = { chargeId: 'ORDTST0000000001', orderId: 'pedido', providerStatus: 'processed.accredited' };
+  let leituras = 0;
+  const client = { findPayment: async (id) => {
+    if (id === charge.chargeId) return charge;
+    leituras += 1;
+    throw Object.assign(new Error('x'), { code: id.endsWith('5') ? 'MP_HTTP_500' : 'MP_HTTP_404' });
+  } };
+  const app = express();
+  app.use(createMercadoPagoWebhook({ client, secret, waitMs: 1, log: (...a) => logs.push(a.join(' ')), info: (...a) => logs.push(a.join(' ')),
+    onVerifiedCharge: async (c) => { aplicados.push(c.chargeId); return { action: aplicados.length === 1 ? 'transition' : 'ignore' }; } }));
+  const server = app.listen(0);
+  t.after(() => server.close());
+  const enviar = async (id, { type = 'order', chave = secret, idade = 0, semAssinatura = false } = {}) => {
+    const ts = String(Date.now() - idade);
+    const v1 = createHmac('sha256', chave).update(`id:${id.toLowerCase()};request-id:r1;ts:${ts};`).digest('hex');
+    const r = await fetch(`http://127.0.0.1:${server.address().port}/webhooks/mercadopago?type=${type}&data.id=${id}`, { method: 'POST', body: '{}',
+      headers: { 'content-type': 'application/json', ...(semAssinatura ? {} : { 'x-request-id': 'r1', 'x-signature': `ts=${ts},v1=${v1}` }) } });
+    return [r.status, logs.at(-1)];
+  };
+  assert.deepEqual(await enviar(charge.chargeId), [200, 'mercadopago.webhook.processado ORDTST0000000001 processed.accredited']);
+  assert.deepEqual(await enviar(charge.chargeId), [200, 'mercadopago.webhook.sem_mudanca ORDTST0000000001 processed.accredited']);
+  assert.deepEqual(await enviar(charge.chargeId, { chave: 'errada' }), [401, 'mercadopago.webhook.rejeitado assinatura']);
+  assert.deepEqual(await enviar(charge.chargeId, { semAssinatura: true }), [401, 'mercadopago.webhook.rejeitado sem_assinatura']);
+  assert.equal((await enviar(charge.chargeId, { idade: 3_600_000 }))[0], 200, 'reenvio de 1 h atrás ainda vale');
+  assert.equal((await enviar(charge.chargeId, { idade: 25 * 3_600_000 }))[0], 401);
+  assert.deepEqual(await enviar(charge.chargeId, { type: 'payment' }), [200, 'mercadopago.webhook.ignorado outro_evento']);
+  assert.deepEqual(await enviar('123456'), [200, 'mercadopago.webhook.ignorado id_de_teste']);
+  assert.deepEqual(await enviar('ORDTST9999999994'), [200, 'mercadopago.webhook.ignorado order_inexistente']);
+  assert.equal(leituras, 2, 'confere de novo antes de ignorar');
+  assert.deepEqual(await enviar('ORDTST9999999995'), [500, 'mercadopago.webhook.erro MP_HTTP_500']);
+  assert.equal(aplicados.length, 3);
 });
 
 test('webhook signature: HMAC of id, request-id and ts', () => {

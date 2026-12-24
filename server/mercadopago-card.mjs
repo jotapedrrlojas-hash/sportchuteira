@@ -29,7 +29,10 @@ export function mercadoPagoSettings(env) {
   if (publicKey.split('-')[0] !== token[1]) return { error: 'chave pública e access token do Mercado Pago são de tipos diferentes (TEST/APP_USR)' };
   if (webhookSecret && webhookSecret.length < 16) return { error: 'MERCADOPAGO_WEBHOOK_SECRET inválida' };
   // O access token termina no ID da conta (collector); cada pagamento lido precisa ser desta conta.
-  return { publicKey, accessToken, webhookSecret, collectorId: token[2], origin: new URL(env.APP_ORIGIN).origin };
+  // 3DS: o Mercado Pago só pede confirmação ao banco nas compras que ele considera de risco. MERCADOPAGO_3DS=desligado volta ao fluxo sem 3DS.
+  const tresDs = env.MERCADOPAGO_3DS?.trim().toLowerCase() || 'ligado';
+  if (!['ligado', 'desligado'].includes(tresDs)) return { error: 'MERCADOPAGO_3DS inválida (use ligado ou desligado)' };
+  return { publicKey, accessToken, webhookSecret, collectorId: token[2], origin: new URL(env.APP_ORIGIN).origin, threeDs: tresDs === 'ligado' };
 }
 
 const toCents = (s) => (typeof s === 'string' && /^\d{1,9}\.\d{2}$/.test(s) ? Number(s.replace('.', '')) : NaN);
@@ -65,7 +68,7 @@ export function orderItems({ items = [], shippingCents = 0, totalCents }) {
   }
   const out = lines.map(({ item: i, cents, quantity }) => ({
     external_code: String(i.sku ?? '').slice(0, 30) || undefined, title: `${i.name}${i.size ? ' nº ' + i.size : ''}`.slice(0, 120),
-    category_id: 'sports', quantity, unit_price: toAmount(cents) }));
+    description: `${i.name}${i.size ? ', numeração ' + i.size : ''}`.slice(0, 256), category_id: 'sports', quantity, unit_price: toAmount(cents) }));
   if (shippingCents > 0) out.push({ title: 'Frete', quantity: 1, unit_price: toAmount(shippingCents) });
   return out.length <= 100 ? out : [];
 }
@@ -74,6 +77,15 @@ const ORDER_ID = /^ORD[A-Z0-9]{8,60}$/;
 // https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/payment-management/status/order-status
 const STATUS = { processed: 'paid', created: 'pending', processing: 'pending', in_review: 'pending', action_required: 'pending',
   failed: 'refused', canceled: 'cancelled', cancelled: 'cancelled', expired: 'expired', refunded: 'refunded', charged_back: 'refunded' };
+
+/** Endereço da tela de confirmação do banco (3DS). Só aceita páginas https do próprio Mercado Pago. */
+function challengeUrl(o, pay) {
+  if (o.status !== 'action_required' || (pay.status_detail ?? o.status_detail) !== 'pending_challenge') return null;
+  try {
+    const u = new URL(pay.payment_method?.transaction_security?.url);
+    return u.protocol === 'https:' && /^([a-z0-9-]+\.)*mercadopago\.com(\.br)?$/.test(u.hostname) && !u.username ? u.href : null;
+  } catch { return null; }
+}
 
 /** Converte a order (lida na API do Mercado Pago) no formato verificado usado pelo pedido. */
 export function paymentSnapshot(o, observedAt = new Date()) {
@@ -91,6 +103,9 @@ export function paymentSnapshot(o, observedAt = new Date()) {
     currency: String(o.currency ?? '').toUpperCase(), amountCents: toCents(o.total_amount),
     status, paidAt, providerStatus: `${o.status}.${pay.status_detail ?? o.status_detail ?? ''}`.slice(0, 80),
     refundedAmountCents: status === 'refunded' ? toCents(o.total_amount) : 0, statusDetail: pay.status_detail ?? o.status_detail ?? '',
+    // Aguardando o cliente confirmar com o banco (3DS): prazo de 40 minutos do Mercado Pago.
+    challenge: method === 'card' && o.status === 'action_required' && (pay.status_detail ?? o.status_detail) === 'pending_challenge',
+    challengeUrl: challengeUrl(o, pay),
   };
 }
 
@@ -111,6 +126,10 @@ export function rejectionMessage(detail) {
     card_error: 'O cartão não pôde ser processado. Tente outro cartão.',
     high_risk: 'O pagamento não passou na análise de segurança do Mercado Pago. Não tente de novo com o mesmo cartão agora: pague com Pix ou use outro cartão.',
     required_call_for_authorize: 'O banco pediu autorização para este pagamento. Ligue para a central do cartão e tente de novo, ou use outro cartão.',
+    rejected_by_issuer: 'O banco do cartão não autorizou o pagamento. Fale com o banco, use outro cartão ou pague com Pix.',
+    '3ds_challenge_failed': 'O banco não confirmou a sua identidade. Tente de novo, use outro cartão ou pague com Pix.',
+    '3ds_challenge': 'O banco não confirmou a sua identidade. Tente de novo, use outro cartão ou pague com Pix.',
+    '3ds_challenge_expired': 'O tempo para confirmar com o banco terminou. Você pode tentar de novo.',
     invalid_installments: 'O cartão não aceita esse número de parcelas. Escolha outro.',
   };
   return m[String(detail ?? '').replace(/^cc_rejected_/, '')] ?? 'O pagamento com cartão não foi aprovado. Tente outro cartão ou pague com Pix.';
@@ -120,7 +139,7 @@ export function rejectionMessage(detail) {
  * Cliente usado pelo checkout da loja. Usa a Checkout API via Orders (POST /v1/orders), o modelo das aplicações
  * "Checkout Transparente" novas; nelas o antigo POST /v1/payments responde 401 "Unauthorized use of live credentials".
  */
-export function createMercadoPagoCardClient({ accessToken, publicKey, collectorId, fetchImpl = fetch, now = () => new Date() }) {
+export function createMercadoPagoCardClient({ accessToken, publicKey, collectorId, threeDs = false, fetchImpl = fetch, now = () => new Date() }) {
   async function call(path, { method = 'GET', body, idempotencyKey, headers } = {}) {
     let res;
     try {
@@ -166,6 +185,8 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
       const produtos = orderItems({ items, shippingCents: order.shipping_cents ?? 0, totalCents: order.total_cents });
       const body = {
         type: 'online', processing_mode: 'automatic',
+        // 3DS só quando o Mercado Pago vê risco: o banco pode pedir confirmação ao cliente (order action_required/pending_challenge).
+        ...(threeDs ? { capture_mode: 'automatic_async', config: { online: { transaction_security: { validation: 'on_fraud_risk', liability_shift: 'required' } } } } : {}),
         total_amount: amount, external_reference: order.id,
         description: `Pedido ${order.order_number} SportsChuteiras`,
         payer: {
@@ -178,6 +199,12 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
         // Dados recomendados pelo Mercado Pago para lojas de vestuário (melhoram a análise antifraude): entrega e produtos.
         // https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/payment-management/improve-payment-approval/industry-data
         ...(address ? { shipment: { address } } : {}),
+        // Histórico real do cliente na loja (a API só aceita estas chaves com ponto, não objetos aninhados).
+        // Cadastro desconhecido (visitante na primeira compra): a data não vai.
+        ...(buyer.historyKnown ? { additional_info: {
+          ...(buyer.since ? { 'payer.registration_date': new Date(buyer.since).toISOString() } : {}),
+          'payer.is_first_purchase_online': !buyer.lastPurchase,
+          ...(buyer.lastPurchase ? { 'payer.last_purchase': new Date(buyer.lastPurchase).toISOString() } : {}) } } : {}),
         ...(produtos.length ? { items: produtos } : {}),
         transactions: { payments: [{ amount, payment_method: {
           id: form.payment_method_id, type: form.payment_type_id || 'credit_card', token: form.token, installments: form.installments,
@@ -197,6 +224,13 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
     async findPayment(id) {
       if (!ORDER_ID.test(String(id))) return null;
       return own(paymentSnapshot(await call('/v1/orders/' + id), now()));
+    },
+    /** Cancela uma order ainda não paga (ex.: o cliente desistiu da confirmação do banco) e devolve a situação real, relida na API. */
+    async cancelPayment(id) {
+      if (!ORDER_ID.test(String(id))) return null;
+      try { await call(`/v1/orders/${id}/cancel`, { method: 'POST', idempotencyKey: 'cancelar-' + id }); }
+      catch (error) { if (error.code !== 'MP_HTTP_409') throw error; } // já paga, recusada ou cancelada: vale o que a API disser
+      return this.findPayment(id);
     },
     /** Orders deste pedido nos últimos 3 dias (a busca do Mercado Pago pode demorar a indexar). */
     async searchByOrder(orderId) {
@@ -261,7 +295,7 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
  * Confere a assinatura x-signature do webhook (HMAC-SHA256 do manifesto id/request-id/ts com a chave secreta).
  * https://www.mercadopago.com.br/developers/pt/docs/your-integrations/notifications/webhooks
  */
-export function validWebhookSignature({ secret, signature, requestId, dataId, nowMs = Date.now(), toleranceMs = 10 * 60_000 }) {
+export function validWebhookSignature({ secret, signature, requestId, dataId, nowMs = Date.now(), toleranceMs = 24 * 3_600_000 }) {
   const parts = Object.fromEntries(String(signature ?? '').split(',').map((kv) => kv.split('=').map((s) => s.trim())));
   if (!parts.ts || !/^[0-9a-f]{64}$/i.test(parts.v1 ?? '')) return false;
   const ts = Number(parts.ts);
@@ -276,22 +310,41 @@ export function validWebhookSignature({ secret, signature, requestId, dataId, no
 }
 
 
+/**
+ * Resultado de cada aviso no log, sem dados do comprador: rejeitado (assinatura), ignorado (outro evento, id de simulação ou
+ * order inexistente), processado (mudou o pagamento), sem_mudanca (repetido ou ainda pendente) e erro (o Mercado Pago reenvia).
+ */
 /** Webhook POST /webhooks/mercadopago (tópico "Order"): valida a assinatura (se configurada) e relê a order na API. */
-export function createMercadoPagoWebhook({ client, secret, onVerifiedCharge, log = console.error }) {
+export function createMercadoPagoWebhook({ client, secret, onVerifiedCharge, log = console.error, info = console.log, waitMs = 1500 }) {
   const router = express.Router();
+  // Order que a API diz não existir: tenta de novo uma vez (pode ter acabado de nascer) antes de ignorar.
+  const lerOrder = async (id) => {
+    try { return await client.findPayment(id); }
+    catch (error) {
+      if (error?.code !== 'MP_HTTP_404') throw error;
+      await new Promise((r) => setTimeout(r, waitMs));
+      return client.findPayment(id);
+    }
+  };
   router.post('/webhooks/mercadopago', express.json({ limit: '64kb', type: '*/*' }), async (req, res) => {
     const type = req.query.type ?? req.query.topic ?? req.body?.type ?? req.body?.topic;
     const dataId = String(req.query['data.id'] ?? req.query.id ?? req.body?.data?.id ?? '');
     if (secret && !validWebhookSignature({ secret, signature: req.get('x-signature'), requestId: req.get('x-request-id'), dataId })) {
+      log('mercadopago.webhook.rejeitado', req.get('x-signature') ? 'assinatura' : 'sem_assinatura');
       return res.status(401).send('assinatura inválida');
     }
-    if (type !== 'order' || !ORDER_ID.test(dataId.toUpperCase())) return res.sendStatus(200);
+    const ignorado = (motivo) => { info('mercadopago.webhook.ignorado', motivo); return res.sendStatus(200); };
+    if (type !== 'order') return ignorado('outro_evento');
+    if (!ORDER_ID.test(dataId.toUpperCase())) return ignorado('id_de_teste');
     try {
-      const charge = await client.findPayment(dataId.toUpperCase());
-      if (!charge?.orderId) return res.sendStatus(200);
-      await onVerifiedCharge(charge, `mercadopago:${charge.chargeId}:${charge.providerStatus}`.slice(0, 200));
+      const charge = await lerOrder(dataId.toUpperCase());
+      if (!charge?.orderId) return ignorado('sem_pedido');
+      const r = await onVerifiedCharge(charge, `mercadopago:${charge.chargeId}:${charge.providerStatus}`.slice(0, 200));
+      info('mercadopago.webhook.' + (['transition', 'retry'].includes(r?.action) || r?.situacao === 'paid' ? 'processado' : 'sem_mudanca'), charge.chargeId, charge.providerStatus);
       res.sendStatus(200);
     } catch (error) {
+      // Aviso de simulação ou de outra conta: reenviar não resolve.
+      if (error?.code === 'MP_HTTP_404') { log('mercadopago.webhook.ignorado', 'order_inexistente'); return res.sendStatus(200); }
       log('mercadopago.webhook.erro', error?.code ?? 'SEM_CODIGO');
       res.sendStatus(500); // o Mercado Pago reenvia
     }
