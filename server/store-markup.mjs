@@ -189,6 +189,7 @@ const navItems = (menu) => {
     columns: [{ title: 'Compre por marca', links: m.brands.map((b) => [b.href, b.name, 'marca-' + b.slug, b.image]) }] });
   groups.push({ key: 'clientes', label: 'Quem recebeu', href: '/clientes', columns: [] });
   groups.push({ key: 'guia', label: 'Guia', href: '/guia', columns: [] });
+  groups.push({ key: 'sobre', label: 'Sobre nós', href: '/sobre', columns: [] });
   for (const g of groups) g.links = g.columns.flatMap((c) => c.links);
   return groups;
 };

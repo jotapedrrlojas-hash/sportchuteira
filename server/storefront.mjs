@@ -18,7 +18,8 @@ import {
 import { shippingCalcBox } from './frete.mjs';
 import { shippingOptions, site, needsConsent, hasAnalytics, analytics, applyPanelPixels, rastrocode, whatsappLink, publicOrigin, cardPayments, payMethodsText } from './store-config.mjs';
 import { captureUtm } from './atribuicao.mjs';
-import { registerStorePages, storePageSlugs } from './store-pages.mjs';
+import { registerStorePages, storePageSlugs, storePageMeta } from './store-pages.mjs';
+import { sobrePage, sobreResumo } from './sobre.mjs';
 import { cartItemCount } from './loja-checkout.mjs';
 import { createPublicTracking } from './rastreio-publico.mjs';
 import { createImageProxy, imagePath } from './imagens.mjs';
@@ -342,7 +343,8 @@ function home({ settings, recent, bestSellers, offers, featured, heroPool = [], 
       (hero(settings.banners, heroProducts, base) || `<h1 class="visually-hidden">${esc(site.name)}: chuteiras de campo, society, futsal e trava mista</h1>`) + '<!--lembrete-carrinho-->' +
       promoMain(settings.promo, base) +
       (conversion.countdown?.places.includes('home') ? countdownBlock(conversion.countdown) : '') +
-      homeSections(settings.sections.filter((s) => s.active).map((s) => [s.id, blocks[s.id]?.() ?? ''])),
+      homeSections(settings.sections.filter((s) => s.active).map((s) => [s.id, blocks[s.id]?.() ?? ''])) +
+      sobreResumo(settings.about_page ?? {}),
   });
 }
 
@@ -1020,6 +1022,29 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
       .set({ 'Cache-Control': 'public, max-age=604800', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" }).send(body));
   }
   router.get('/assets/favicon.svg', (_, r) => r.type('image/svg+xml').set('Cache-Control', 'public, max-age=86400').send(favicon));
+
+  // Página /sobre: hero de largura total com foto e conteúdo editável no painel (Página Sobre nós).
+  // Rota própria (store-pages marca a /sobre como external) para usar a biblioteca de imagens e a seção inferior.
+  const sobreOptions = (about, { preview = false } = {}) => {
+    const meta = storePageMeta('sobre');
+    const ogKey = about.image_desktop;
+    return {
+      title: meta.title, description: meta.description, active: 'sobre', bodyClass: 'page-sobre',
+      image: ogKey && base && publicOrigin ? new URL(imagePath(ogKey, 1000), publicOrigin).href : null,
+      robots: preview ? 'noindex,nofollow' : null,
+      body: sobrePage(about, base, { preview }),
+    };
+  };
+  router.get('/sobre', async (_, r) => {
+    const settings = await homeSettings();
+    send(r, page(sobreOptions(settings.about_page ?? {})));
+  });
+  // Pré-visualização do rascunho da /sobre (link gerado no painel; mesmo token/prazo da prévia da home).
+  router.get('/previa-sobre/:token', async (q, r) => {
+    const draft = await vitrine.preview(q.params.token);
+    if (!draft) return notFound(r);
+    send(r, page(sobreOptions(draft.about_page ?? {}, { preview: true })));
+  });
 
   registerStorePages(router, { send, layout: page });
   router.use(createPublicTracking({ db, render: (res, options, status) => send(res, page(options), status) }));
