@@ -26,6 +26,9 @@ test('snapshot: maps order statuses, cents and approval time', () => {
   const failed = paymentSnapshot({ id: 'ORDTST2', status: 'failed', total_amount: '1.00', transactions: pay('credit_card', 'insufficient_amount') });
   assert.deepEqual([failed.status, failed.statusDetail], ['refused', 'insufficient_amount']);
   assert.equal(paymentSnapshot({ id: 'ORDTST3', status: 'action_required', total_amount: '1.00' }).status, 'pending');
+  // Análise antifraude (order in_review, transação pending_review_manual): nem pago, nem recusado.
+  const analise = paymentSnapshot({ id: 'ORDTST4', status: 'in_review', status_detail: 'in_review', total_amount: '1.00', transactions: pay('credit_card', 'pending_review_manual') });
+  assert.deepEqual([analise.status, analise.statusDetail], ['pending', 'pending_review_manual']);
   assert.match(rejectionMessage('bad_filled_security_code'), /CVV/);
   assert.match(rejectionMessage('cc_rejected_insufficient_amount'), /limite/);
   // Antifraude do Mercado Pago não é recusa do banco; e motivo desconhecido não culpa o emissor.

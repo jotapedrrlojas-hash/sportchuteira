@@ -943,6 +943,12 @@ function fakeMercadoPago() {
           date_of_expiration: '2026-12-06T13:34:50.000+00:00',
           payment_method: { ...pm, qr_code: '00020126580014br.gov.bcb.pix0136' + id + '5204000053039865802BR6304ABCD' } }] } };
     }
+    if (result === 'in_review' || result === 'status_novo') {
+      return { id, type: 'online', user_id: '777', external_reference: body.external_reference, total_amount: body.total_amount, currency: 'BRL',
+        status: result, status_detail: result, last_updated_date: '2026-12-06T13:04:50.000Z',
+        transactions: { payments: [{ id: 'PAY' + id.slice(3), amount: body.total_amount, status: 'processing',
+          status_detail: 'pending_review_manual', payment_method: { ...pm } }] } };
+    }
     const ok = result === 'approved';
     return { id, type: 'online', user_id: '777', external_reference: body.external_reference, total_amount: body.total_amount, currency: 'BRL',
       status: ok ? 'processed' : 'failed', status_detail: ok ? 'accredited' : 'failed', last_updated_date: '2026-12-06T13:04:50.000Z',
@@ -1064,6 +1070,47 @@ test('card (Mercado Pago): an instant refusal is recorded for the admin funnel w
   mp.set('approved');
   assert.deepEqual(JSON.parse((await pagar()).html), { status: 'aprovado' });
   assert.equal((await eventos()).filter((e) => e.event_type === 'paid').length, 1);
+});
+
+test('card (Mercado Pago): a payment under review is never shown as refused, blocks a second charge and is confirmed later', async (t) => {
+  const mp = fakeMercadoPago();
+  const s = await setup({ mp });
+  t.after(s.close);
+  const novo = async () => {
+    await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '39|Preta, branca' } });
+    return (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor((await s.request('/finalizar')).html), pagamento: 'cartao' } })).res.headers.get('location');
+  };
+  const linha = async (path) => (await s.db.query(`SELECT o.status AS pedido, p.status, p.provider_charge_id AS cobranca,
+    p.expires_at > timestamptz '2026-12-08T12:00Z' AS prazo_longo
+    FROM sports.payments p JOIN sports.orders o ON o.id = p.order_id WHERE o.id = $1`, [path.split('/').pop()])).rows[0];
+  const avisar = (id) => s.request('/webhooks/mercadopago?type=order&data.id=' + id.toLowerCase(), { method: 'POST', json: {} });
+  for (const status of ['in_review', 'status_novo']) { // status_novo: qualquer status que a loja ainda não conhece
+    mp.set(status);
+    const path = await novo();
+    const pagar = () => s.request(path + '/cartao/pagar', { method: 'POST', json: brick(), headers: { origin } });
+    const antes = mp.created.length;
+    const r = await pagar();
+    assert.equal(r.res.status, 200);
+    assert.deepEqual(JSON.parse(r.html), { status: 'em_analise' });
+    const l = await linha(path);
+    assert.match(l.cobranca, /^ORDTST/);
+    assert.deepEqual([l.pedido, l.status, l.prazo_longo], ['awaiting_payment', 'pending', true]);
+    assert.equal((await pagar()).res.status, 409);
+    assert.equal(mp.created.length, antes + 1, 'no second charge while the first is under review');
+    const page = await s.request(path);
+    assert.match(page.html, /Não pague de novo/);
+    assert.doesNotMatch(page.html, /id="mp-card"|Refazer pedido/);
+    if (status === 'in_review') {
+      mp.payPix(l.cobranca); // análise aprovada
+      assert.equal((await avisar(l.cobranca)).res.status, 200);
+      assert.deepEqual([(await linha(path)).pedido, (await linha(path)).status], ['confirmed', 'paid']);
+    } else {
+      Object.assign(mp.orders.get(l.cobranca), { status: 'failed', status_detail: 'failed' }); // análise reprovada
+      assert.equal((await avisar(l.cobranca)).res.status, 200);
+      assert.deepEqual([(await linha(path)).pedido, (await linha(path)).status], ['awaiting_payment', 'refused']);
+      assert.match((await s.request(path)).html, /Refazer pedido/);
+    }
+  }
 });
 
 test('card (Mercado Pago): a lost response is recovered with the same idempotency key, and the webhook adopts a paid order', async (t) => {
