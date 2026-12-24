@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import pg from 'pg';
+import { criarPool, avisoPorta } from './banco-pool.mjs';
 import express from 'express';
 import { createAdminApp } from './admin-app.mjs';
 import { createStorefront } from './storefront.mjs';
@@ -59,13 +59,14 @@ export async function createServerApp(env = process.env) {
   }
   const url = new URL(DATABASE_URL);
   for (const key of ['sslmode', 'sslcert', 'sslkey', 'sslrootcert', 'ssl', 'uselibpqcompat']) url.searchParams.delete(key);
-  const db = new pg.Pool({
+  const aviso = avisoPorta(url);
+  if (aviso) console.error(aviso);
+  const db = criarPool({
     connectionString: url.toString(),
     ssl: { rejectUnauthorized: true, ...(env.DATABASE_CA_PEM ? { ca: env.DATABASE_CA_PEM.replaceAll('\\n', '\n') } : {}) },
     connectionTimeoutMillis: 5000,
     query_timeout: 5000,
     statement_timeout: 5000,
-    max: 5,
   });
   db.on('error', () => console.error('A conexão com o banco foi interrompida.'));
   configurarLimiteBanco(db); // limite de tentativas compartilhado entre instâncias (migração 047)
