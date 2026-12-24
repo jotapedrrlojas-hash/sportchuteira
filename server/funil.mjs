@@ -5,6 +5,7 @@
  * Pedidos pagos e receita vêm do banco de pedidos, não destes eventos.
  * Sem a migração 019 o endpoint responde 204 e não grava nada.
  */
+import { waitUntil } from '@vercel/functions';
 import express from 'express';
 import { createHash } from 'node:crypto';
 import { rateLimit } from 'express-rate-limit';
@@ -75,9 +76,10 @@ export function createFunnel({ db, log = console.error }) {
     const ua = String(req.get('user-agent') ?? '');
     const fetchSite = req.get('sec-fetch-site');
     if (!ua || BOT.test(ua) || (fetchSite && fetchSite !== 'same-origin')) return;
-    try { await record(parseFunnelEvent(req.body), { ip: req.ip ?? '', ua }); } catch (error) {
+    // A resposta já foi: sem o waitUntil, a Vercel suspende a instância no meio da gravação e o evento se perde.
+    waitUntil(record(parseFunnelEvent(req.body), { ip: req.ip ?? '', ua }).catch((error) => {
       log('funil.evento', /^[A-Z0-9_]{1,40}$/.test(error?.code ?? '') ? error.code : 'SEM_CODIGO');
-    }
+    }));
   });
   return { router, record, isReady };
 }
