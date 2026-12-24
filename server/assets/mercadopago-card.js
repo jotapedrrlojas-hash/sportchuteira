@@ -8,7 +8,9 @@
   if (!box) return;
   if (typeof MercadoPago !== 'function') return mostrar('Não foi possível carregar o pagamento com cartão. Atualize a página ou fale com o atendimento.');
   try {
-    const mp = new MercadoPago(box.dataset.mpKey, { locale: 'pt-BR' });
+    const mp = new MercadoPago(box.dataset.mpKey, { locale: 'pt-BR',
+      // Sem o nonce, a CSP da loja bloqueia o script do antifraude e o Device ID não é criado.
+      ...(box.dataset.mpNonce ? { deviceProfileCspNonce: box.dataset.mpNonce } : {}) });
     await mp.bricks().create('cardPayment', 'mp-card', {
       initialization: {
         amount: Number(box.dataset.amount),
@@ -23,7 +25,7 @@
         onError: (e) => { console.error('Mercado Pago:', e); },
         onSubmit: (dados) => new Promise((resolve, reject) => {
           mostrar('');
-          // Device ID do dispositivo (o SDK do Mercado Pago o cria nesta variável): ajuda o antifraude a aprovar pagamentos legítimos.
+          // Device ID do dispositivo (o security.js do Mercado Pago o cria nesta variável): ajuda o antifraude a aprovar pagamentos legítimos.
           var deviceId = window.MP_DEVICE_SESSION_ID;
           var corpo = (deviceId && typeof deviceId === 'string') ? Object.assign({}, dados, { deviceId: deviceId }) : dados;
           fetch(box.dataset.endpoint, {

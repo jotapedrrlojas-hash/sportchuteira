@@ -42,6 +42,7 @@ export async function leads(box, ctx) {
 
   box.innerHTML = cabecalho('Leads', 'Quem deixou e-mail ou WhatsApp no formulário “Receba ofertas” da loja (sem precisar criar conta) e os contatos importados dos seus formulários. Use para avisar lançamentos, reposições e cupons.',
     (ctx.abre('recuperacao-email') ? '<a class="btn btn--secondary" href="#/recuperacao-email">Recuperação por e-mail</a>' : '') +
+    (ctx.abre('recuperacao-whatsapp') ? '<a class="btn btn--secondary" href="#/recuperacao-whatsapp">Recuperação por WhatsApp</a>' : '') +
     `<button type="button" class="btn btn--primary" data-importar>${icon('upload', 16)} Importar contatos</button><button type="button" class="btn btn--secondary" data-csv ${lista.length ? '' : 'disabled'}>${icon('download', 16)} Exportar CSV</button>`) +
     `<div class="chips" role="group" aria-label="Período">${[7, 30, 90].map((n) => `<button type="button" class="chip" data-dias="${n}" aria-pressed="${n === periodo}">Últimos ${n} dias</button>`).join('')}</div>` +
     `<section class="kpis mt-2">` +

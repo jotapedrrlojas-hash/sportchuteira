@@ -24,6 +24,7 @@ const promocoes = tela('promocoes.js', 'promocoes');
 const colecoes = tela('colecoes.js', 'colecoes');
 const brindes = tela('brindes.js', 'brindes');
 const recuperacaoEmail = tela('recuperacao-email.js', 'recuperacaoEmail');
+const recuperacaoWhatsapp = tela('recuperacao-whatsapp.js', 'recuperacaoWhatsapp');
 const listaGestao = (view) => async (box, ctx) => (await import('./gestao.js')).listaGestao(view)(box, ctx);
 const usuarios = tela('gestao.js', 'usuarios');
 const saude = tela('gestao.js', 'saude');
@@ -106,6 +107,7 @@ export const VIEWS = [
   { id: 'leads', titulo: 'Leads', grupo: 'Marketing', icone: 'users', termos: 'leads contatos newsletter email whatsapp cadastro ofertas clube captacao', pode: perfil(...vitrinistas, 'atendimento'), render: leads },
   { id: 'leads-whatsapp', titulo: 'Leads WhatsApp', grupo: 'Marketing', icone: 'chat', termos: 'popup pop-up whatsapp cupom bemvindo15 desconto 15 leads contato', pode: perfil(...vitrinistas, 'atendimento'), render: leadsWhatsapp },
   { id: 'recuperacao-email', titulo: 'Recuperação por e-mail', grupo: 'Marketing', icone: 'megaphone', termos: 'leads email e-mail gmail newsletter remarketing recuperar descadastro aceite campanha', pode: perfil(...vitrinistas), render: recuperacaoEmail },
+  { id: 'recuperacao-whatsapp', titulo: 'Recuperação por WhatsApp', grupo: 'Marketing', icone: 'chat', termos: 'leads whatsapp wpp zap meta cloud api modelo template campanha remarketing recuperar descadastro opt-out disparo fila', pode: perfil(...vitrinistas), render: recuperacaoWhatsapp },
   { id: 'ferramentas', titulo: 'Ferramentas', grupo: 'Marketing', icone: 'tool', termos: 'link margem calculadora', pode: () => true, render: ferramentas },
 
   { id: 'clientes', titulo: 'Clientes', grupo: 'Clientes', icone: 'users', termos: 'clientes endereco telefone email whatsapp historico compras cep', pode: tem('clientes'), render: clientes },

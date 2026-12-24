@@ -1410,6 +1410,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           `<div id="mp-card" data-max="${esc(String(max))}" data-mp-key="${esc(card.publicKey)}" data-amount="${esc((o.total_cents / 100).toFixed(2))}" data-email="${esc(b?.buyer_email ?? '')}" data-endpoint="/pedido/${esc(o.id)}/cartao/pagar"></div>` +
           '<p class="notice notice--error" data-mp-erro role="alert" hidden></p>' +
           `<p class="card-secure">${icon('lock', 14)} Pagamento criptografado e processado pelo Mercado Pago; os dados do cartão não passam pela loja. Válido até ${esc(new Date(o.pay.expires_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}.</p>` +
+          // security.js (oficial): cria window.MP_DEVICE_SESSION_ID, o Device ID enviado ao antifraude. O SDK sozinho não cria essa variável.
+          '<script data-mp-device async src="https://www.mercadopago.com/v2/security.js" view="checkout"></script>' +
           '<script src="https://sdk.mercadopago.com/js/v2"></script><script src="/assets/mercadopago-card.js"></script></div>';
       } else if (pending && o.pay.provider === 'mercadopago' && !o.pay.pix_code) {
         main = `<div class="pix-box"><h2>${esc(cTxt(c, 'pendente_titulo'))}</h2><p>O Mercado Pago está confirmando o pagamento com o seu cartão. Esta página se atualiza sozinha.</p>` +

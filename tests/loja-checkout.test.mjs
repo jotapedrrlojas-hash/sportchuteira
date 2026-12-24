@@ -993,10 +993,17 @@ test('card (Mercado Pago): Brick token pays exactly the order total; a refusal a
 
   // Página do pedido: Brick com a chave pública e CSP liberando só os domínios do Mercado Pago.
   const page = await s.request(orderPath);
-  assert.match(page.html, /<div id="mp-card" data-max="12" data-mp-key="TEST-pk" data-amount="447.00" data-email="c@example.test" data-endpoint="\/pedido\/[0-9a-f-]+\/cartao\/pagar">/);
+  assert.match(page.html, /<div id="mp-card" data-max="12" data-mp-nonce="[A-Za-z0-9+\/]{22}==" data-mp-key="TEST-pk" data-amount="447.00" data-email="c@example.test" data-endpoint="\/pedido\/[0-9a-f-]+\/cartao\/pagar">/);
   assert.match(page.html, /<script src="https:\/\/sdk\.mercadopago\.com\/js\/v2"><\/script>/);
   const csp = page.res.headers.get('content-security-policy');
   assert.match(csp, /script-src 'self'[^;]* https:\/\/sdk\.mercadopago\.com/);
+  // Antifraude: o nonce da página é o mesmo da CSP (sem ele o Device ID é bloqueado) e muda a cada resposta.
+  const nonceDe = (p) => p.html.match(/data-mp-nonce="([^"]+)"/)[1];
+  assert.ok(csp.match(/script-src [^;]*/)[0].includes(`'nonce-${nonceDe(page)}'`));
+  assert.doesNotMatch(csp.match(/script-src [^;]*/)[0], /unsafe-inline/);
+  assert.notEqual(nonceDe(await s.request(orderPath)), nonceDe(page));
+  assert.ok(page.html.includes(`<script nonce="${nonceDe(page)}" async src="https://www.mercadopago.com/v2/security.js" view="checkout"></script>`));
+  assert.match((await s.request('/assets/mercadopago-card.js')).html, /deviceProfileCspNonce/);
   assert.match(csp, /frame-src [^;]*https:\/\/\*\.mercadopago\.com/);
   assert.match((await s.request('/assets/mercadopago-card.js')).html, /cardPayment/);
 
@@ -1013,7 +1020,9 @@ test('card (Mercado Pago): Brick token pays exactly the order total; a refusal a
   assert.equal((await s.db.query('SELECT status FROM sports.orders WHERE id = $1', [orderId])).rows[0].status, 'awaiting_payment');
 
   mp.set('approved');
-  const approved = await pagar(brick());
+  const deviceId = 'A1'.repeat(32); // formato real do Device ID: 64 caracteres hexadecimais
+  const approved = await pagar(brick({ deviceId }));
+  assert.equal(mp.created.at(-1).headers['X-meli-session-id'], deviceId);
   assert.deepEqual(JSON.parse(approved.html), { status: 'aprovado' });
   const body = mp.created.at(-1).body;
   assert.equal(body.total_amount, '447.00', 'order total from the database, never the browser value');
