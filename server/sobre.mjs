@@ -5,20 +5,22 @@
  * O conteúdo editável (título, subtítulo, texto, imagens e botões) vem de `about_page` (Painel → Página Sobre nós).
  */
 import { esc, icon } from './store-markup.mjs';
-import { imagePath } from './imagens.mjs';
+import { imagePath, IMAGE_WIDTHS } from './imagens.mjs';
 import { site, whatsappLink } from './store-config.mjs';
 import { textosSobre, sobreBtn1Href, sobreBtn2Href } from '../admin-web/sobre-textos.mjs';
 
 const link = (href, text) => `<a href="${esc(href)}">${esc(text)}</a>`;
 
 /** Foto do hero: desktop sempre; se houver versão de celular, troca abaixo de 700px (art direction, sem cortar o conteúdo). */
+const HERO_WIDTHS = IMAGE_WIDTHS.filter((w) => w >= 480); // larguras reais geradas (até 1000 px) — nada de tamanhos inexistentes
+const HERO_MAX = HERO_WIDTHS[HERO_WIDTHS.length - 1];
 function heroPicture(about, base) {
   if (!base || !about.image_desktop) return '';
-  const srcset = (key) => [720, 1000, 1400].map((w) => `${imagePath(key, w)} ${w}w`).join(', ');
+  const srcset = (key) => HERO_WIDTHS.map((w) => `${imagePath(key, w)} ${w}w`).join(', ');
   const mobile = about.image_mobile || '';
   return '<picture class="about-hero-photo">' +
     (mobile ? `<source media="(max-width: 699px)" srcset="${esc(srcset(mobile))}" sizes="100vw">` : '') +
-    `<img src="${esc(imagePath(about.image_desktop, 1400))}" srcset="${esc(srcset(about.image_desktop))}" sizes="100vw" alt="" fetchpriority="high" decoding="async"></picture>`;
+    `<img src="${esc(imagePath(about.image_desktop, HERO_MAX))}" srcset="${esc(srcset(about.image_desktop))}" sizes="100vw" alt="" fetchpriority="high" decoding="async"></picture>`;
 }
 
 /** Destino real do botão "Fale com nossa equipe": o que o painel escolheu (interno) ou o atendimento da loja (WhatsApp/contato). */

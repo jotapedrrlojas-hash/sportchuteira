@@ -2053,13 +2053,14 @@ body:has(.card-box) .whatsapp { display: none; }
 /* Hero de largura total: foto real escurecida por gradiente preto → azul-marinho; texto branco à esquerda. */
 .about-hero { position: relative; isolation: isolate; color: var(--white); background: linear-gradient(120deg, var(--ink), var(--navy)); overflow: hidden; }
 .about-hero-photo, .about-hero-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center right; z-index: -2; }
-.about-hero-shade { position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgb(5 7 13 / 92%) 0%, rgb(16 27 53 / 82%) 46%, rgb(16 27 53 / 38%) 100%); }
+.about-hero-shade { position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgb(5 7 13 / 94%) 0%, rgb(8 13 27 / 88%) 42%, rgb(16 27 53 / 72%) 64%, rgb(16 27 53 / 30%) 100%); }
 .about-hero:not(.has-photo) .about-hero-shade { background: linear-gradient(120deg, rgb(5 7 13 / 85%), rgb(16 27 53 / 70%)); }
 .about-hero-inner { position: relative; z-index: 1; max-width: 640px; padding-block: clamp(56px, 10vw, 104px); display: grid; gap: 14px; animation: rise .7s var(--ease) both; }
 .crumb--light, .crumb--light a, .crumb--light [aria-current], .crumb--light span { color: rgb(255 255 255 / 72%); }
 .about-hero .kicker { color: var(--blue-light); margin: 0; }
 .about-hero .kicker::before { background: var(--blue); }
-.about-hero-title { font-family: var(--display); font-weight: 800; text-transform: uppercase; font-size: clamp(2.2rem, 5.2vw, 3.8rem); line-height: .95; letter-spacing: -.035em; margin: 0; text-wrap: balance; }
+.about-hero-title { font-family: var(--display); font-weight: 800; text-transform: uppercase; font-size: clamp(2.2rem, 5.2vw, 3.8rem); line-height: .95; letter-spacing: -.035em; margin: 0; text-wrap: balance; text-shadow: 0 2px 18px rgb(5 7 13 / 55%); }
+.about-hero.has-photo .about-hero-text, .about-hero.has-photo .about-hero-sub { text-shadow: 0 1px 12px rgb(5 7 13 / 50%); }
 .about-hero-sub { font-size: clamp(1.05rem, 1.8vw, 1.4rem); font-weight: 700; color: var(--blue-light); margin: 0; }
 .about-hero-text { font-size: clamp(1rem, 1.3vw, 1.12rem); color: rgb(255 255 255 / 85%); max-width: 52ch; margin: 6px 0 8px; line-height: 1.55; }
 .about-hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
