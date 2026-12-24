@@ -2048,3 +2048,46 @@ body:has(.card-box) .whatsapp { display: none; }
 .brinde-tamanho select { min-width: 76px; padding: 8px 10px; }
 .gift-line .brinde-tamanho { margin-top: 6px; }
 .gift-line > span { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+
+/* ----------------------------------------------------------- PÁGINA /SOBRE */
+/* Hero de largura total: foto real escurecida por gradiente preto → azul-marinho; texto branco à esquerda. */
+.about-hero { position: relative; isolation: isolate; color: var(--white); background: linear-gradient(120deg, var(--ink), var(--navy)); overflow: hidden; }
+.about-hero-photo, .about-hero-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center right; z-index: -2; }
+.about-hero-shade { position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgb(5 7 13 / 94%) 0%, rgb(8 13 27 / 88%) 42%, rgb(16 27 53 / 72%) 64%, rgb(16 27 53 / 30%) 100%); }
+.about-hero:not(.has-photo) .about-hero-shade { background: linear-gradient(120deg, rgb(5 7 13 / 85%), rgb(16 27 53 / 70%)); }
+.about-hero-inner { position: relative; z-index: 1; max-width: 640px; padding-block: clamp(56px, 10vw, 104px); display: grid; gap: 14px; animation: rise .7s var(--ease) both; }
+.crumb--light, .crumb--light a, .crumb--light [aria-current], .crumb--light span { color: rgb(255 255 255 / 72%); }
+.about-hero .kicker { color: var(--blue-light); margin: 0; }
+.about-hero .kicker::before { background: var(--blue); }
+.about-hero-title { font-family: var(--display); font-weight: 800; text-transform: uppercase; font-size: clamp(2.2rem, 5.2vw, 3.8rem); line-height: .95; letter-spacing: -.035em; margin: 0; text-wrap: balance; text-shadow: 0 2px 18px rgb(5 7 13 / 55%); }
+.about-hero.has-photo .about-hero-text, .about-hero.has-photo .about-hero-sub { text-shadow: 0 1px 12px rgb(5 7 13 / 50%); }
+.about-hero-sub { font-size: clamp(1.05rem, 1.8vw, 1.4rem); font-weight: 700; color: var(--blue-light); margin: 0; }
+.about-hero-text { font-size: clamp(1rem, 1.3vw, 1.12rem); color: rgb(255 255 255 / 85%); max-width: 52ch; margin: 6px 0 8px; line-height: 1.55; }
+.about-hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
+
+/* Seção inferior compacta: entrega e rastreio, trocas e devoluções, atendimento (dados reais da loja). */
+.about-info { padding-top: clamp(32px, 6vw, 56px); }
+.about-info-grid { display: grid; gap: 18px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.about-info-card { background: var(--white); border: 1px solid var(--line); border-radius: var(--r-md); padding: 22px; display: grid; gap: 8px; align-content: start; }
+.about-info-ic { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--blue-soft); color: var(--blue); }
+.about-info-card h2 { font-size: 1.15rem; margin: 2px 0; }
+.about-info-card p { margin: 0; color: var(--ink-soft); font-size: .95rem; line-height: 1.5; }
+.about-info-card a { color: var(--blue); font-weight: 600; }
+
+/* Resumo da /sobre na página inicial (antes do rodapé). */
+.about-strip { background: linear-gradient(120deg, var(--ink), var(--navy)); color: var(--white); }
+.about-strip-inner { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; align-items: center; padding-block: clamp(36px, 6vw, 60px); }
+.about-strip .kicker { color: var(--blue-light); margin: 0 0 10px; }
+.about-strip .kicker::before { background: var(--blue); }
+.about-strip-title { font-family: var(--display); font-weight: 800; text-transform: uppercase; font-size: clamp(1.5rem, 3vw, 2.2rem); line-height: 1; letter-spacing: -.03em; margin: 0 0 10px; }
+.about-strip-copy p { margin: 0; color: rgb(255 255 255 / 82%); max-width: 60ch; line-height: 1.55; }
+
+@media (max-width: 860px) {
+  .about-info-grid { grid-template-columns: 1fr; }
+  .about-strip-inner { grid-template-columns: 1fr; }
+}
+@media (max-width: 699px) {
+  .about-hero-photo, .about-hero-photo img { object-position: center top; }
+  .about-hero-shade { background: linear-gradient(180deg, rgb(5 7 13 / 68%) 0%, rgb(5 7 13 / 82%) 58%, rgb(16 27 53 / 94%) 100%); }
+  .about-hero-inner { max-width: none; }
+}

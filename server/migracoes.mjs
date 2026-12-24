@@ -71,6 +71,7 @@ export const MIGRACOES = [
   ['068_funil_buscas', 'Funil de buscas', "exists (select 1 from pg_proc p where p.oid=to_regprocedure('public.sc_funil(integer)') and p.prosrc like '%sem_resultado_count%')"],
   ['069_meta_ads', 'Meta Ads Insights', "to_regclass('sports.meta_campanhas_dia') is not null and to_regclass('sports.meta_sync') is not null"],
   ['070_recuperacao_whatsapp', 'Recuperação por WhatsApp', "to_regclass('sports.whatsapp_envios') is not null"],
+  ['071_sobre_publicavel', 'Página /sobre: publicar só a /sobre', "exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'sc_home' and p.prosrc like '%''about_page''%')"],
 ];
 
 const NOME = /^\d{3}_[a-z0-9_]+$/;

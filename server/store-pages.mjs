@@ -36,15 +36,13 @@ const draftNote = '<p class="page-note">Versão 1 deste documento. Revisão jur�
 const sections = (items) => items.map(([heading, html]) => `<section class="page-section"><h2>${esc(heading)}</h2>${html}</section>`).join('');
 
 const pages = {
+  // A /sobre é renderizada pela vitrine (server/sobre.mjs): hero de largura total com foto e conteúdo editável
+  // no painel (Página Sobre nós). Aqui ficam só o título e a descrição (SEO e sitemap); `external` faz o
+  // registerStorePages não registrar a rota genérica — quem responde /sobre é o server/storefront.mjs.
   sobre: {
     title: 'Sobre a SportsChuteiras',
     description: 'Loja especializada em chuteiras de campo, society, futsal e trava mista.',
-    body: () => sections([
-      ['Uma loja feita para quem joga', `<p>A SportsChuteiras nasceu de uma ideia simples: quem joga futebol merece escolher a chuteira certa sem adivinhação. Reunimos modelos de campo, society, futsal e trava mista com informação clara sobre piso, numeração e disponibilidade.</p><p>${esc(site.slogan)}</p>`],
-      ['Como trabalhamos', '<p>Trabalhamos com estoque próprio e fornecedores nacionais. Cada modelo publicado passa por conferência de versão, cor e faixa de preço antes de entrar no catálogo — e só aparece na loja quando está publicado e ativo.</p>'],
-      ['O que você encontra aqui', '<p>Catálogo com fotos reais dos modelos, numeração do 32 ao 46, indicação de piso e disponibilidade por tamanho. Tamanho esgotado aparece desativado, sem promessa de reposição que não existe.</p>'],
-      ['Entrega', `<p>O prazo informado atualmente é de ${esc(site.deliveryEstimate)}, contado após a confirmação do pagamento e a separação do pedido. Veja detalhes em ${link('/entrega', 'Entrega e envio')}.`],
-    ]),
+    external: true,
   },
   faq: {
     title: 'Perguntas frequentes',
@@ -169,6 +167,7 @@ export const storePageMeta = (slug) => pages[slug] ?? null;
  */
 export function registerStorePages(router, { send, layout }) {
   for (const [slug, page] of Object.entries(pages)) {
+    if (page.external) continue; // rota própria na vitrine (ex.: /sobre em server/storefront.mjs)
     router.get('/' + slug, (_, res) => {
       const body = page.body();
       return send(res, layout({

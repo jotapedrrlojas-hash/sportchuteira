@@ -1730,3 +1730,25 @@ button, a, summary, label, select { touch-action: manipulation; }
 .meta-cabecalho { gap: 12px; padding-bottom: 14px; }
 .meta-cabecalho .select { width: min(100%, 320px); }
 .meta-contas { padding-top: 8px; }
+
+/* Aba "Página Sobre nós": formulário + prévia ao vivo do hero da /sobre (mesmo molde da aba Checkout/Oferta). */
+.sobre-aba { display: grid; gap: 18px; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; }
+.sobre-aba__form { display: grid; gap: 18px; }
+.sobre-aba__previa { position: sticky; top: 16px; }
+.sobre-aba__acoes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sobre-img { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; margin: 0; }
+.sobre-img legend { font-weight: 700; padding: 0 6px; }
+.sobre-previa { position: relative; overflow: hidden; border-radius: var(--radius-lg); background: linear-gradient(120deg, #05070D, #101B35); color: #fff; min-height: 260px; display: grid; }
+.sobre-previa__foto { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center right; z-index: 0; }
+.sobre-previa__shade { position: absolute; inset: 0; z-index: 1; background: linear-gradient(90deg, rgba(5,7,13,.92) 0%, rgba(16,27,53,.82) 46%, rgba(16,27,53,.4) 100%); }
+.sobre-previa:not(.tem-foto) .sobre-previa__shade { background: linear-gradient(120deg, rgba(5,7,13,.85), rgba(16,27,53,.7)); }
+.sobre-previa__corpo { position: relative; z-index: 2; align-self: center; display: grid; gap: 8px; padding: 24px 20px; max-width: 30ch; }
+.sobre-previa__kicker { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--cyan); font-weight: 700; }
+.sobre-previa__titulo { font-size: 26px; line-height: 1.02; font-weight: 800; letter-spacing: -.02em; text-transform: uppercase; overflow-wrap: anywhere; }
+.sobre-previa__sub { font-size: 15px; font-weight: 700; color: var(--cyan); }
+.sobre-previa__texto { font-size: 13px; color: rgba(255,255,255,.82); line-height: 1.45; }
+.sobre-previa__acoes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.sobre-previa__btn { font-size: 12.5px; font-weight: 700; padding: 8px 14px; border-radius: 999px; }
+.sobre-previa__btn--1 { background: var(--blue); color: #fff; }
+.sobre-previa__btn--2 { border: 1px solid rgba(255,255,255,.5); color: #fff; }
+@media (max-width: 900px) { .sobre-aba { grid-template-columns: 1fr; } .sobre-aba__previa { position: static; } }

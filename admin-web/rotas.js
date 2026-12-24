@@ -16,6 +16,7 @@ const homepage = tela('homepage.js', 'homepage');
 const ofertaPagina = tela('oferta-pagina.js', 'ofertaPagina');
 const ofertaCronometro = tela('oferta-cronometro.js', 'ofertaCronometro');
 const checkoutConfig = tela('checkout-config.js', 'checkoutConfig');
+const sobrePagina = tela('sobre-pagina.js', 'sobrePagina');
 const avaliacoes = tela('avaliacoes.js', 'avaliacoes');
 const pedidosAvaliacao = tela('avaliacoes-extra.js', 'pedidosAvaliacao');
 const cupons = tela('cupons.js', 'cupons');
@@ -93,6 +94,7 @@ export const VIEWS = [
   { id: 'oferta-cronometro', titulo: 'Oferta com cronômetro', grupo: 'Aparência da loja', icone: 'clock', termos: 'timer contagem regressiva banner oferta tempo limitado natal black friday relampago', pode: perfil(...vitrinistas), render: ofertaCronometro },
   { id: 'home', titulo: 'Página inicial', grupo: 'Aparência da loja', icone: 'home', termos: 'vitrines secoes destaques editor home', pode: perfil(...vitrinistas), render: homepage },
   { id: 'colecoes', titulo: 'Menu, categorias e coleções', grupo: 'Aparência da loja', icone: 'layers', termos: 'premium colecao menu categoria bolas bolsas garrafas acessorios visibilidade', pode: perfil(...vitrinistas, 'estoque'), render: colecoes },
+  { id: 'sobre-pagina', titulo: 'Página Sobre nós', grupo: 'Aparência da loja', icone: 'info', termos: 'sobre nos quem somos institucional pagina sobre historia marca hero /sobre texto imagem botoes rascunho publicar previa', pode: perfil(...vitrinistas), render: sobrePagina },
   { id: 'vitrine', titulo: 'Texto do banner (legado)', grupo: GRUPO_LEGADO, icone: 'text', termos: 'vitrine titulo', pode: tem('vitrine'), render: vitrineTexto },
 
   { id: 'trafego', titulo: 'Tráfego pago (ROAS e lucro)', grupo: 'Marketing', icone: 'money', termos: 'tiktok ads anuncios roas cpa lucro margem utmfy campanha conjunto gasto custo trafego', pode: perfil(...vitrinistas), render: trafego },
