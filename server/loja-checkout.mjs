@@ -242,6 +242,9 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   const setMethod = async (tx, orderId, providerChargeId, method) => {
     if (await hasMethodColumn(tx)) await tx.query('UPDATE sports.payments SET method = $3 WHERE order_id = $1 AND provider_charge_id = $2', [orderId, providerChargeId, method]);
   };
+  // Cartão já enviado ao Mercado Pago: os 30 min eram só para digitar o cartão. A análise antifraude pode demorar mais; com o prazo
+  // vencido, a loja convidaria a refazer o pedido (cobrança em dobro) e a aprovação não confirmaria sozinha.
+  const prazoAnalise = () => new Date(now().getTime() + 3 * 86_400_000).toISOString();
   const mpWaiting = (pay) => pay?.provider === 'mercadopago' && String(pay.provider_charge_id).startsWith(MP_PLACEHOLDER);
   /**
    * Ordem de preferência do Pix: VizzionPay, OmegaPay (até o limite dela) e Paradise. Com o Mercado Pago ligado,
@@ -375,8 +378,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       // com o mesmo valor, assume essa cobrança (ex.: a resposta da criação se perdeu e chegou pelo webhook).
       if (!row && charge.provider === 'mercadopago' && charge.method === 'card' && ['paid', 'pending'].includes(charge.status) && UUID.test(charge.orderId ?? '')) {
         await tx.query(
-          `UPDATE sports.payments SET provider_charge_id = $1 WHERE order_id = $2 AND provider = 'mercadopago' AND status = 'pending'
-             AND provider_charge_id LIKE 'mp-pendente:%' AND amount_cents = $3`, [charge.chargeId, charge.orderId, charge.amountCents]);
+          `UPDATE sports.payments SET provider_charge_id = $1, expires_at = greatest(expires_at, $4::timestamptz) WHERE order_id = $2 AND provider = 'mercadopago' AND status = 'pending'
+             AND provider_charge_id LIKE 'mp-pendente:%' AND amount_cents = $3`, [charge.chargeId, charge.orderId, charge.amountCents, prazoAnalise()]);
         ({ rows: [row] } = await lock());
       }
       if (!row) return { action: 'ignore', reason: 'payment-not-found' };
@@ -1414,8 +1417,9 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           '<script data-mp-device async src="https://www.mercadopago.com/v2/security.js" view="checkout"></script>' +
           '<script src="https://sdk.mercadopago.com/js/v2"></script><script src="/assets/mercadopago-card.js"></script></div>';
       } else if (pending && o.pay.provider === 'mercadopago' && !o.pay.pix_code) {
-        main = `<div class="pix-box"><h2>${esc(cTxt(c, 'pendente_titulo'))}</h2><p>O Mercado Pago está confirmando o pagamento com o seu cartão. Esta página se atualiza sozinha.</p>` +
-          `<meta http-equiv="refresh" content="15"><p><a class="button button--ghost" href="/pedido/${esc(o.id)}">Atualizar</a></p></div>`;
+        main = `<div class="pix-box"><h2>${esc(cTxt(c, 'pendente_titulo'))}</h2><p>Seu pagamento com cartão está <b>em análise</b> no Mercado Pago. Costuma ser rápido, mas pode demorar um pouco mais. ` +
+          '<b>Não pague de novo:</b> esta página se atualiza sozinha quando sair o resultado.</p>' +
+          `<meta http-equiv="refresh" content="30"><p><a class="button button--ghost" href="/pedido/${esc(o.id)}">Atualizar</a></p></div>`;
       } else if (pending && o.pay.pix_code) {
         // Celular primeiro: valor, aviso e "Copiar código Pix" antes do QR Code (quem paga no próprio celular não lê o QR).
         // No computador o QR Code fica ao lado (store.css, .pix-box--pix).
@@ -1520,8 +1524,10 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           log('checkout.cartao.divergente', c.chargeId, o.id);
           return { status: 'mismatch' };
         }
+        // Status que a loja não conhece nunca é recusa: a cobrança pode ser aprovada depois, e tentar de novo cobraria em dobro.
+        if (c.status === 'unknown') { log('checkout.cartao.status_desconhecido', c.providerStatus, o.id); c = { ...c, status: 'pending' }; }
         if (c.status === 'paid' || c.status === 'pending') {
-          await tx.query('UPDATE sports.payments SET provider_charge_id = $2 WHERE id = $1', [pay.id, c.chargeId]);
+          await tx.query('UPDATE sports.payments SET provider_charge_id = $2, expires_at = greatest(expires_at, $3::timestamptz) WHERE id = $1', [pay.id, c.chargeId, prazoAnalise()]);
         }
         return c;
       });

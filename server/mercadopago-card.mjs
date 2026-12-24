@@ -37,8 +37,9 @@ const toAmount = (cents) => (cents / 100).toFixed(2);
 /** Validade do Pix em duração ISO 8601 (PT30M, PT2H, P3D). */
 const isoDuration = (min) => (min % 1440 === 0 ? `P${min / 1440}D` : min % 60 === 0 ? `PT${min / 60}H` : `PT${min}M`);
 const ORDER_ID = /^ORD[A-Z0-9]{8,60}$/;
-// Situação da order (Checkout API via Orders). processed = pago; failed = recusado.
-const STATUS = { processed: 'paid', created: 'pending', processing: 'pending', action_required: 'pending',
+// Situação da order (Checkout API via Orders). processed = pago; failed = recusado; in_review = em análise antifraude (nem pago, nem recusado).
+// https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/payment-management/status/order-status
+const STATUS = { processed: 'paid', created: 'pending', processing: 'pending', in_review: 'pending', action_required: 'pending',
   failed: 'refused', canceled: 'cancelled', cancelled: 'cancelled', expired: 'expired', refunded: 'refunded', charged_back: 'refunded' };
 
 /** Converte a order (lida na API do Mercado Pago) no formato verificado usado pelo pedido. */
