@@ -183,6 +183,7 @@ export async function createServerApp(env = process.env) {
       card = createMercadoPagoCardClient(mp);
       if (!mp.webhookSecret) console.error('Mercado Pago sem MERCADOPAGO_WEBHOOK_SECRET: avisos aceitos sem assinatura (o pagamento é sempre relido na API).');
       // Mesmo webhook para pedidos da loja e Pix avulso do painel (referência "avulso-…").
+      if (mp.threeDs) console.log('Cartão: confirmação com o banco (3DS) ligada para compras de risco.');
       app.use(createMercadoPagoWebhook({ client: card, secret: mp.webhookSecret, onVerifiedCharge: (charge, eventId) =>
         String(charge.orderId).startsWith(PREFIXO_AVULSO)
           ? aplicarPixAvulso(db, charge, { log: console.error }).then((r) => {

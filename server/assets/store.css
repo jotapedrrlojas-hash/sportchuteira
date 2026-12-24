@@ -961,6 +961,9 @@ body:has(.card-box) .whatsapp { display: none; }
 /* Formulário da Stripe: .pix-box alinha os filhos ao início (justify-items: start), o que encolhia o
    iframe à largura do conteúdo. Aqui ele ocupa a largura toda, como no Checkout da Stripe. */
 .card-box { justify-items: stretch; max-width: 640px; }
+/* Tela de confirmação do banco (3DS). */
+.card-3ds { display: block; width: 100%; height: 600px; border: 1px solid var(--line, #E2E5E0); border-radius: var(--r-md); background: #fff; }
+.card-3ds[hidden] { display: none; }
 .card-box #checkout-form { width: 100%; margin: 8px 0 4px; min-height: 320px; }
 .card-box .card-total { display: flex; justify-content: space-between; align-items: baseline; padding: 14px 16px; border-radius: var(--r-md); background: var(--stage, #F4F5F2); font-weight: 600; }
 .card-box .card-total strong { font-size: 1.35rem; }
