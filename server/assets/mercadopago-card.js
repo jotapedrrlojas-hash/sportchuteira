@@ -11,6 +11,28 @@
   const erro = document.querySelector('[data-mp-erro]');
   const mostrar = (texto) => { if (erro) { erro.textContent = texto; erro.hidden = !texto; } };
   if (!box) return;
+  // Preenchimento automático do celular: o valor entra no campo sem avisar o formulário ("Dado obrigatório" com o campo cheio),
+  // e o CPF/CNPJ entra sem pontuação ("Formato inválido"). Aqui a loja avisa o formulário e recoloca a pontuação.
+  const vistos = new WeakMap();
+  box.addEventListener('input', (e) => vistos.set(e.target, e.target.value), true);
+  const pontuar = (valor) => {
+    const tipo = [...box.querySelectorAll('select')].map((x) => x.value).find((v) => v === 'CPF' || v === 'CNPJ');
+    const n = valor.replace(/[\s./-]/g, '');
+    if (tipo === 'CPF' && /^\d{11}$/.test(n)) return n.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
+    if (tipo === 'CNPJ' && /^\d{14}$/.test(n)) return n.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+    return valor;
+  };
+  const conferirCampos = () => {
+    for (const campo of box.querySelectorAll('input[name="HOLDER_NAME"], input[name="DOCUMENT"]')) {
+      const certo = campo.name === 'DOCUMENT' ? pontuar(campo.value) : campo.value;
+      if (!certo || (certo === campo.value && vistos.get(campo) === certo)) continue;
+      campo.value = certo;
+      campo.dispatchEvent(new Event('input', { bubbles: true }));
+      vistos.set(campo, campo.value);
+    }
+  };
+  setInterval(conferirCampos, 400);
+  box.addEventListener('click', conferirCampos, true); // antes de o formulário validar
   if (typeof MercadoPago !== 'function') return mostrar('Não foi possível carregar o pagamento com cartão. Atualize a página ou fale com o atendimento.');
   try {
     const mp = new MercadoPago(box.dataset.mpKey, { locale: 'pt-BR',
