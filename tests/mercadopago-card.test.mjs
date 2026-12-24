@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { mercadoPagoSettings, paymentSnapshot, validWebhookSignature, rejectionMessage, createMercadoPagoCardClient } from '../server/mercadopago-card.mjs';
+import { mercadoPagoSettings, paymentSnapshot, validWebhookSignature, rejectionMessage, createMercadoPagoCardClient, orderItems } from '../server/mercadopago-card.mjs';
 
 // Valores fictícios no formato das credenciais (não são chaves reais).
 const pk = 'APP_USR-00000000-0000-4000-8000-000000000000';
@@ -53,6 +53,36 @@ test('createPayment: envia o Device ID no header X-meli-session-id (e não envia
   assert.equal(headersVistos[0]['X-meli-session-id'], 'dev-ABC_123');
   await client.createPayment({ order, items: [], buyer: { email: 'c@x.test' }, form, idempotencyKey: 'k2' });
   assert.equal(headersVistos[1]['X-meli-session-id'], undefined);
+});
+
+test('orderItems: a soma é sempre o total do pedido (frete como item, desconto no preço, sem brinde)', () => {
+  const soma = (l) => l.reduce((s, i) => s + Math.round(Number(i.unit_price) * 100) * i.quantity, 0);
+  const a = { sku: 'A', name: 'Chuteira', size: '40', quantity: 2, unit_price_cents: 14900 }, b = { sku: 'B', name: 'Meião', size: 'U', quantity: 3, unit_price_cents: 1999 };
+  const brinde = { sku: 'G', name: 'Camisa', size: 'GG', quantity: 1, unit_price_cents: 0 };
+  assert.deepEqual(orderItems({ items: [a, brinde], totalCents: 29800 }), [{ external_code: 'A', title: 'Chuteira nº 40', category_id: 'sports', quantity: 2, unit_price: '149.00' }]);
+  assert.deepEqual(orderItems({ items: [a], shippingCents: 1990, totalCents: 31790 }).at(-1), { title: 'Frete', quantity: 1, unit_price: '19.90' });
+  for (const [frete, desconto] of [[0, 1], [0, 2980], [1990, 3333], [1990, 35000], [0, 7]]) {
+    const total = 29800 + 5997 + frete - desconto;
+    const l = orderItems({ items: [a, b], shippingCents: frete, totalCents: total });
+    assert.equal(soma(l), total);
+    assert.equal(l.filter((i) => i.title !== 'Frete').reduce((s, i) => s + i.quantity, 0), 5);
+  }
+  // Não fecha a conta: segue sem itens em vez de ter o pagamento recusado.
+  assert.deepEqual(orderItems({ items: [a], totalCents: 30000 }), []);
+  assert.deepEqual(orderItems({ items: [], totalCents: 100 }), []);
+});
+
+test('createPayment: endereço completo no pagador e na entrega, nos limites da API', async () => {
+  let body;
+  const fetchImpl = async (url, opts) => { body = JSON.parse(opts.body); return { ok: true, status: 201, json: async () => ({ id: 'ORDX', status: 'processed', status_detail: 'accredited', currency: 'BRL', total_amount: '149.00', user_id: '555000' }) }; };
+  const client = createMercadoPagoCardClient({ accessToken: at, publicKey: pk, collectorId: '555000', fetchImpl });
+  const pagar = (address) => client.createPayment({ order: { id: 'o1', order_number: '1', total_cents: 14900 }, buyer: { email: 'c@x.test', address }, idempotencyKey: 'k', form: { token: 't', payment_method_id: 'visa', installments: 1 } });
+  await pagar({ zipcode: '01310100', street: 'R'.repeat(150), number: '1000', complement: null, neighborhood: 'Bela Vista', city: 'São Paulo', state: 'SP' });
+  assert.deepEqual(body.payer.address, { zip_code: '01310100', street_name: 'R'.repeat(100), street_number: '1000', neighborhood: 'Bela Vista', city: 'São Paulo', state: 'SP' });
+  assert.deepEqual(body.shipment, { address: body.payer.address });
+  assert.equal('items' in body, false);
+  await pagar(null);
+  assert.equal('shipment' in body || 'address' in body.payer, false);
 });
 
 test('webhook signature: HMAC of id, request-id and ts', () => {

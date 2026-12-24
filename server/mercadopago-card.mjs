@@ -36,6 +36,39 @@ const toCents = (s) => (typeof s === 'string' && /^\d{1,9}\.\d{2}$/.test(s) ? Nu
 const toAmount = (cents) => (cents / 100).toFixed(2);
 /** Validade do Pix em duração ISO 8601 (PT30M, PT2H, P3D). */
 const isoDuration = (min) => (min % 1440 === 0 ? `P${min / 1440}D` : min % 60 === 0 ? `PT${min / 60}H` : `PT${min}M`);
+/** Endereço no formato da order, nos limites da referência (POST /v1/orders). Campo vazio não vai. */
+function mpAddress(a) {
+  if (!a?.zipcode) return null;
+  const campos = { zip_code: [a.zipcode, 20], street_name: [a.street, 100], street_number: [a.number, 10], neighborhood: [a.neighborhood, 55],
+    city: [a.city, 40], state: [a.state, 2], complement: [a.complement, 60] };
+  return Object.fromEntries(Object.entries(campos).map(([k, [v, max]]) => [k, String(v ?? '').trim().slice(0, max)]).filter(([, v]) => v));
+}
+/**
+ * Produtos da order. O Mercado Pago recusa a order (400 order_items_total_amount_mismatch) se a soma dos itens não for o total:
+ * o frete vai como item e o desconto sai do preço de cada unidade, em proporção. Brindes (R$ 0) não entram.
+ * Sem fechar a conta, devolve [] e a order segue sem itens.
+ */
+export function orderItems({ items = [], shippingCents = 0, totalCents }) {
+  const units = items.filter((i) => i.unit_price_cents > 0).flatMap((i) => Array.from({ length: i.quantity }, () => i));
+  const bruto = units.reduce((s, i) => s + i.unit_price_cents, 0), liquido = totalCents - shippingCents;
+  if (!units.length || !(shippingCents >= 0) || liquido <= 0 || liquido > bruto) return [];
+  const lines = [];
+  let acumulado = 0, usado = 0;
+  for (const i of units) {
+    acumulado += i.unit_price_cents;
+    const cents = Math.round((acumulado * liquido) / bruto) - usado;
+    if (cents <= 0) return [];
+    usado += cents;
+    const last = lines.at(-1);
+    if (last?.item === i && last.cents === cents) last.quantity += 1;
+    else lines.push({ item: i, cents, quantity: 1 });
+  }
+  const out = lines.map(({ item: i, cents, quantity }) => ({
+    external_code: String(i.sku ?? '').slice(0, 30) || undefined, title: `${i.name}${i.size ? ' nº ' + i.size : ''}`.slice(0, 120),
+    category_id: 'sports', quantity, unit_price: toAmount(cents) }));
+  if (shippingCents > 0) out.push({ title: 'Frete', quantity: 1, unit_price: toAmount(shippingCents) });
+  return out.length <= 100 ? out : [];
+}
 const ORDER_ID = /^ORD[A-Z0-9]{8,60}$/;
 // Situação da order (Checkout API via Orders). processed = pago; failed = recusado; in_review = em análise antifraude (nem pago, nem recusado).
 // https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/payment-management/status/order-status
@@ -129,6 +162,8 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
       const [first, ...rest] = String(buyer.name ?? '').trim().split(/\s+/);
       const phone = String(buyer.phone ?? '').replace(/\D/g, '');
       const amount = toAmount(order.total_cents);
+      const address = mpAddress(buyer.address);
+      const produtos = orderItems({ items, shippingCents: order.shipping_cents ?? 0, totalCents: order.total_cents });
       const body = {
         type: 'online', processing_mode: 'automatic',
         total_amount: amount, external_reference: order.id,
@@ -138,19 +173,16 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
           ...(first ? { first_name: first.slice(0, 60), ...(rest.length ? { last_name: rest.join(' ').slice(0, 60) } : {}) } : {}),
           ...(form.payer?.identification ? { identification: form.payer.identification } : {}),
           ...(phone.length >= 10 ? { phone: { area_code: phone.slice(0, 2), number: phone.slice(2) } } : {}),
-          ...(buyer.address?.zipcode ? { address: { zip_code: buyer.address.zipcode, street_name: buyer.address.street, street_number: String(buyer.address.number ?? '') } } : {}),
+          ...(address ? { address } : {}),
         },
-        // Itens ajudam o antifraude a aprovar; brindes (R$ 0) não entram.
-        items: items.filter((i) => i.unit_price_cents > 0).map((i) => ({
-          external_code: String(i.sku ?? '').slice(0, 30) || undefined, title: `${i.name}${i.size ? ' nº ' + i.size : ''}`.slice(0, 120),
-          category_id: 'sports', quantity: i.quantity, unit_price: toAmount(i.unit_price_cents) })),
+        // Dados recomendados pelo Mercado Pago para lojas de vestuário (melhoram a análise antifraude): entrega e produtos.
+        // https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/payment-management/improve-payment-approval/industry-data
+        ...(address ? { shipment: { address } } : {}),
+        ...(produtos.length ? { items: produtos } : {}),
         transactions: { payments: [{ amount, payment_method: {
           id: form.payment_method_id, type: form.payment_type_id || 'credit_card', token: form.token, installments: form.installments,
           statement_descriptor: 'SPORTSCHUTEIRAS' } }] },
       };
-      // A soma dos itens pode diferir do total (frete, descontos): nesse caso não envia itens.
-      const itemsCents = body.items.reduce((s, i) => s + toCents(i.unit_price) * i.quantity, 0);
-      if (itemsCents !== order.total_cents) delete body.items;
       // Device ID (impressão digital do dispositivo): enviado ao antifraude do Mercado Pago para reduzir recusas de pagamentos legítimos.
       const headers = deviceId ? { 'X-meli-session-id': deviceId } : undefined;
       let json;

@@ -1503,9 +1503,9 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         return reply(409, { erro: 'Este pedido não está mais aguardando pagamento com cartão. Atualize a página.' });
       }
       const { rows: [b] } = await db.query(
-        'SELECT buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, city, state FROM sports.order_private_details WHERE order_id = $1', [o.id]);
+        'SELECT buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, complement, neighborhood, city, state FROM sports.order_private_details WHERE order_id = $1', [o.id]);
       const buyer = { name: b?.buyer_name, email: b?.buyer_email, phone: b?.buyer_phone,
-        address: b ? { zipcode: b.postal_code, street: b.street, number: b.street_number, city: b.city, state: b.state } : null };
+        address: b ? { zipcode: b.postal_code, street: b.street, number: b.street_number, complement: b.complement, neighborhood: b.neighborhood, city: b.city, state: b.state } : null };
       const charge = await inTransaction(db, async (tx) => {
         // Trava o pedido: dois envios ao mesmo tempo não geram duas cobranças.
         await tx.query('SELECT id FROM sports.orders WHERE id = $1 FOR UPDATE', [o.id]);
