@@ -21,7 +21,8 @@ export class WhatsAppError extends Error {
   constructor(code, retryable = false) { super('WhatsApp: ' + code); this.code = code; this.retryable = retryable; }
 }
 
-/** null = não configurado; { error } = configuração incompleta. */
+/** null = não configurado; { error } = configuração incompleta. businessAccountId é opcional (só a recuperação por WhatsApp
+ * precisa dele, para listar os modelos aprovados); a confirmação de pagamento funciona sem ele. */
 export function whatsappCloudConfig(env = process.env) {
   const token = env.WHATSAPP_CLOUD_TOKEN, phoneNumberId = env.WHATSAPP_PHONE_NUMBER_ID;
   if (!token && !phoneNumberId) return null;
@@ -29,7 +30,9 @@ export function whatsappCloudConfig(env = process.env) {
   if (!/^\d{5,30}$/.test(phoneNumberId)) return { error: 'WHATSAPP_PHONE_NUMBER_ID deve ter só números (ID do número, não o telefone)' };
   const version = env.WHATSAPP_GRAPH_VERSION || VERSAO_PADRAO;
   if (!/^v\d{1,3}\.\d$/.test(version)) return { error: 'WHATSAPP_GRAPH_VERSION inválida (ex.: v27.0)' };
-  return { token, phoneNumberId, version };
+  const waba = env.WHATSAPP_BUSINESS_ACCOUNT_ID?.trim();
+  const businessAccountId = waba && /^\d{5,30}$/.test(waba) ? waba : null;
+  return { token, phoneNumberId, version, businessAccountId };
 }
 
 /** Celular brasileiro → +55DDDNÚMERO. null se não parecer um celular válido. */
@@ -40,10 +43,13 @@ export function telefoneWhatsapp(tel) {
   return '+55' + d;
 }
 
-export function createWhatsAppCloudClient({ token, phoneNumberId, version = VERSAO_PADRAO, fetchImpl = fetch }) {
+export function createWhatsAppCloudClient({ token, phoneNumberId, version = VERSAO_PADRAO, businessAccountId = null, fetchImpl = fetch }) {
   const url = `https://graph.facebook.com/${version}/${phoneNumberId}/messages`;
   return {
-    async sendTemplate({ to, name, language = 'pt_BR', params = [] }) {
+    /** Envia um modelo. Para a confirmação de pagamento, passa `params` (variáveis do corpo). Para a recuperação por
+     * WhatsApp, passa `components` já montados (cabeçalho, corpo e/ou botão). O `components` tem prioridade. */
+    async sendTemplate({ to, name, language = 'pt_BR', params = [], components = null }) {
+      const comps = components ?? [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text: String(text) })) }];
       let res;
       try {
         res = await fetchImpl(url, {
@@ -51,7 +57,7 @@ export function createWhatsAppCloudClient({ token, phoneNumberId, version = VERS
           headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'template',
-            template: { name, language: { code: language }, components: [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text: String(text) })) }] },
+            template: { name, language: { code: language }, components: comps },
           }),
           signal: AbortSignal.timeout(8000),
         });
@@ -61,6 +67,26 @@ export function createWhatsAppCloudClient({ token, phoneNumberId, version = VERS
       if (res.ok && typeof id === 'string') return { messageId: id.slice(0, 200) };
       const code = Number(body?.error?.code);
       throw new WhatsAppError(Number.isInteger(code) && code > 0 ? 'meta_' + code : 'http_' + res.status, res.status >= 500);
+    },
+    /** Lista os modelos aprovados da conta (WhatsApp Business Account). Requer businessAccountId.
+     * Confirmado na documentação da Meta: GET /{WABA}/message_templates?fields=name,status,language,category,components.
+     * Devolve só os APPROVED; nunca lança por erro de rede (devolve { error }). */
+    async listTemplates({ limit = 200 } = {}) {
+      if (!businessAccountId) return { error: 'sem_waba' };
+      const u = new URL(`https://graph.facebook.com/${version}/${businessAccountId}/message_templates`);
+      u.searchParams.set('fields', 'name,status,language,category,components');
+      u.searchParams.set('limit', String(Math.min(Math.max(limit, 1), 250)));
+      let res;
+      try {
+        res = await fetchImpl(u.toString(), { headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(8000) });
+      } catch { return { error: 'sem_resposta' }; }
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        const code = Number(body?.error?.code);
+        return { error: Number.isInteger(code) && code > 0 ? 'meta_' + code : 'http_' + res.status };
+      }
+      const data = Array.isArray(body?.data) ? body.data : [];
+      return { templates: data.filter((t) => t?.status === 'APPROVED') };
     },
   };
 }

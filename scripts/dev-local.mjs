@@ -30,7 +30,10 @@ import { createPainelRoutes } from '../server/painel-api.mjs';
 import { createMpRelatorios } from '../server/mercadopago-relatorios.mjs';
 import { createGmail } from '../server/gmail.mjs';
 import { createRecuperacaoEmail } from '../server/recuperacao-email.mjs';
+import { createRecuperacaoWhatsapp, createWhatsappWebhook } from '../server/recuperacao-whatsapp.mjs';
+import { createWhatsAppCloudClient } from '../server/whatsapp-cloud.mjs';
 import { createGmailFalso } from './gmail-falso.mjs';
+import { createWhatsappFalso } from './whatsapp-falso.mjs';
 import { mpRelatoriosExemplo } from './mp-relatorios-exemplo.mjs';
 import { mercadoPagoSettings, createMercadoPagoCardClient } from '../server/mercadopago-card.mjs';
 import { createInstallments, maxInstallments } from '../server/parcelas.mjs';
@@ -443,6 +446,16 @@ gmailLocal.urlAutorizacao = (estado) => `${ORIGIN}/api/gmail/callback?code=codig
 app.use(createRecuperacaoEmail({ db, gmail: gmailLocal, origem: ORIGIN, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`], painelUrl: ORIGIN + '/admin#/recuperacao-email', liberado: true, pausaMs: 200,
   auth: { getUser: async (tk) => (sessaoLocal(tk) ? { data: { user: { id: adminId, email: ADMIN_EMAIL } } } : { error: new Error('sessão local inválida') }) } }));
 app.get('/local-gmail', (_req, res) => res.json(gmailFalso.estado.mensagens.map(({ para, assunto, de, listUnsubscribe, texto }) => ({ para, assunto, de, listUnsubscribe, texto }))));
+
+// Recuperação por WhatsApp (migração 070): Meta FALSA. Modelos aprovados de exemplo e envios só em memória, em /local-whatsapp.
+// Nenhuma mensagem sai do computador. Número terminado em 0000 "falha" e em 9999 "fica sem resposta" (para testar erros).
+const whatsFalso = createWhatsappFalso();
+const whatsClienteLocal = createWhatsAppCloudClient({ token: 'local-token', phoneNumberId: '123456789', businessAccountId: '987654321', fetchImpl: whatsFalso.fetchImpl });
+const authLocalWhats = { getUser: async (tk) => (sessaoLocal(tk) ? { data: { user: { id: adminId, email: ADMIN_EMAIL } } } : { error: new Error('sessão local inválida') }) };
+app.use(createRecuperacaoWhatsapp({ db, auth: authLocalWhats, client: whatsClienteLocal, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`],
+  liberado: true, cronSecret: process.env.CRON_SECRET || '' }));
+app.use(createWhatsappWebhook({ db, verifyToken: process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || 'local-verify', appSecret: process.env.WHATSAPP_APP_SECRET || '' }));
+app.get('/local-whatsapp', (_req, res) => res.json(whatsFalso.estado.mensagens));
 
 // Aba Rastreio (RastroCode): sem RASTROCODE_API_KEY no ambiente, a tela mostra "Sem chave" e nada é enviado.
 app.use(createRastrocodePainel({
