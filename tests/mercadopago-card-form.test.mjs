@@ -7,17 +7,17 @@ const script = readFileSync(new URL('../server/assets/mercadopago-card.js', impo
 
 // Página mínima: só os campos do formulário do Mercado Pago que a loja confere.
 function pagina(tipo) {
-  const ouvintes = {}, avisos = [];
+  const ouvintes = {}, avisos = [], registros = [];
   let conferir;
-  const campo = (name) => ({ name, value: '', dispatchEvent(e) { avisos.push([name, this.value]); ouvintes[e.type]?.({ target: this }); } });
+  const campo = (name) => ({ name, value: '', parentElement: { textContent: '' }, closest: () => null, dispatchEvent(e) { avisos.push([name, this.value]); ouvintes[e.type]?.({ target: this }); } });
   const nome = campo('HOLDER_NAME'), doc = campo('DOCUMENT');
   const box = { dataset: { mpKey: 'k', amount: '17.00', endpoint: '/pedido/x/cartao/pagar' },
     addEventListener: (t, f) => { ouvintes[t] = f; },
     querySelectorAll: (s) => (s === 'select' ? [{ value: tipo }] : [nome, doc]) };
-  vm.runInNewContext(script, { console, Event: class { constructor(type) { this.type = type; } }, setTimeout, window: {},
+  vm.runInNewContext(script, { console, fetch: async (url, o) => { registros.push([url, o.body]); }, Event: class { constructor(type) { this.type = type; } }, setTimeout, window: {},
     setInterval: (f) => { conferir = f; }, document: { getElementById: () => box, querySelector: () => null },
     MercadoPago: function () { this.bricks = () => ({ create: async () => {} }); } });
-  return { nome, doc, avisos, conferir: () => conferir(), clicar: () => ouvintes.click({ target: {} }), digitar: (c, v) => { c.value = v; ouvintes.input({ target: c }); } };
+  return { nome, doc, avisos, registros, conferir: () => conferir(), clicar: () => ouvintes.click({ target: {} }), digitar: (c, v) => { c.value = v; ouvintes.input({ target: c }); } };
 }
 
 test('formulário do cartão: preenchimento automático avisa o formulário e recoloca a pontuação do documento', () => {
@@ -43,4 +43,20 @@ test('formulário do cartão: quem digita não é interrompido e CNPJ usa a pró
   p.doc.value = '12345678000195';
   p.conferir();
   assert.equal(p.doc.value, '12.345.678/0001-95');
+});
+
+test('formulário do cartão: campo cheio com "Dado obrigatório" é avisado de novo, passando por vazio', () => {
+  const p = pagina('CPF');
+  p.digitar(p.nome, 'MARIA S PEREIRA'); // a loja viu o preenchimento, o formulário não
+  p.conferir();
+  assert.deepEqual(p.avisos, []);
+  p.nome.parentElement.textContent = 'Nome do titular como aparece no cartão Dado obrigatório';
+  p.conferir();
+  assert.deepEqual(p.avisos, [['HOLDER_NAME', ''], ['HOLDER_NAME', 'MARIA S PEREIRA']]);
+  p.conferir();
+  assert.deepEqual(p.registros, [['/pedido/x/cartao/erro', '{"causa":"campo_cheio_dado_como_vazio"}']], 'registra uma vez, sem o que foi digitado');
+  p.nome.parentElement.textContent = '';
+  p.avisos.length = 0;
+  p.conferir();
+  assert.deepEqual(p.avisos, [], 'sem erro na tela, não mexe no campo');
 });
