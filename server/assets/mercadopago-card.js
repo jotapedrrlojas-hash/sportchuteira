@@ -22,10 +22,24 @@
     if (tipo === 'CNPJ' && /^\d{14}$/.test(n)) return n.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
     return valor;
   };
+  // Só a causa vai para o log da loja, nunca o que foi digitado.
+  const registrar = (causa) => fetch(box.dataset.endpoint.replace(/pagar$/, 'erro'), { method: 'POST', credentials: 'same-origin', keepalive: true,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ causa: causa.slice(0, 60) }) }).catch(() => {});
+  // Campo cheio com "Dado obrigatório" na tela: o formulário guardou o campo como vazio, mesmo que a loja tenha visto o preenchimento.
+  const dadoComoVazio = (campo) => /Dado obrigatório/.test(((campo.name === 'DOCUMENT' && campo.closest('section')) || campo.parentElement).textContent);
+  let registrado = false;
   const conferirCampos = () => {
     for (const campo of box.querySelectorAll('input[name="HOLDER_NAME"], input[name="DOCUMENT"]')) {
       const certo = campo.name === 'DOCUMENT' ? pontuar(campo.value) : campo.value;
-      if (!certo || (certo === campo.value && vistos.get(campo) === certo)) continue;
+      if (!certo.trim()) continue;
+      const vazio = dadoComoVazio(campo);
+      if (!vazio && certo === campo.value && vistos.get(campo) === certo) continue;
+      if (vazio) {
+        // Passa por vazio antes: sem mudança de valor, o formulário ignora o aviso.
+        campo.value = '';
+        campo.dispatchEvent(new Event('change', { bubbles: true }));
+        if (!registrado) { registrado = true; registrar('campo_cheio_dado_como_vazio'); }
+      }
       campo.value = certo;
       campo.dispatchEvent(new Event('input', { bubbles: true }));
       vistos.set(campo, campo.value);
@@ -58,8 +72,7 @@
           } else if (e && e.type === 'critical') {
             mostrar('O formulário do Mercado Pago teve um problema. Nada foi cobrado. Atualize a página e tente de novo.');
           } else return; // campo incompleto: o próprio formulário já aponta
-          fetch(box.dataset.endpoint.replace(/pagar$/, 'erro'), { method: 'POST', credentials: 'same-origin', keepalive: true,
-            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ causa: causa.slice(0, 60) }) }).catch(() => {});
+          registrar(causa);
         },
         onSubmit: (dados) => new Promise((resolve, reject) => {
           mostrar('');

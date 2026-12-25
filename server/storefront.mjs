@@ -36,10 +36,13 @@ import { merchRepository, DEPARTMENTS, departmentLink, collectionLink, campaignL
 const css = readFileSync(new URL('./assets/store.css', import.meta.url), 'utf8');
 const storeJs = readFileSync(new URL('./assets/store.js', import.meta.url), 'utf8');
 const uiJs = readFileSync(new URL('./assets/ui.js', import.meta.url), 'utf8');
+const mpCardJs = readFileSync(new URL('./assets/mercadopago-card.js', import.meta.url), 'utf8');
+const mp3dsJs = readFileSync(new URL('./assets/mercadopago-3ds.js', import.meta.url), 'utf8');
 // Versão de cada arquivo estático: muda quando o arquivo muda, então o cache do navegador nunca serve versão velha.
-const assetVersion = Object.fromEntries([['store.css', css], ['store.js', storeJs], ['ui.js', uiJs]]
+const assetVersion = Object.fromEntries([['store.css', css], ['store.js', storeJs], ['ui.js', uiJs],
+  ['mercadopago-card.js', mpCardJs], ['mercadopago-3ds.js', mp3dsJs]]
   .map(([name, body]) => [name, createHash('sha256').update(body).digest('hex').slice(0, 10)]));
-const versioned = (html) => html.replace(/(["'])\/assets\/(store\.css|store\.js|ui\.js)\1/g,
+const versioned = (html) => html.replace(/(["'])\/assets\/(store\.css|store\.js|ui\.js|mercadopago-card\.js|mercadopago-3ds\.js)\1/g,
   (_, q, name) => `${q}/assets/${name}?v=${assetVersion[name]}${q}`);
 
 // Função (não constante): os IDs de pixel podem ser trocados no painel sem reiniciar a loja.
@@ -1015,9 +1018,7 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
   router.get('/assets/oferta.js', (_, r) => asset(r, ofertaJs, 'application/javascript'));
   const stripeFormJs = readFileSync(new URL('./assets/stripe-form.js', import.meta.url), 'utf8');
   router.get('/assets/stripe-form.js', (_, r) => asset(r, stripeFormJs, 'application/javascript'));
-  const mpCardJs = readFileSync(new URL('./assets/mercadopago-card.js', import.meta.url), 'utf8');
   router.get('/assets/mercadopago-card.js', (_, r) => asset(r, mpCardJs, 'application/javascript'));
-  const mp3dsJs = readFileSync(new URL('./assets/mercadopago-3ds.js', import.meta.url), 'utf8');
   router.get('/assets/mercadopago-3ds.js', (_, r) => asset(r, mp3dsJs, 'application/javascript'));
   // Logo oficial (arquivos gerados a partir da arte enviada; nomes fixos, cache longo).
   for (const [file, type] of [['logo-96.webp', 'image/webp'], ['logo-320.webp', 'image/webp'], ['logo-640.jpg', 'image/jpeg'], ['favicon-64.png', 'image/png'], ['correios.webp', 'image/webp']]) {
