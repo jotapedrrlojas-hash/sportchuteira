@@ -93,7 +93,7 @@ function lgpdHtml(ctx) {
   return `<section class="card"><div class="card-head"><h3>${icon('shield', 18)} Pedidos do titular (LGPD)</h3></div><div class="card-body">` +
     (exportar ? '<p class="muted small">Quando o cliente pedir uma cópia dos dados dele, baixe o arquivo e envie só para o e-mail cadastrado.</p>' +
       `<button type="button" class="btn btn--secondary btn--sm" data-exportar>${icon('download', 15)} Exportar dados do cliente</button>` : '') +
-    (anonimizar ? '<p class="muted small mt-2"><b>Anonimizar</b> troca nome, contato e endereço por dados genéricos e apaga os cadastros de ofertas deste cliente. ' +
+    (anonimizar ? '<p class="muted small mt-2"><b>Anonimizar</b> troca nome, contato e endereço por dados genéricos e apaga os cadastros de ofertas e a conta na loja deste cliente. ' +
       'Pedidos e valores continuam para a contabilidade. <b>Não tem volta.</b> Use só quando o cliente pedir a exclusão.</p>' +
       '<div class="row"><input class="input" data-confirma maxlength="12" placeholder="Digite ANONIMIZAR" aria-label="Digite ANONIMIZAR para confirmar" autocomplete="off">' +
       `<button type="button" class="btn btn--danger btn--sm" data-anonimizar disabled>${icon('trash', 15)} Anonimizar</button></div>` : '') +
@@ -107,7 +107,7 @@ function ligarLgpd(d, c, ctx) {
       const url = URL.createObjectURL(new Blob([JSON.stringify(arq, null, 2)], { type: 'application/json' }));
       const a = Object.assign(document.createElement('a'), { href: url, download: `dados-cliente-${new Date().toISOString().slice(0, 10)}.json` });
       document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-      ctx.aviso('Arquivo gerado. A exportação ficou registrada na Auditoria.');
+      ctx.aviso('Arquivo gerado. A exportação ficou registrada na Auditoria.' + ('conta_na_loja' in arq ? '' : ' Faltou o que o cliente salvou em Minha conta: rode a migração 075 e exporte de novo.'));
     } catch (err) { ctx.falha(err); }
   }));
   const conf = d.corpo.querySelector('[data-confirma]'), btn = d.corpo.querySelector('[data-anonimizar]');

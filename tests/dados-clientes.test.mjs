@@ -135,3 +135,69 @@ test('migration 048 is reversible: back to the 035 function (no mask, no export)
   await assert.rejects(como(db, 'superadmin', () => rpc(db, 'exportar', { id: lista[0].id })), /Ação inválida/);
   assert.equal((await db.query("select to_regprocedure('sports.mascarar_email(text)') f")).rows[0].f, null);
 });
+
+// Migração 075: a exportação inclui o que o cliente salvou em Minha conta (074).
+const lerSql = (p) => readFile(new URL('../db/' + p, import.meta.url), 'utf8');
+const abrirConta = async (db, email, rua, n) => {
+  await db.query("INSERT INTO sports.conta_dados (email, nome, telefone, cep, rua, numero, bairro, cidade, uf) VALUES ($1, 'Nome da conta', '11900000000', '11010000', $2, '7', 'Centro', 'Santos', 'SP')", [email, rua]);
+  await db.query("INSERT INTO sports.conta_sessoes (token_hash, email, expira_em) VALUES ($1, $2, now() + interval '30 days')", [String(n).repeat(64), email]);
+  await db.query("INSERT INTO sports.conta_codigos (email, desafio_hash, codigo_hash, expira_em) VALUES ($1, $2, $2, now() + interval '10 minutes')", [email, String(n + 1).repeat(64)]);
+};
+const idDe = async (db, email) => (await db.query('SELECT id FROM sports.customers WHERE email = $1', [email])).rows[0].id;
+
+test('sc_dados_clientes (075): export brings the saved account of that e-mail only, without codes or hashes; same permissions', async (t) => {
+  const db = await setup(t);
+  await pedido(db, { nome: 'Ana Souza', email: ' Ana@Example.test ', quando: '2026-11-01T10:00:00Z', status: 'delivered' });
+  await pedido(db, { nome: 'Bruno Alves', email: 'bruno@example.test', quando: '2026-11-02T10:00:00Z', status: 'delivered' });
+  await pedido(db, { nome: 'Caio', email: 'caio@example.test', quando: '2026-11-03T10:00:00Z' });
+  await abrirConta(db, 'ana@example.test', 'Rua da Ana', 1);
+  await abrirConta(db, 'bruno@example.test', 'Rua do Bruno', 3);
+  const ana = await idDe(db, 'ana@example.test');
+  const arq = await como(db, 'gerente', () => rpc(db, 'exportar', { id: ana }));
+  const { atualizado_em, ...dados } = arq.conta_na_loja.dados_salvos;
+  assert.deepEqual(dados, { nome: 'Nome da conta', telefone: '11900000000', cep: '11010000', rua: 'Rua da Ana', numero: '7', complemento: '', bairro: 'Centro', cidade: 'Santos', uf: 'SP' });
+  assert.ok(atualizado_em);
+  assert.equal(arq.conta_na_loja.acessos.length, 1);
+  assert.deepEqual(Object.keys(arq.conta_na_loja.acessos[0]).sort(), ['entrou_em', 'valido_ate']);
+  const texto = JSON.stringify(arq);
+  assert.doesNotMatch(texto, /[0-9a-f]{64}|hash|token|desafio|Bruno/i);
+  // Sem conta salva, e cliente de pedido manual sem e-mail.
+  const { rows: [semEmail] } = await db.query("INSERT INTO sports.customers (full_name, email, phone) VALUES ('Balcão', '', '11988887777') RETURNING id");
+  for (const id of [await idDe(db, 'caio@example.test'), semEmail.id]) {
+    assert.deepEqual((await como(db, 'superadmin', () => rpc(db, 'exportar', { id }))).conta_na_loja, { dados_salvos: null, acessos: [] });
+  }
+  for (const perfil of ['atendimento', 'marketing']) await assert.rejects(como(db, perfil, () => rpc(db, 'exportar', { id: ana })), /privilege/i);
+  // A função de leitura não pode ser chamada direto pelo painel.
+  await assert.rejects(como(db, 'superadmin', () => db.query("SELECT sports.conta_exportar('ana@example.test')")), /permission/i);
+});
+
+test('sc_dados_clientes (075): anonymize clears the account of that customer and keeps the others', async (t) => {
+  const db = await setup(t);
+  await pedido(db, { nome: 'Ana Souza', email: 'ana@example.test', quando: '2026-11-01T10:00:00Z', status: 'delivered' });
+  await pedido(db, { nome: 'Bruno Alves', email: 'bruno@example.test', quando: '2026-11-02T10:00:00Z', status: 'delivered' });
+  await abrirConta(db, 'ana@example.test', 'Rua da Ana', 1);
+  await abrirConta(db, 'bruno@example.test', 'Rua do Bruno', 3);
+  const id = await idDe(db, 'ana@example.test');
+  await como(db, 'superadmin', () => rpc(db, 'anonimizar', { id, confirmacao: 'ANONIMIZAR' }));
+  for (const tabela of ['conta_dados', 'conta_sessoes', 'conta_codigos']) {
+    assert.deepEqual((await db.query(`SELECT email FROM sports.${tabela}`)).rows, [{ email: 'bruno@example.test' }], tabela);
+  }
+  assert.deepEqual((await como(db, 'superadmin', () => rpc(db, 'exportar', { id }))).conta_na_loja, { dados_salvos: null, acessos: [] });
+});
+
+test('migration 075 works without 074, can run twice and is reversible to 048', async (t) => {
+  const db = await setup(t);
+  await pedido(db, { nome: 'Ana Souza', email: 'ana@example.test', quando: '2026-11-01T10:00:00Z' });
+  const id = await idDe(db, 'ana@example.test');
+  const exportar = () => como(db, 'superadmin', () => rpc(db, 'exportar', { id }));
+  await db.exec(await lerSql('reverter/074_conta_cliente_down.sql'));
+  assert.deepEqual((await exportar()).conta_na_loja, { dados_salvos: null, acessos: [] });
+  await db.exec(await lerSql('reverter/075_exportar_conta_cliente_down.sql'));
+  const antes = await exportar();
+  assert.equal('conta_na_loja' in antes, false);
+  assert.equal(antes.pedidos.length, 1);
+  const lista = await como(db, 'atendimento', () => rpc(db, 'listar', {}));
+  assert.equal(lista[0].email, 'an•••@example.test', 'continua a versão da 048');
+  for (let i = 0; i < 2; i++) await db.exec(await lerSql('migrations/075_exportar_conta_cliente.sql'));
+  assert.ok('conta_na_loja' in await exportar());
+});
