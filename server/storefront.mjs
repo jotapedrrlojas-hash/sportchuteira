@@ -13,7 +13,7 @@ import {
   categoryGuide, categoryLink, categoryStory, route, categorySample, inlineScriptHashes, trustGrid, benefitsBar, topBar, shortcutGuide,
   withSeo, siteJsonLd, productJsonLd, robotsTxt, sitemapXml, staticSitemapPaths,
   brandKey,
-  aplicarCanal,
+  aplicarCanal, aplicarConta,
 } from './store-markup.mjs';
 import { shippingCalcBox } from './frete.mjs';
 import { shippingOptions, site, needsConsent, hasAnalytics, analytics, applyPanelPixels, rastrocode, whatsappLink, publicOrigin, cardPayments, payMethodsText } from './store-config.mjs';
@@ -47,7 +47,8 @@ const versioned = (html) => html.replace(/(["'])\/assets\/(store\.css|store\.js|
 
 // Função (não constante): os IDs de pixel podem ser trocados no painel sem reiniciar a loja.
 const baseScripts = () => [...((needsConsent || hasAnalytics) ? ['/assets/store.js'] : []), '/assets/ui.js'];
-const layout = ({ scripts = [], cart = null, ...options }) => pageLayout({ scripts: [...baseScripts(), ...scripts], ...options, cart, preview: false });
+// medicao: false tira os pixels da página (conta do cliente: endereço e pedidos não vão para terceiros).
+const layout = ({ scripts = [], cart = null, medicao = true, ...options }) => pageLayout({ scripts: [...(medicao ? baseScripts() : ['/assets/ui.js']), ...scripts], ...options, cart, preview: false });
 const layoutBase = layout;
 
 /** Origens externas liberadas na CSP apenas quando configuradas. */
@@ -848,7 +849,7 @@ function compare(items, base, ui, ratings) {
 /** Faixa "você deixou itens no carrinho" (o carrinho fica salvo por 30 dias neste navegador). */
 const cartReminder = (count) => `<div class="cart-reminder"><div class="wrap"><p>${icon('bag', 18)} <span>Você tem <b>${count} ${count === 1 ? 'item' : 'itens'}</b> no carrinho.</span></p><a class="button button--buy" href="/carrinho">Finalizar compra ${icon('arrow')}</a></div></div>`;
 
-export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null, checkout = null, notify = null, conversions = null,
+export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null, checkout = null, notify = null, conversions = null, conta = null,
   installments = createInstallments({ publicKey: process.env.MERCADOPAGO_PUBLIC_KEY?.trim(), max: maxInstallments() }) }) {
   const router = express.Router();
   const repo = catalogRepository(db);
@@ -953,6 +954,8 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
     const inCart = baseUi.cart ? cartItemCount(res.req) : 0;
     if (baseUi.cart) body = body.replace('data-cart-count></b>', `data-cart-count>${inCart || ''}</b>`);
     body = body.replace('<!--lembrete-carrinho-->', inCart > 0 ? cartReminder(inCart) : '');
+    // "Entrar / Minha conta" no lugar de "Meus pedidos" (migração 074); sem ela, nada muda.
+    if (conta && body.includes('data-site-head>')) body = aplicarConta(body, await conta.cabecalho(res.req));
     // Canal do WhatsApp (painel → Página inicial): rodapé, depois do cadastro e pedido pago. Sem link, nada aparece.
     if (body.includes('<!--canal-')) body = aplicarCanal(body, (await homeSettings().catch(() => null))?.whats_channel);
     const hashes = (await inlineScriptHashes(body)).join(' ');
@@ -1059,6 +1062,8 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
   registerStorePages(router, { send, layout: page });
   router.use(createPublicTracking({ db, render: (res, options, status) => send(res, page(options), status) }));
   // Link "Não quero mais receber" dos e-mails de recuperação (migração 059).
+  // Conta do cliente: login opcional por código no e-mail (server/conta-cliente.mjs).
+  if (conta) router.use(conta.rotas({ render: (res, options, status) => send(res, page(options), status), thumb: (row) => imageFor(row, base, { sizes: '120px' }) }));
   router.use(createDescadastro({ db, render: (res, options, status) => send(res, page(options), status) }));
 
   router.get('/robots.txt', (_, r) => r.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(robotsTxt({ origin: publicOrigin, index: Boolean(publicOrigin) })));
@@ -1359,6 +1364,8 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
   });
 
   if (checkout) router.use(checkout({ render: (res, options, status) => send(res, page(options), status), thumb: (row) => imageFor(row, base, { sizes: '120px' }),
+    // Cliente logado: dados de entrega já preenchidos. Sem login, a finalização é a mesma de sempre.
+    comprador: conta?.comprador ?? null,
     // Configuração do checkout (painel → Configurações → Checkout): textos e aparência. Vazio = padrão de hoje.
     cfg: async () => (await homeSettings().catch(() => null))?.checkout ?? {},
     // Prévia do painel: configuração do rascunho por token (2 h), sem publicar.

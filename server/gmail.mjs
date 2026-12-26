@@ -52,19 +52,34 @@ export function cabecalhoMime(valor) {
 }
 const b64linhas = (s) => Buffer.from(s, 'utf8').toString('base64').replace(/.{76}(?=.)/g, '$&\r\n');
 
-/** Mensagem MIME com UM destinatário, texto + HTML e descadastro de um clique (RFC 8058). */
-export function montarMime({ para, assunto, texto, html, linkDescadastro, de = GMAIL_REMETENTE, nome = 'SportsChuteiras' }) {
+/**
+ * Mensagem MIME com UM destinatário, texto + HTML e descadastro de um clique (RFC 8058).
+ * transacional: aviso pedido pela própria pessoa (código de entrada na conta), sem descadastro. Ofertas nunca usam.
+ */
+export function montarMime({ para, assunto, texto, html, linkDescadastro, transacional = false, de = GMAIL_REMETENTE, nome = 'SportsChuteiras' }) {
   // Sem vírgula, espaço, aspas ou <>: um endereço só, sem chance de virar dois destinatários.
   if (!/^[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,180}\.[a-z]{2,24}$/i.test(para ?? '')) throw new ErroGmail('DESTINATARIO_INVALIDO');
-  if (!/^https?:\/\/[^\s<>]+$/.test(linkDescadastro ?? '')) throw new ErroGmail('SEM_DESCADASTRO');
+  if (!transacional && !/^https?:\/\/[^\s<>]+$/.test(linkDescadastro ?? '')) throw new ErroGmail('SEM_DESCADASTRO');
   const limite = 'sc_' + randomBytes(12).toString('hex');
   const parte = (tipo, corpo) => `--${limite}\r\nContent-Type: ${tipo}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64linhas(corpo)}\r\n`;
   return [
     `From: ${cabecalhoMime(nome)} <${de}>`, `To: ${para}`, `Subject: ${cabecalhoMime(assunto)}`,
-    `List-Unsubscribe: <${linkDescadastro}>`, 'List-Unsubscribe-Post: List-Unsubscribe=One-Click',
+    ...(transacional ? ['Auto-Submitted: auto-generated'] : [`List-Unsubscribe: <${linkDescadastro}>`, 'List-Unsubscribe-Post: List-Unsubscribe=One-Click']),
     'MIME-Version: 1.0', `Content-Type: multipart/alternative; boundary="${limite}"`, '',
     parte('text/plain', texto) + parte('text/html', html) + `--${limite}--`, '',
   ].join('\r\n');
+}
+
+/** Só marca a conexão que falhou: não derruba uma reconexão feita no meio do envio. */
+export async function marcarGmailExpirado(db, codigo, cifrado) {
+  if (codigo === 'AUTORIZACAO_EXPIRADA') await db.query("UPDATE sports.gmail_conexao SET situacao = 'expirado' WHERE singleton AND token_cifrado = $1", [cifrado]);
+}
+/** Token de acesso da conta conectada no painel, só para esta requisição (não fica guardado). */
+export async function abrirConexaoGmail(db, gmail) {
+  const { rows: [c] } = await db.query('SELECT token_cifrado, situacao FROM sports.gmail_conexao WHERE singleton');
+  if (!gmail || !c?.token_cifrado || c.situacao !== 'conectado') throw new ErroGmail('AUTORIZACAO_EXPIRADA', { parar: true });
+  try { return { cifrado: c.token_cifrado, acesso: await gmail.acesso(gmail.decifrar(c.token_cifrado)) }; }
+  catch (e) { await marcarGmailExpirado(db, e.codigo, c.token_cifrado); throw e; }
 }
 
 /** redirectUri: precisa ser idêntico ao cadastrado no Google Cloud. fetchImpl: falso nos testes. */

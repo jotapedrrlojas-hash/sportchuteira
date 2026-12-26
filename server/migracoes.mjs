@@ -72,6 +72,7 @@ export const MIGRACOES = [
   ['069_meta_ads', 'Meta Ads Insights', "to_regclass('sports.meta_campanhas_dia') is not null and to_regclass('sports.meta_sync') is not null"],
   ['070_recuperacao_whatsapp', 'Recuperação por WhatsApp', "to_regclass('sports.whatsapp_envios') is not null"],
   ['071_sobre_publicavel', 'Página /sobre: publicar só a /sobre', "exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'sc_home' and p.prosrc like '%''about_page''%')"],
+  ['074_conta_cliente', 'Conta do cliente: entrar por código no e-mail', "to_regclass('sports.conta_dados') is not null"],
 ];
 
 const NOME = /^\d{3}_[a-z0-9_]+$/;

@@ -222,6 +222,18 @@ const navPerks = () => {
     .map(([ic, text]) => `<li>${icon(ic, 15)}${esc(text)}</li>`).join('');
 };
 
+// Entrada da conta do cliente (server/conta-cliente.mjs). Com o login indisponível o cabeçalho fica como sempre: "Meus pedidos".
+const PEDIDOS_TOPO = `<a class="head-link head-track" href="/rastrear-pedido">${icon('user', 22)}<span><small>Minha compra</small>Meus pedidos</span></a>`;
+const MENU_CELULAR = '<nav aria-label="Menu">';
+/** estado: 'entrar' | 'logado' | null (nada muda). */
+export function aplicarConta(html, estado) {
+  if (!estado) return html;
+  const [pequeno, rotulo] = estado === 'logado' ? ['Pedidos e dados', 'Minha conta'] : ['Minha conta', 'Entrar'];
+  return html
+    .replace(PEDIDOS_TOPO, `<a class="head-link head-conta" href="/minha-conta" aria-label="${estado === 'logado' ? 'Minha conta' : 'Entrar na minha conta'}">${icon('user', 22)}<span><small>${pequeno}</small>${rotulo}</span></a>`)
+    .replace(MENU_CELULAR, `<a class="mnav-conta" href="/minha-conta">${icon('user', 22)}<span><b>${estado === 'logado' ? 'Minha conta' : 'Entrar / Minha conta'}</b><small>Pedidos, rastreio e dados de entrega</small></span>${icon('chevron', 18)}</a>` + MENU_CELULAR);
+}
+
 export function siteHeader({ q = '', cart = null, preview = false, active = '', topbar = null, menu = null } = {}) {
   const groups = navItems(menu);
   const current = (key) => active && active === key ? ' aria-current="page"' : '';
@@ -266,7 +278,7 @@ export function siteHeader({ q = '', cart = null, preview = false, active = '', 
         <div class="mnav-top">${brandLockup()}<button class="icon-btn" type="button" data-close-mnav aria-label="Fechar menu">${icon('close', 22)}</button></div>
         <form class="mnav-search" action="/catalogo" method="get" role="search"><label class="visually-hidden" for="busca-m">Buscar produtos</label>
           <input id="busca-m" name="q" type="search" maxlength="100" placeholder="Buscar chuteira, bola, marca…" value="${esc(q)}"><button aria-label="Buscar">${icon('search')}</button></form>
-        <nav aria-label="Menu">${mobile}</nav>
+        ${MENU_CELULAR}${mobile}</nav>
         <div class="mnav-help"><a href="/favoritos" data-fav-link>${icon('heart')} Favoritos <b class="fav-count" data-fav-count></b></a><a href="/rastrear-pedido">${icon('box')} Meus pedidos</a><a href="/contato">${icon('chat')} Atendimento</a><a href="/trocas-e-devolucoes">${icon('swap')} Trocas e devoluções</a></div>
       </div>
     </details>
@@ -278,7 +290,7 @@ export function siteHeader({ q = '', cart = null, preview = false, active = '', 
     </form>
     <div class="head-actions">
       <a class="icon-btn head-search" href="/catalogo#busca-catalogo" aria-label="Buscar produtos">${icon('search', 22)}</a>
-      <a class="head-link head-track" href="/rastrear-pedido">${icon('user', 22)}<span><small>Minha compra</small>Meus pedidos</span></a>
+      ${PEDIDOS_TOPO}
       <a class="head-link head-fav" href="/favoritos" aria-label="Favoritos" data-fav-link>${icon('heart', 22)}<span class="head-label">Favoritos</span><b class="fav-count" data-fav-count></b></a>
       ${cart ? `<a class="bag" href="${esc(cart.href ?? '/carrinho')}" aria-label="Carrinho"${cart.drawer ? ' data-cart-trigger' : ''}>${icon('bag', 22)}<span>Carrinho</span><b class="bag-count" data-cart-count>${cart.count ?? ''}</b></a>` : ''}
     </div>

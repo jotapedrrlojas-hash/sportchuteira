@@ -61,6 +61,17 @@ export function trackingSteps({ createdAt, history, shipment, events }) {
   return steps.map((s, i) => ({ ...s, done: Boolean(s.at) || i < reached })).filter((s) => !s.optional || s.at);
 }
 
+/** Histórico, envio e movimentações registrados de um pedido (quem chama já conferiu de quem ele é). */
+export async function carregarRastreio(db, orderId) {
+  const [{ rows: history }, { rows: [shipment] }, { rows: events }] = await Promise.all([
+    db.query('SELECT status::text, min(created_at) AS at FROM sports.order_history WHERE order_id = $1 GROUP BY status', [orderId]),
+    db.query('SELECT carrier, tracking_code, shipped_at FROM sports.shipments WHERE order_id = $1 AND shipped_at IS NOT NULL', [orderId]),
+    db.query(`SELECT carrier_public_status::text AS status, occurred_at AS at FROM sports.tracking_events
+              WHERE order_id = $1 AND carrier_public_status IS NOT NULL AND occurred_at <= now() ORDER BY occurred_at DESC LIMIT 50`, [orderId]),
+  ]);
+  return { history, shipment, events };
+}
+
 export function createPublicTracking({ db, render, limit = 10 }) {
   const router = express.Router();
   const form = express.urlencoded({ extended: false, limit: '2kb', parameterLimit: 4 });
@@ -89,13 +100,7 @@ export function createPublicTracking({ db, render, limit = 10 }) {
          FROM sports.orders o JOIN sports.order_private_details d ON d.order_id = o.id
          WHERE o.order_number = $1::bigint AND lower(d.buyer_email) = $2`, [pedido, email]);
       if (!o) return page(res, trackingForm({ pedido, email, error: 'Não encontramos um pedido com esse número e e-mail. Confira os dados.' }), 404);
-      const [{ rows: history }, { rows: [shipment] }, { rows: events }] = await Promise.all([
-        db.query('SELECT status::text, min(created_at) AS at FROM sports.order_history WHERE order_id = $1 GROUP BY status', [o.id]),
-        db.query('SELECT carrier, tracking_code, shipped_at FROM sports.shipments WHERE order_id = $1 AND shipped_at IS NOT NULL', [o.id]),
-        db.query(`SELECT carrier_public_status::text AS status, occurred_at AS at FROM sports.tracking_events
-                  WHERE order_id = $1 AND carrier_public_status IS NOT NULL AND occurred_at <= now() ORDER BY occurred_at DESC LIMIT 50`, [o.id]),
-      ]);
-      page(res, result({ o, history, shipment, events }) + '<p><a class="link-button" href="/rastrear-pedido">Consultar outro pedido</a></p>');
+      page(res, resultadoRastreio({ o, ...(await carregarRastreio(db, o.id)) }) + '<p><a class="link-button" href="/rastrear-pedido">Consultar outro pedido</a></p>');
     } catch (error) {
       console.error('rastreio.erro', error?.code ?? 'SEM_CODIGO');
       page(res, trackingForm({ pedido, email, error: 'Não foi possível consultar agora. Tente novamente em instantes.' }), 503);
@@ -104,7 +109,8 @@ export function createPublicTracking({ db, render, limit = 10 }) {
   return router;
 }
 
-function result({ o, history, shipment, events }) {
+/** Etapas, transportadora e código (também usado na conta do cliente). */
+export function resultadoRastreio({ o, history, shipment, events }) {
   const head = `<p class="kicker">Pedido nº ${esc(o.numero)}</p>`;
   if (o.status === 'cancelled' || o.status === 'refunded') {
     return head + `<div class="notice"><strong>${o.status === 'cancelled' ? 'Pedido cancelado' : 'Pedido reembolsado'}</strong><p>Se tiver dúvidas, fale com o atendimento informando o número do pedido.</p></div>`;
