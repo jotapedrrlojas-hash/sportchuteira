@@ -399,7 +399,7 @@ small { font-size: 13px; }
 /* Modais e painel lateral */
 dialog { padding: 0; border: 0; color: var(--text); background: var(--surface); }
 dialog::backdrop { background: rgb(5 7 13 / 55%); backdrop-filter: blur(2px); }
-.modal { border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 48px); overflow: auto; }
+.modal { border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); overflow: auto; }
 .modal--sm { width: min(440px, calc(100vw - 24px)); }
 .modal--lg { width: min(900px, calc(100vw - 24px)); }
 .modal-body { padding: 26px; display: grid; gap: 10px; }
@@ -411,7 +411,8 @@ dialog::backdrop { background: rgb(5 7 13 / 55%); backdrop-filter: blur(2px); }
 @media (max-width: 520px) { .modal-actions--saida { flex-direction: column-reverse; } .modal-actions--saida .btn { width: 100%; min-height: 44px; } }
 .confirm-icon { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--blue-50); color: var(--blue); }
 .confirm-icon.is-danger { background: var(--red-50); color: var(--red); }
-.drawer { margin: 0 0 0 auto; height: 100vh; max-height: 100vh; width: min(560px, 100vw); border-radius: 18px 0 0 18px; box-shadow: var(--shadow-lg); display: flex; flex-direction: column; animation: drawer-in .28s var(--ease); }
+/* dvh: no celular, 100vh passa por baixo da barra do navegador e esconde o fim do painel (botões) */
+.drawer { margin: 0 0 0 auto; height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh; width: min(560px, 100vw); border-radius: 18px 0 0 18px; box-shadow: var(--shadow-lg); display: flex; flex-direction: column; animation: drawer-in .28s var(--ease); }
 .drawer[open] { display: flex; }
 .drawer--lg { width: min(820px, 100vw); }
 .drawer--xl { width: min(1080px, 100vw); }

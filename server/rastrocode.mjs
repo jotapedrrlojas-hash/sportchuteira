@@ -35,6 +35,13 @@ function compactResponse(value) {
   return text.length <= 4000 ? value : { truncated: true };
 }
 
+/** Espera pedida pelo provedor no cabeçalho HTTP padrão Retry-After (segundos ou data), limitada a 6 h. Em ms; 0 = não informada. */
+export function retryAfterMs(value, now = Date.now()) {
+  if (!value) return 0;
+  const ms = /^\d{1,9}$/.test(String(value).trim()) ? Number(value) * 1000 : new Date(value).getTime() - now;
+  return Number.isFinite(ms) && ms > 0 ? Math.min(ms, 6 * 3600000) : 0;
+}
+
 export function createRastrocodeClient({ apiKey, baseUrl = 'https://app.rastrocode.site', fetchImpl = fetch, timeoutMs = 10000 } = {}) {
   if (!apiKey || !keyShape.test(apiKey)) return null;
   const origin = new URL(baseUrl);
@@ -66,10 +73,10 @@ export function createRastrocodeClient({ apiKey, baseUrl = 'https://app.rastroco
     },
     /**
      * Retorna { outcome, status, response }:
-     *  - accepted: HTTP 2xx
+     *  - accepted: HTTP 2xx (menos quando o corpo diz success: false → needs_review)
      *  - retry: 429 ou 503 (o provedor sinaliza que não processou)
      *  - rejected: demais 4xx (dados recusados; reenviar igual não resolve)
-     *  - needs_review: timeout, rede ou outros 5xx — o pedido pode ter sido criado
+     *  - needs_review: timeout, rede, 408, 409 (conflito) ou outros 5xx — o pedido pode ter sido criado
      */
     async createOrder(body) {
       let res;
@@ -86,13 +93,26 @@ export function createRastrocodeClient({ apiKey, baseUrl = 'https://app.rastroco
       }
       let response = null;
       try { response = compactResponse(await res.json()); } catch { response = null; }
+      if (res.ok && response?.success === false) return { outcome: 'needs_review', status: res.status, code: 'SUCCESS_FALSE', response };
       if (res.ok) return { outcome: 'accepted', status: res.status, response };
-      if (res.status === 429 || res.status === 503) return { outcome: 'retry', status: res.status, code: 'HTTP_' + res.status };
+      if (res.status === 429 || res.status === 503) return { outcome: 'retry', status: res.status, code: 'HTTP_' + res.status, retryAfter: retryAfterMs(res.headers?.get?.('retry-after')) };
+      if (res.status === 408 || res.status === 409) return { outcome: 'needs_review', status: res.status, code: 'HTTP_' + res.status, response };
       if (res.status >= 400 && res.status < 500) return { outcome: 'rejected', status: res.status, code: 'HTTP_' + res.status, response };
       return { outcome: 'needs_review', status: res.status, code: 'HTTP_' + res.status };
     },
   };
 }
+
+/** Colunas da tela de rastreio (dados pessoais mínimos: nome e cidade). */
+const CAMPOS_ENVIO = `o.order_number::text AS numero, o.status, o.created_at AS criado, o.total_cents AS centavos,
+               d.buyer_name AS cliente, d.city AS cidade, d.state AS uf, (d.cpf_ciphertext IS NOT NULL) AS tem_cpf,
+               s.tracking_code AS rastreio, s.carrier AS transportadora,
+               COALESCE(x.state, 'nao_enviado') AS envio, x.attempts AS tentativas, x.last_error_code AS erro, x.next_attempt_at AS proxima_em,
+               x.accepted_at AS aceito_em, x.updated_at AS atualizado_em, x.provider_response AS resposta,
+               (SELECT count(*)::int FROM sports.order_items i WHERE i.order_id = o.id) AS itens`;
+
+/** Tempo depois do qual um envio "em andamento" é considerado interrompido (a requisição expira em 10 s). */
+export const ENVIO_PRESO_MS = 2 * 60000;
 
 /** Repositório PostgreSQL (migration 012). Todas as transições são atômicas. */
 export function dispatchRepository(db) {
@@ -122,8 +142,16 @@ export function dispatchRepository(db) {
       const { rows } = await db.query(`
         UPDATE sports.shipping_dispatches SET state = 'sending', attempts = attempts + 1, updated_at = $2
         WHERE order_id = $1 AND state IN ('pending','retry') AND next_attempt_at <= $2
+          -- Confere de novo na hora do envio: o pedido pode ter sido cancelado ou estornado depois de entrar na fila.
+          AND EXISTS (SELECT 1 FROM sports.orders o JOIN sports.payments p ON p.order_id = o.id AND p.status = 'paid'
+                      WHERE o.id = $1 AND o.status IN ('confirmed','preparing','shipped','in_transit'))
         RETURNING attempts`, [orderId, now]);
       return rows[0] ?? null;
+    },
+    /** Envio interrompido no meio (servidor reiniciado): ninguém sabe se chegou, então vai para conferência, nunca para reenvio. */
+    async recuperarPresos(now) {
+      await db.query(`UPDATE sports.shipping_dispatches SET state = 'needs_review', last_error_code = 'INTERROMPIDO', updated_at = $1
+        WHERE state = 'sending' AND updated_at < $2`, [now, new Date(now.getTime() - ENVIO_PRESO_MS)]);
     },
     async release(orderId, { state, code = null, response = null, nextAttemptAt = null, now }) {
       await db.query(`
@@ -206,15 +234,23 @@ export function dispatchRepository(db) {
       const { rows } = await db.query('SELECT id FROM sports.orders WHERE order_number::text = $1', [String(numero)]);
       return rows[0]?.id ?? null;
     },
-    /** Pedidos pagos com a situação do envio à RastroCode (dados pessoais mínimos: nome e cidade). */
+    /** Um pedido, pago ou não, com a situação do envio (cartão da RastroCode no detalhe do pedido). */
+    async one(numero) {
+      const { rows } = await db.query(`
+        SELECT ${CAMPOS_ENVIO}, (d.order_id IS NOT NULL) AS tem_dados,
+               EXISTS (SELECT 1 FROM sports.payments p WHERE p.order_id = o.id AND p.status = 'paid') AS pago,
+               EXISTS (SELECT 1 FROM sports.payments p WHERE p.order_id = o.id AND p.status = 'refunded') AS estornado
+        FROM sports.orders o
+        LEFT JOIN sports.order_private_details d ON d.order_id = o.id
+        LEFT JOIN sports.shipments s ON s.order_id = o.id
+        LEFT JOIN sports.shipping_dispatches x ON x.order_id = o.id
+        WHERE o.order_number::text = $1`, [String(numero)]);
+      return rows[0] ?? null;
+    },
+    /** Pedidos pagos com a situação do envio à RastroCode. */
     async list({ busca = '', situacao = '' } = {}) {
       const { rows } = await db.query(`
-        SELECT o.order_number::text AS numero, o.status, o.created_at AS criado, o.total_cents AS centavos,
-               d.buyer_name AS cliente, d.city AS cidade, d.state AS uf, (d.cpf_ciphertext IS NOT NULL) AS tem_cpf,
-               s.tracking_code AS rastreio, s.carrier AS transportadora,
-               COALESCE(x.state, 'nao_enviado') AS envio, x.attempts AS tentativas, x.last_error_code AS erro,
-               x.accepted_at AS aceito_em, x.updated_at AS atualizado_em, x.provider_response AS resposta,
-               (SELECT count(*)::int FROM sports.order_items i WHERE i.order_id = o.id) AS itens
+        SELECT ${CAMPOS_ENVIO}
         FROM sports.orders o
         JOIN sports.order_private_details d ON d.order_id = o.id
         LEFT JOIN sports.shipments s ON s.order_id = o.id
@@ -335,6 +371,28 @@ export function mapRastrocodeOrder(order, { document } = {}) {
   };
 }
 
+/**
+ * Por que o pedido não pode ir para a RastroCode, ou null se pode. É a mesma regra do envio (enqueue/claim)
+ * em palavras, para o painel explicar em vez de esconder a opção.
+ */
+export function motivoBloqueio(p, now = new Date()) {
+  const b = (codigo, texto) => ({ codigo, texto });
+  if (p.envio === 'accepted') return b('ACEITO', 'Este pedido já foi aceito pela RastroCode.');
+  if (p.envio === 'sending') return b('ENVIANDO', 'Envio em andamento. Aguarde alguns segundos e abra o pedido de novo.');
+  if (p.envio === 'needs_review') return b('CONFERIR', 'Resultado incerto no último envio: confira no painel da RastroCode antes de liberar um novo envio.');
+  if (p.envio === 'rejected') return b('RECUSADO', 'A RastroCode recusou o último envio. Corrija os dados e use "Liberar novo envio".');
+  if (p.status === 'awaiting_payment') return b('SEM_PAGAMENTO', 'O pagamento ainda não foi confirmado. O envio é liberado assim que o pedido estiver pago.');
+  if (p.status === 'cancelled') return b('CANCELADO', 'Pedido cancelado não pode ser enviado.');
+  if (p.status === 'refunded') return b('ESTORNADO', 'Pedido reembolsado não pode ser enviado.');
+  if (p.status === 'delivered') return b('ENTREGUE', 'Pedido já entregue.');
+  if (!p.pago) return p.estornado ? b('ESTORNADO', 'O pagamento deste pedido foi estornado.')
+    : b('SEM_PAGAMENTO', 'O pedido não tem pagamento confirmado registrado. Confira em Vendas → Pagamentos.');
+  if (!['confirmed', 'preparing', 'shipped', 'in_transit'].includes(p.status)) return b('SITUACAO', 'Só pedidos pagos (a preparar, em preparação ou enviados) podem ir para a RastroCode.');
+  if (!p.tem_dados) return b('SEM_ENDERECO', 'O pedido não tem cliente e endereço de entrega gravados. Use "Registrar envio" com o código da transportadora.');
+  if (p.envio === 'retry' && p.proxima_em && new Date(p.proxima_em) > now) return b('AGUARDAR', 'A RastroCode pediu para aguardar antes da próxima tentativa.');
+  return null;
+}
+
 const backoffMinutes = [1, 5, 15, 60, 180];
 
 /**
@@ -361,7 +419,7 @@ export function createDispatcher({ repo, client, mapOrder = pendingContractMappe
     const result = await client.createOrder(body);
     const done = now();
     if (result.outcome === 'retry' && claim.attempts < backoffMinutes.length) {
-      const next = new Date(done.getTime() + backoffMinutes[claim.attempts - 1] * 60000);
+      const next = new Date(done.getTime() + Math.max(backoffMinutes[claim.attempts - 1] * 60000, result.retryAfter ?? 0));
       await repo.release(orderId, { state: 'retry', code: result.code, nextAttemptAt: next, now: done });
     } else {
       const state = result.outcome === 'retry' ? 'needs_review' : result.outcome;

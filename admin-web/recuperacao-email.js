@@ -14,6 +14,8 @@ const SITUACOES = { enviado: ['Enviado', 'success'], falhou: ['Falhou', 'danger'
 const ORIGENS = { rodape: 'Rodapé', home: 'Página inicial', produto: 'Página de produto', catalogo: 'Catálogo', popup: 'Pop-up (WhatsApp)', site: 'Site', formulario: 'Formulário importado',
   instagram: 'Instagram (importado)', tiktok: 'TikTok (importado)', meta: 'Facebook/Meta (importado)', evento: 'Evento (importado)', importado: 'Importado', equipe: 'Registrado pela equipe' };
 const selo = (mapa, k) => badge(...(mapa[k] || [k, 'neutral']));
+// ja_recebeu só aparece na lista enquanto a migração 072 não rodou: depois dela, ninguém fica 30 dias de fora.
+const MIGRACAO_SEM_BLOQUEIO = '072_email_sem_bloqueio_30_dias.sql';
 const MAX_LINHAS = 200;
 
 /**
@@ -73,6 +75,7 @@ export async function recuperacaoEmail(box, ctx) {
 
   box.innerHTML = titulo + avisoConexao() +
     (m.sem_aceite ? `<div class="notice mt-2">${icon('info', 18)}<div><b>${num(m.sem_aceite)} contato(s) sem aceite de e-mail.</b> Lista importada (CSV do TikTok, planilha) e pop-up do WhatsApp não provam que a pessoa aceitou receber e-mail. O aceite é gravado sozinho quando ela envia o formulário “Receba ofertas” da loja com o e-mail.${d.aceite.pode ? ' Se elas já aceitaram por outro caminho, registre como foi.<div class="row"><button type="button" class="btn btn--secondary btn--sm" data-ir-aceite>Registrar aceite</button></div>' : ''}</div></div>` : '') +
+    (m.ja_recebeu ? `<div class="notice mt-2">${icon('info', 18)}<div><b>${num(m.ja_recebeu)} contato(s) de fora por terem recebido há menos de 30 dias.</b> Para poder mandar campanhas diferentes sem essa espera, rode a migração <span class="mono recup-quebra">${MIGRACAO_SEM_BLOQUEIO}</span> no SQL Editor do Supabase.</div></div>` : '') +
     '<section class="kpis mt-2">' + kpi('Podem receber', d.elegiveis, `de ${num(d.total)} contato(s) com e-mail`, d.elegiveis ? 'green' : '') + kpi('Sem aceite', m.sem_aceite || 0, 'não recebem', m.sem_aceite ? 'amber' : '') +
       kpi('Já compraram', m.ja_comprou || 0, 'mesmo e-mail ou celular') + kpi('Descadastrados', m.descadastrado || 0, 'pediram para sair') +
       kpi('Envios em 24 horas', d.limite.usados, `limite de ${num(d.limite.dia)}, com os testes`) + '</section>' +
@@ -118,8 +121,10 @@ export async function recuperacaoEmail(box, ctx) {
   previa();
 
   /* Lista */
-  const filtros = [['podem', 'Podem receber', d.elegiveis], ...Object.keys(MOTIVOS).filter((k) => m[k]).map((k) => [k, MOTIVOS[k][0], m[k]]), ['todos', 'Todos', d.total]];
-  const filtrados = () => d.contatos.filter((c) => (filtro === 'todos' || (filtro === 'podem' ? !c.motivos.length : c.motivos.includes(filtro)))
+  const novo = (c) => !c.motivos.length && !c.ultimo_envio;
+  const novos = d.contatos.filter(novo).length;
+  const filtros = [['podem', 'Podem receber', d.elegiveis], ...(d.contatos.some((c) => c.ultimo_envio) ? [['novos', 'Ainda não receberam', novos]] : []), ...Object.keys(MOTIVOS).filter((k) => m[k]).map((k) => [k, MOTIVOS[k][0], m[k]]), ['todos', 'Todos', d.total]];
+  const filtrados = () => d.contatos.filter((c) => (filtro === 'todos' || (filtro === 'podem' ? !c.motivos.length : filtro === 'novos' ? novo(c) : c.motivos.includes(filtro)))
     && (filtro !== 'sem_aceite' || !origemFiltro || c.origem === origemFiltro)
     && (!busca || `${c.nome || ''} ${c.email}`.toLocaleLowerCase('pt-BR').includes(busca)));
   const resumo = () => {
@@ -161,7 +166,7 @@ export async function recuperacaoEmail(box, ctx) {
       `<td class="cell-first"><b>${esc(c.nome || 'Sem nome')}</b><br><small class="muted recup-quebra">${esc(c.email)}</small></td>` +
       `<td>${c.aceite_em ? `${esc(dataHora(c.aceite_em))}<br><small class="muted">${esc(ORIGENS[c.aceite_origem] || c.aceite_origem)}${c.aceite_pagina ? ' · <span class="mono recup-quebra">' + esc(c.aceite_pagina.slice(0, 40)) + '</span>' : ''}</small><details class="recup-prova"><summary>${c.aceite_origem === d.aceite.origem ? 'Como aceitou' : 'Texto aceito'}</summary>${esc(c.aceite_texto)}</details>${c.aceite_origem === d.aceite.origem && d.aceite.pode ? `<button type="button" class="btn btn--ghost btn--sm" data-remover-aceite="${esc(c.email)}">Remover aceite</button>` : ''}`
         : `<small class="muted">Não registrado · ${esc(ORIGENS[c.origem] || c.origem || '')}</small>`}</td>` +
-      `<td><div class="recup-selos">${c.motivos.length ? c.motivos.map((k) => selo(MOTIVOS, k)).join(' ') : badge('Pode receber', 'success')}</div></td></tr>`).join('')}</tbody></table></div>` +
+      `<td><div class="recup-selos">${c.motivos.length ? c.motivos.map((k) => selo(MOTIVOS, k)).join(' ') : badge('Pode receber', 'success')}</div>${c.ultimo_envio ? `<small class="muted">Último envio: ${esc(dataHora(c.ultimo_envio))}</small>` : ''}</td></tr>`).join('')}</tbody></table></div>` +
       (todos.length > lista.length ? `<p class="field-help recup-mais">Mostrando ${num(lista.length)} de ${num(todos.length)}. Use a busca para achar os demais.</p>` : '')
       : `<div class="card-body">${empty({ icone: 'users', titulo: busca || filtro !== 'podem' ? 'Nenhum contato com esse filtro' : 'Ninguém pode receber ainda', texto: filtro === 'podem' && !busca ? 'Entram aqui os contatos que enviarem o formulário “Receba ofertas” da loja com o e-mail a partir de agora.' : '' })}</div>`;
     const todosMarcados = $('[data-todos]');
@@ -236,15 +241,16 @@ export async function recuperacaoEmail(box, ctx) {
   $('[data-enviar]').onclick = async () => {
     const fila = podem.filter((e) => marcados.has(e) && contatos.has(e));
     if (!fila.length || enviando) return;
-    if (!(await confirmar({ titulo: `Enviar para ${num(fila.length)} pessoa(s)?`, texto: `Assunto: “${form.assunto.value.trim()}”. Os e-mails saem de ${d.remetente} e não dá para cancelar depois de enviados.`, ok: 'Enviar agora' }))) return;
+    const repetidos = fila.filter((e) => contatos.get(e).ultimo_envio).length;
+    if (!(await confirmar({ titulo: `Enviar para ${num(fila.length)} pessoa(s)?`, texto: `Assunto: “${form.assunto.value.trim()}”. ${repetidos ? `${num(repetidos)} já recebeu(ram) outro envio daqui. ` : ''}Os e-mails saem de ${d.remetente} e não dá para cancelar depois de enviados.`, ok: 'Enviar agora' }))) return;
     const total = fila.length;
-    const conta = { enviado: 0, falhou: 0, incerto: 0, pulado: 0 };
+    const conta = { enviado: 0, falhou: 0, incerto: 0, repetido: 0, pulado: 0 };
     const progresso = $('[data-progresso]');
     const mostrar = (fim = '') => {
       const feitos = Object.values(conta).reduce((a, b) => a + b, 0);
       progresso.hidden = false;
       progresso.innerHTML = `<b>${num(feitos)} de ${num(total)}</b> · ${num(conta.enviado)} enviado(s)` + (conta.falhou ? ` · ${num(conta.falhou)} com falha` : '') + (conta.incerto ? ` · ${num(conta.incerto)} para conferir no Gmail` : '') +
-        (conta.pulado ? ` · ${num(conta.pulado)} não podia(m) mais receber` : '') + (fim ? `<br>${esc(fim)}` : '<br><small class="muted">Não feche esta tela.</small>');
+        (conta.repetido ? ` · ${num(conta.repetido)} já tinha(m) recebido` : '') + (conta.pulado ? ` · ${num(conta.pulado)} não podia(m) mais receber` : '') + (fim ? `<br>${esc(fim)}` : '<br><small class="muted">Não feche esta tela.</small>');
     };
     enviando = true; parar = false;
     resumo(); mostrar();
@@ -255,14 +261,14 @@ export async function recuperacaoEmail(box, ctx) {
       const { campanha } = await chamar(ctx, 'criar', texto());
       while (fila.length && !parar) {
         const r = await chamar(ctx, 'enviar', { campanha, emails: fila.splice(0, d.lote) });
-        for (const x of r.resultados) conta[x.situacao] += 1;
+        for (const x of r.resultados) conta[x.motivo === 'ja_recebeu' ? 'repetido' : x.situacao] += 1;
         fila.unshift(...r.restantes);
         if (r.parar) { fim = r.parar; break; }
         mostrar();
       }
-      if (parar) fim = 'Envio parado. Quem falta pode receber depois.';
+      if (parar) fim = 'Envio parado. Para continuar, envie a mesma mensagem em até 24 horas: quem já recebeu é pulado.';
     } catch (e) {
-      fim = `${e.message} Parte pode ter sido enviada: confira o histórico. Ninguém recebe duas vezes.`;
+      fim = `${e.message} Parte pode ter sido enviada: confira o histórico. Se repetir a mesma mensagem em até 24 horas, quem já recebeu é pulado.`;
     }
     enviando = false;
     if (!ctx.ativo()) return;

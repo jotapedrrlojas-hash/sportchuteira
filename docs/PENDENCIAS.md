@@ -40,6 +40,7 @@ Todas são aditivas (só criam funções/tabelas). Mesmo assim, confira que o ba
 - [ ] Textos e ícone das notificações e IA nos resumos (19/12/2026): rodar `065_textos_notificacoes.sql` depois da 064 (só cria `sports.push_config`; reversão em `db/reverter/065_textos_notificacoes_down.sql`). Para a IA: `ANTHROPIC_API_KEY` na Vercel e ligar em Notificações → Resumos com IA. Sem isso, textos e resumos padrão.
 - [ ] Fase 13: incluir na Política de Privacidade que, com a opção marcada, nome, contato e itens do carrinho ficam guardados por até 30 dias para lembrete (texto jurídico é decisão da loja).
 - [ ] Recuperação por e-mail (18/12/2026): rodar `059_recuperacao_email.sql` (reversão em `db/reverter/059_recuperacao_email_down.sql`), criar o cliente OAuth no Google Cloud e cadastrar `GMAIL_OAUTH_CLIENT_ID` e `GMAIL_OAUTH_CLIENT_SECRET` na Vercel. Passo a passo em `docs/RECUPERACAO-EMAIL.md`. O envio para clientes só liga com `EMAIL_RECUPERACAO_ENVIO=ligado`.
+- [ ] Recuperação por e-mail sem o bloqueio de 30 dias (26/12/2026): rodar `072_email_sem_bloqueio_30_dias.sql` (reversão em `db/reverter/072_email_sem_bloqueio_30_dias_down.sql`).
 - [ ] Conta do cliente (26/12/2026): rodar `074_conta_cliente.sql` (reversão em `db/reverter/074_conta_cliente_down.sql`) com o Gmail conectado. Detalhes em `docs/CONTA-CLIENTE.md`.
 - [ ] Fase 13 (opcional): modelo de WhatsApp aprovado pela Meta para lembrete automático de carrinho.
   - O lucro do Dashboard e dos Relatórios usa os custos e taxas de Tráfego pago → Custos e alertas: sem eles, o lucro aparece maior.
@@ -78,7 +79,15 @@ Todas são aditivas (só criam funções/tabelas). Mesmo assim, confira que o ba
 
 ## 5. Entrega e rastreio
 - [ ] Para cada pedido pago: painel → Pedidos → "Iniciar preparação" → "Registrar envio" (transportadora + código). O cliente vê em `/rastrear-pedido`.
-- [ ] Rastrocode: só se quiser envio automático — revogar a chave antiga, gerar nova e obter a documentação do formato do pedido. O widget de rastreio deles **não** deve voltar (gera movimentações fictícias; ver `docs/AUDITORIA.md`).
+- [ ] RastroCode: pedir ao suporte deles a documentação que falta (o site responde 403 sem login). A loja usa hoje `POST /api/v1/orders` e `GET /api/v1/balance`. Perguntar:
+  1. Existe consulta de um pedido (por `transaction_id` ou `tracking_code`)? Endereço, campos e lista de `status` possíveis.
+  2. Existe consulta de eventos de rastreio (data, local, descrição)? São eventos **reais** da transportadora? O widget antigo gerava movimentações fictícias e **não** deve voltar (ver `docs/AUDITORIA.md`).
+  3. Existe webhook? Eventos, formato, como validar a assinatura, política de reenvio e IPs.
+  4. Repetir o mesmo `transaction_id` cria outro pedido ou devolve o existente? Qual código HTTP?
+  5. Formato dos erros, limite de requisições e se enviam `Retry-After`.
+  6. Com `awaiting_credit: true`, como obter o código depois de colocar crédito?
+  7. Dá para cancelar um envio pela API? Existe ambiente de testes?
+  8. Formato da resposta de saldo e custo por envio.
 
 ## 6. Domínios e e-mail
 - [ ] Registros SPF e DMARC (TXT) do domínio, antes de enviar e-mails.

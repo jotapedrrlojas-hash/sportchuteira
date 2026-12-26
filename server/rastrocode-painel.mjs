@@ -8,6 +8,7 @@
  *
  *   GET  /api/painel/rastrocode/estado                 → configuração, migração e saldo (opcional)
  *   GET  /api/painel/rastrocode/pedidos?busca=&envio=  → pedidos pagos + situação do envio
+ *   GET  /api/painel/rastrocode/pedidos/:numero          → um pedido (pago ou não) + motivo quando não pode ser enviado
  *   POST /api/painel/rastrocode/pedidos/:numero/enviar   { documento }  → cria o pedido na RastroCode
  *   POST /api/painel/rastrocode/pedidos/:numero/liberar  { conferido }  → devolve à fila um envio recusado/incerto
  *   POST /api/painel/rastrocode/pedidos/:numero/registrar-codigo     → grava no pedido o código de um envio já aceito
@@ -19,7 +20,7 @@
  */
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
-import { dispatchRepository, createDispatcher, mapRastrocodeOrder, trackingFromResponse } from './rastrocode.mjs';
+import { dispatchRepository, createDispatcher, mapRastrocodeOrder, trackingFromResponse, motivoBloqueio } from './rastrocode.mjs';
 import { decryptCpf, chaveValida } from './cpf-cripto.mjs';
 
 /** Perfis que podem enviar pedidos à RastroCode (consome créditos da conta). */
@@ -79,9 +80,22 @@ export function createRastrocodePainel({ db, client, verifyToken, allowedOrigins
   router.get(base + '/pedidos', async (req, res, next) => {
     try {
       if (!(await migracaoOk())) return semMigracao(res);
+      await repo.recuperarPresos(now());
       const busca = typeof req.query.busca === 'string' ? req.query.busca.trim().replace(/^#/, '').slice(0, 80) : '';
       const envio = ENVIOS.includes(req.query.envio) ? req.query.envio : '';
       res.json(await repo.list({ busca, situacao: envio }));
+    } catch (e) { next(e); }
+  });
+
+  router.get(base + '/pedidos/:numero', async (req, res, next) => {
+    try {
+      const estado = { configurado: Boolean(client), migracao: await migracaoOk() };
+      if (!estado.migracao) return res.json({ ...estado, pedido: null });
+      await repo.recuperarPresos(now());
+      const numero = String(req.params.numero);
+      const p = /^\d{1,12}$/.test(numero) ? await repo.one(numero) : null;
+      if (!p) return erro(res, 404, 'Pedido não encontrado.');
+      res.json({ ...estado, pedido: { ...p, bloqueio: motivoBloqueio(p, now()) } });
     } catch (e) { next(e); }
   });
 
@@ -104,14 +118,11 @@ export function createRastrocodePainel({ db, client, verifyToken, allowedOrigins
         const { rows: [d] } = await db.query('SELECT cpf_ciphertext FROM sports.order_private_details WHERE order_id = $1', [p.id]);
         if (d?.cpf_ciphertext) { try { documento = decryptCpf(d.cpf_ciphertext, cpfKey); } catch { /* chave trocada: pede o documento */ } }
       }
-      const atual = await repo.status(p.id);
-      if (atual && !['pending', 'retry'].includes(atual.state)) {
-        const msg = { accepted: 'Este pedido já foi aceito pela RastroCode.', sending: 'Envio em andamento. Aguarde alguns segundos.',
-          needs_review: 'Resultado incerto no último envio: confira no painel da RastroCode antes de liberar um novo envio.',
-          rejected: 'A RastroCode recusou o último envio. Corrija os dados e use "Liberar novo envio".' }[atual.state];
-        return erro(res, 409, msg ?? 'Envio indisponível nesta situação.', { envio: atual.state });
-      }
-      if (!atual && !(await repo.enqueue(p.id))) return erro(res, 409, 'Só pedidos pagos (a preparar, em preparação ou enviados) podem ir para a RastroCode.');
+      await repo.recuperarPresos(now());
+      const atual = await repo.one(p.numero);
+      const bloqueio = motivoBloqueio(atual, now());
+      if (bloqueio) return erro(res, 409, bloqueio.texto, { codigo: bloqueio.codigo, envio: atual.envio === 'nao_enviado' ? undefined : atual.envio });
+      if (atual.envio === 'nao_enviado' && !(await repo.enqueue(p.id))) return erro(res, 409, 'Só pedidos pagos (a preparar, em preparação ou enviados) podem ir para a RastroCode.');
       const r = await dispatch(documento)(p.id);
       if (r.state === 'invalid') return erro(res, 422, 'Corrija os dados antes de enviar.', { problemas: r.problemas });
       if (r.skipped) return erro(res, 409, r.state === 'retry' ? 'A RastroCode pediu para aguardar. Tente de novo em alguns minutos.' : 'Envio indisponível nesta situação.', { envio: r.state });

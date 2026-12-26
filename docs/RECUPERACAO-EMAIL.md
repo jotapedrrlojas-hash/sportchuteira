@@ -12,7 +12,8 @@ Envio manual, um a um, pela conta **sportschuteirasofc@gmail.com**, só para que
 | Lead antigo, de antes da 059 | Não |
 | Já comprou (mesmo e-mail ou celular, inclusive Pix avulso) ou está como "Virou cliente" | Não |
 | Descadastrou (vale para sempre, mesmo que se cadastre de novo) | Não |
-| Recebeu um e-mail daqui há menos de 30 dias | Não |
+| Já recebeu esta mesma campanha | Não |
+| Recebeu outra campanha, mesmo há poucos dias | Sim, depois da migração 072 (antes dela, só após 30 dias) |
 
 **Por que os leads antigos ficam de fora.** O banco guardava só `leads.consentimento_em` (uma data). A importação também
 preenche esse campo, com a data da importação, e o pop-up o preenche com uma autorização que é só de WhatsApp. O texto
@@ -25,13 +26,22 @@ caminho é convidar a pessoa a se cadastrar de novo no formulário.
 **Aceite registrado pela equipe.** Quando a pessoa aceitou por outro caminho, o dono, o administrador ou o gerente registra em
 Recuperação por e-mail → filtro **Sem aceite registrado** → marcar os contatos → **Registrar aceite**, dizendo onde e como foi. Fica
 gravado com origem `equipe` (separado do que a pessoa marcou no site) e na auditoria. É uma declaração da loja: guarde a prova.
-Compra, descadastro e os 30 dias continuam valendo. Dá para desfazer em **Remover aceite**.
+Compra e descadastro continuam valendo. Dá para desfazer em **Remover aceite**.
 
 ## Passo a passo
 
 ### 1. Banco
 Rodar `db/migrations/059_recuperacao_email.sql` no SQL Editor do Supabase. Reversão: `db/reverter/059_recuperacao_email_down.sql`
 (apaga aceites e descadastros: exporte antes).
+
+Depois, rodar `db/migrations/072_email_sem_bloqueio_30_dias.sql`: a mesma pessoa pode receber campanhas diferentes sem esperar
+30 dias. Reversão: `db/reverter/072_email_sem_bloqueio_30_dias_down.sql` (não apaga nada; o bloqueio volta). Se a 059 for rodada
+de novo, rode a 072 outra vez.
+
+**O que conta como a mesma campanha.** Cada clique em **Enviar** cria uma campanha, e nela ninguém recebe duas vezes. Enviar de
+novo o mesmo assunto e a mesma mensagem em até 24 horas é tratado como retomada (envio parado, falha, duas abas abertas): quem já
+recebeu é pulado. Para falar de novo com a mesma pessoa no mesmo dia, mude o texto. Na lista, **Ainda não receberam** e **Último
+envio** ajudam a escolher quem falta quando o envio continua no dia seguinte.
 
 ### 2. Google Cloud (entrar com sportschuteirasofc@gmail.com)
 1. Abrir <https://console.cloud.google.com> e criar um projeto (ex.: "SportsChuteiras E-mail").
@@ -67,7 +77,8 @@ Depois, publicar a loja de novo (Redeploy).
   cada 24 horas**, contando os testes, porque a mesma conta é usada no atendimento.
 - **Enviado**: o Gmail aceitou. Endereço que não existe gera um aviso na caixa do Gmail (a loja não lê a caixa).
 - **Falhou**: não saiu; pode ser refeito.
-- **Conferir no Gmail**: o Gmail não respondeu ou deu erro interno. Pode ter saído, então a loja não envia de novo.
+- **Conferir no Gmail**: o Gmail não respondeu ou deu erro interno. Pode ter saído, então a mesma campanha não é enviada de novo
+  para a pessoa. Outra campanha pode.
 - A autorização cai se a senha da conta mudar, se o acesso for removido ou se ficar 6 meses sem uso. O painel pede para conectar de novo.
 
 ## Segurança
