@@ -1408,6 +1408,16 @@ td small.recup-quebra { display: inline-block; }
 /* Prévia no estilo WhatsApp (recuperação por WhatsApp) */
 .wa-previa { background: #e5ddd5; background-image: linear-gradient(rgba(229, 221, 213, 0.9), rgba(229, 221, 213, 0.9)); border-radius: var(--radius); padding: 18px 14px; min-height: 120px; display: flex; }
 .wa-bolha { background: #fff; border-radius: 10px 10px 10px 2px; padding: 8px 10px 6px; max-width: 340px; box-shadow: 0 1px 1px rgba(0, 0, 0, 0.12); font-size: 14.5px; line-height: 1.4; color: #111b21; overflow-wrap: anywhere; position: relative; }
+.wa-video { margin: -4px -6px 8px; min-height: 120px; border-radius: 8px; background: #e9edef; display: grid; place-items: center; overflow: hidden; }
+.wa-video .muted { color: #667781; font-size: 13px; padding: 12px; text-align: center; }
+.wa-video video { display: block; width: 100%; max-height: 360px; background: #000; }
+.recup-vars { display: grid; gap: 16px; }
+.recup-vars:empty { display: none; }
+.recup-arquivo { position: relative; }
+.recup-arquivo input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.recup-arquivo:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+.recup-arquivo.is-disabled { opacity: .6; pointer-events: none; }
+.recup-diag { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
 .wa-cab { font-weight: 700; margin-bottom: 4px; }
 .wa-corpo { white-space: normal; }
 .wa-rodape { color: #667781; font-size: 12.5px; margin-top: 6px; }

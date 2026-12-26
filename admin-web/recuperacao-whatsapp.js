@@ -19,10 +19,18 @@ const STATUS = { novo: 'Novo', contatado: 'Contatado' };
 const selo = (mapa, k) => badge(...(mapa[k] || [k, 'neutral']));
 const MAX_LINHAS = 200;
 const brl = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const MAX_VIDEO = 16 * 1024 * 1024;
+const mb = (n) => (n / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' MB';
+/** Erro da Meta já limpo pelo servidor (só o superadmin recebe). */
+const erroMeta = (e) => (e ? `<br><small class="mono recup-quebra">HTTP ${esc(e.http ?? '—')} · código ${esc(e.codigo ?? '—')} · subcódigo ${esc(e.subcodigo ?? '—')}${e.mensagem ? '<br>' + esc(e.mensagem) : ''}</small>` : '');
+const CONSULTAS = { numero: 'ID do número', waba: 'Conta WhatsApp Business (WABA)', modelos: 'Modelos da conta' };
 const foneBonito = (t) => String(t || '').replace(/^55(\d{2})(\d{4,5})(\d{4})$/, '+55 ($1) $2-$3');
 
-// Substitui {{1}}.. pelos valores e {nome} por um exemplo, para a prévia.
-const resolver = (texto, vars, nome) => String(texto || '').replace(/\{\{(\d{1,2})\}\}/g, (_, n) => (vars[Number(n) - 1] || `{{${n}}}`)).replaceAll('{nome}', nome || 'Ana');
+// Substitui {{1}}.. pelos valores e {nome} por um exemplo, para a prévia. Sem nome, a variável só com {nome} vira "cliente", como no envio.
+const resolver = (texto, vars, nome) => String(texto || '').replace(/\{\{(\d{1,2})\}\}/g, (_, n) => {
+  const v = vars[Number(n) - 1];
+  return !v ? `{{${n}}}` : nome ? v.replaceAll('{nome}', nome) : v.replace(/,?[ \t]*\{nome\}/g, '').trim() || 'cliente';
+});
 
 export async function recuperacaoWhatsapp(box, ctx) {
   const titulo = cabecalho('Recuperação por WhatsApp', 'Chame de volta, pela API oficial do WhatsApp, quem deixou o número no formulário “Receba ofertas” e ainda não comprou. Só modelos aprovados pela Meta; cada número pode pedir para sair.');
@@ -34,6 +42,10 @@ export async function recuperacaoWhatsapp(box, ctx) {
   }
   if (!ctx.ativo()) return;
 
+  // Vídeos do cabeçalho: prévia guardada só nesta tela (id → endereço local do navegador).
+  let videos = d.videos || [], videoSel = videos[0]?.id || '';
+  const previasVideo = new Map();
+  let testeAtual = null;
   const contatos = new Map(d.contatos.map((c) => [c.telefone, c]));
   const marcados = new Set();
   let modeloNome = d.modelos[0]?.name || '', idiomaSel = d.modelos[0]?.language || 'pt_BR';
@@ -47,12 +59,17 @@ export async function recuperacaoWhatsapp(box, ctx) {
   const avisoModelos = () => {
     if (!d.webhook) return `<div class="notice notice--warning">${icon('alert', 18)}<div><b>WhatsApp não configurado.</b> Cadastre na Vercel <span class="mono">WHATSAPP_CLOUD_TOKEN</span> e <span class="mono">WHATSAPP_PHONE_NUMBER_ID</span> (e <span class="mono">WHATSAPP_BUSINESS_ACCOUNT_ID</span> para listar os modelos) e publique a loja de novo.</div></div>`;
     if (d.modelos_erro === 'sem_waba') return `<div class="notice notice--warning">${icon('alert', 18)}<div>Cadastre <span class="mono">WHATSAPP_BUSINESS_ACCOUNT_ID</span> na Vercel para listar os modelos aprovados.</div></div>`;
-    if (d.modelos_erro) return `<div class="notice notice--warning">${icon('alert', 18)}<div>Não foi possível buscar os modelos na Meta agora. Tente recarregar em instantes.</div></div>`;
+    if (d.modelos_erro === 'waba_invalido') return `<div class="notice notice--warning">${icon('alert', 18)}<div><span class="mono">WHATSAPP_BUSINESS_ACCOUNT_ID</span> na Vercel deve ter só os números do ID da conta WhatsApp Business.</div></div>`;
+    if (d.modelos_erro) return `<div class="notice notice--warning">${icon('alert', 18)}<div>A Meta não devolveu os modelos (<span class="mono">${esc(d.modelos_erro)}</span>).${d.meta ? erroMeta(d.meta.erro) : ' Peça ao dono da loja para abrir esta tela e ver o diagnóstico.'}</div></div>`;
     if (!d.modelos.length) return `<div class="notice">${icon('info', 18)}<div>Nenhum modelo de <b>marketing</b> aprovado em pt-BR foi encontrado. Crie e aprove um modelo no Gerenciador do WhatsApp (variáveis <span class="mono">{{1}}</span>, <span class="mono">{{2}}</span>… e botão para o catálogo) e ele aparece aqui.</div></div>`;
     return '';
   };
 
-  box.innerHTML = titulo + avisoModelos() +
+  // Diagnóstico da Meta: só o superadmin recebe d.meta. O token nunca vem para o painel.
+  const blocoDiagnostico = () => (d.meta ? `<section class="card mt-2"><div class="card-head"><div><h2>Conexão com a Meta</h2><p>O que esta loja está usando agora. Compare com o que funciona fora dela.</p></div><button type="button" class="btn btn--secondary" data-diagnostico>Testar conexão</button></div><div class="card-body">` +
+    `<p class="recup-quebra">Versão <b class="mono">${esc(d.meta.versao)}</b> · WABA <b class="mono">${esc(d.meta.waba || 'não cadastrada')}</b> · ID do número <b class="mono">${esc(d.meta.numero_id)}</b></p><div data-diagnostico-saida role="status"></div></div></section>` : '');
+
+  box.innerHTML = titulo + avisoModelos() + (d.falta_migracao ? `<div class="notice notice--warning mt-2">${icon('alert', 18)}<div>${esc(d.falta_migracao)}</div></div>` : '') + blocoDiagnostico() +
     '<section class="kpis mt-2">' +
       kpi('Podem receber', d.elegiveis, `de ${num(d.total)} com WhatsApp`, d.elegiveis ? 'green' : '') +
       kpi('Já compraram', m.ja_comprou || 0, 'mesmo número') +
@@ -60,8 +77,9 @@ export async function recuperacaoWhatsapp(box, ctx) {
       kpi('Mensagens em 24 h', d.config.usados, `limite de ${num(d.config.limite_dia)}`) + '</section>' +
     '<div class="oferta-aba mt-3"><section class="card"><div class="card-head"><div><h2>Mensagem</h2><p>Escolha um modelo aprovado e preencha as variáveis. Use <span class="mono">{nome}</span> para o primeiro nome.</p></div></div><form class="card-body form" data-form>' +
       campo('Modelo aprovado', `<select class="select" name="modelo" ${d.modelos.length ? '' : 'disabled'}>${d.modelos.length ? d.modelos.map((mo) => `<option value="${esc(mo.name + '|' + mo.language)}" ${mo.name === modeloNome && mo.language === idiomaSel ? 'selected' : ''}>${esc(mo.name)} · ${esc(mo.language)}</option>`).join('') : '<option>Nenhum modelo aprovado</option>'}</select>`) +
-      '<div data-vars></div>' +
+      '<div class="recup-vars" data-vars></div>' +
       `<div class="toolbar"><label class="search">${icon('chat', 18)}<input type="tel" data-tel-teste maxlength="20" placeholder="Seu celular com DDD" aria-label="Celular para teste"></label><button type="button" class="btn btn--secondary" data-teste ${d.webhook ? '' : 'disabled'}>Enviar teste para mim</button></div>` +
+      '<div data-aprovacao role="status"></div>' +
       '</form></section>' +
       '<section class="card"><div class="card-head"><div><h2>Prévia</h2><p>Como chega no WhatsApp.</p></div><label class="check"><input type="checkbox" data-sem-nome> Sem nome</label></div><div class="card-body"><div class="wa-previa"><div class="wa-bolha" data-previa aria-live="polite"></div></div></div></section></div>' +
     `<section class="card mt-3"><div class="card-head"><div><h2>Destinatários</h2><p data-selecao></p></div><div class="page-actions"><button type="button" class="btn btn--secondary" data-agendar disabled>Agendar…</button><button type="button" class="btn btn--primary" data-enviar disabled>Enviar</button></div></div>` +
@@ -88,20 +106,66 @@ export async function recuperacaoWhatsapp(box, ctx) {
     const alvo = $('[data-vars]');
     if (!mo) { alvo.innerHTML = ''; return; }
     let html = '';
+    if (mo.cabecalho_midia === 'VIDEO') html += campo('Vídeo do cabeçalho', `<select class="select" name="video" ${videos.length ? '' : 'disabled'}>${videos.length ? videos.map((v) => `<option value="${esc(v.id)}" ${v.id === videoSel ? 'selected' : ''}>${esc(v.nome)}${v.tamanho ? ' · ' + mb(v.tamanho) : ''}${v.expira_em ? ' · vale até ' + esc(dataHora(v.expira_em).split(',')[0]) : ''}</option>`).join('') : '<option value="">Nenhum vídeo enviado</option>'}</select>`, 'MP4 em H.264 com áudio AAC, até 16 MB. A Meta guarda por 30 dias.') +
+      `<div class="row"><label class="btn btn--secondary recup-arquivo">${icon('upload', 16)} <span data-video-rotulo>Enviar vídeo</span><input type="file" accept="video/mp4,.mp4" data-video-arquivo></label><button type="button" class="btn btn--ghost" data-video-id>Usar ID da Meta</button></div>`;
+    else if (mo.cabecalho_midia) html += `<div class="notice notice--warning">${icon('alert', 18)}<div>Modelos com cabeçalho de ${esc({ IMAGE: 'imagem', DOCUMENT: 'documento', LOCATION: 'localização' }[mo.cabecalho_midia] || mo.cabecalho_midia)} ainda não são aceitos aqui. Escolha outro.</div></div>`;
     if (mo.cabecalho_vars) html += campo('Cabeçalho (variável)', `<input name="cab" maxlength="60" data-var>`, esc(mo.cabecalho));
     for (let i = 1; i <= mo.vars; i++) html += campo(`Variável {{${i}}} do corpo`, `<input name="v${i}" maxlength="500" data-var placeholder="Texto da variável ${i}">`, i === 1 ? 'Dica: use {nome} para o primeiro nome do lead.' : '');
     if (mo.botao_url_dinamico >= 0) html += campo('Trecho final da URL do botão', `<input name="botao" maxlength="400" data-var placeholder="ex.: catalogo">`, 'Completa o link do botão do modelo.');
-    if (mo.vars === 0 && !mo.cabecalho_vars && mo.botao_url_dinamico < 0) html = `<p class="field-help">Este modelo não tem variáveis para preencher.</p>`;
+    if (mo.vars === 0 && !mo.cabecalho_vars && mo.botao_url_dinamico < 0) html += `<p class="field-help">Este modelo não tem variáveis para preencher.</p>`;
     alvo.innerHTML = html;
-    for (const i of alvo.querySelectorAll('[data-var]')) i.oninput = previa;
+    for (const i of alvo.querySelectorAll('[data-var]')) i.oninput = () => { previa(); conferirTeste(); };
+    if (alvo.querySelector('[name="video"]')) {
+      form.video.onchange = () => { videoSel = form.video.value; previa(); conferirTeste(); };
+      alvo.querySelector('[data-video-arquivo]').onchange = (e) => { const a = e.target.files[0]; e.target.value = ''; if (a) enviarVideo(a); };
+      alvo.querySelector('[data-video-id]').onclick = informarId;
+    }
   };
+
+  const usarVideo = (v, blob) => {
+    videos = [v, ...videos.filter((x) => x.id !== v.id)]; videoSel = v.id;
+    if (blob) guardarPrevia(v.id, blob);
+    // Redesenha só a escolha do vídeo: o que já foi digitado nas variáveis fica.
+    const digitado = Object.fromEntries([...form.querySelectorAll('[data-var]')].map((i) => [i.name, i.value]));
+    desenharVars();
+    for (const i of form.querySelectorAll('[data-var]')) i.value = digitado[i.name] ?? '';
+    previa(); conferirTeste();
+  };
+  const guardarPrevia = (id, blob) => { if (previasVideo.has(id)) URL.revokeObjectURL(previasVideo.get(id)); previasVideo.set(id, URL.createObjectURL(blob)); };
+  // O arquivo passa pelo Storage só para chegar ao servidor (a Vercel limita o corpo da requisição) e é apagado em seguida.
+  async function enviarVideo(arquivo) {
+    if (arquivo.type !== 'video/mp4') return ctx.aviso('Use um vídeo MP4.', 'warning');
+    if (arquivo.size > MAX_VIDEO) return ctx.aviso(`O vídeo tem ${mb(arquivo.size)}. O limite da Meta é 16 MB.`, 'warning');
+    const botao = form.querySelector('.recup-arquivo'), rotulo = form.querySelector('[data-video-rotulo]'), entrada = form.querySelector('[data-video-arquivo]');
+    botao.classList.add('is-disabled'); entrada.disabled = true; rotulo.textContent = 'Enviando…';
+    let chave = '';
+    try {
+      chave = await ctx.enviarArquivoCliente(arquivo);
+      const r = await chamar(ctx, 'midia_enviar', { arquivo: chave, nome: arquivo.name });
+      if (ctx.ativo()) { usarVideo(r.video, arquivo); ctx.aviso(r.mensagem, 'success'); }
+    } catch (e) { if (ctx.ativo()) falhaMeta(e); }
+    finally {
+      if (chave) ctx.apagarArquivoCliente(chave).catch(() => {});
+      botao.classList.remove('is-disabled'); entrada.disabled = false; rotulo.textContent = 'Enviar vídeo';
+    }
+  }
+  function informarId() {
+    const p = painelLateral({ titulo: 'Usar um vídeo que já está na Meta', modal: true, largura: 'sm', corpo: '<form class="form">' +
+      campo('ID da mídia', '<input class="input mono" name="id" inputmode="numeric" maxlength="30" required autocomplete="off">', 'O ID que a API da Meta devolveu ao enviar o vídeo por este mesmo número. Não é o ID do modelo.') +
+      campo('Nome para reconhecer', '<input class="input" name="nome" maxlength="120" placeholder="Ex.: Vídeo de janeiro">') +
+      '<div class="modal-actions"><button class="btn btn--primary">Conferir e usar</button></div></form>' });
+    p.el.querySelector('form').onsubmit = (e) => { e.preventDefault(); const f = e.target; carregando(e.submitter, async () => {
+      try { const r = await chamar(ctx, 'midia_registrar', { id: f.elements.id.value.trim(), nome: f.elements.nome.value.trim() }); p.fechar(true); usarVideo(r.video); ctx.aviso(r.mensagem, 'success'); } catch (err) { falhaMeta(err); }
+    }); };
+  }
+  const falhaMeta = (e) => { const x = e?.dados?.diagnostico; ctx.falha(x ? Error(`${e.message} (HTTP ${x.http ?? '—'}, código ${x.codigo ?? '—'}, subcódigo ${x.subcodigo ?? '—'}${x.mensagem ? ': ' + x.mensagem : ''})`) : e); };
 
   const lerConfig = () => {
     const mo = modeloAtual();
     if (!mo) return null;
     const variaveis = [];
     for (let i = 1; i <= mo.vars; i++) variaveis.push(form.querySelector(`[name="v${i}"]`)?.value ?? '');
-    return { modelo: mo.name, idioma: mo.language, variaveis, cabecalho: mo.cabecalho_vars ? (form.querySelector('[name="cab"]')?.value ?? '') : undefined, botao: mo.botao_url_dinamico >= 0 ? (form.querySelector('[name="botao"]')?.value ?? '') : undefined };
+    return { modelo: mo.name, idioma: mo.language, variaveis, video: mo.cabecalho_midia === 'VIDEO' ? videoSel : undefined, cabecalho: mo.cabecalho_vars ? (form.querySelector('[name="cab"]')?.value ?? '') : undefined, botao: mo.botao_url_dinamico >= 0 ? (form.querySelector('[name="botao"]')?.value ?? '') : undefined };
   };
 
   function previa() {
@@ -112,18 +176,65 @@ export async function recuperacaoWhatsapp(box, ctx) {
     const cfg = lerConfig();
     const cab = mo.cabecalho_vars ? resolver(mo.cabecalho, [cfg.cabecalho], nome) : mo.cabecalho;
     const corpo = resolver(mo.corpo, cfg.variaveis, nome);
-    alvo.innerHTML = (cab ? `<div class="wa-cab">${esc(cab)}</div>` : '') +
+    const temVideo = mo.cabecalho_midia === 'VIDEO';
+    const src = temVideo && previasVideo.get(videoSel);
+    // Digitar uma variável não recarrega o vídeo nem perde o ponto em que ele está: o mesmo elemento é reaproveitado.
+    const tocando = src ? alvo.querySelector('video') : null;
+    alvo.innerHTML = (temVideo ? `<div class="wa-video" data-video-previa>${src ? '' : videoSel ? `<button type="button" class="btn btn--secondary btn--sm" data-ver-video>${icon('play', 14)} Ver vídeo</button>` : '<span class="muted">Escolha o vídeo do cabeçalho</span>'}</div>` : '') + (cab ? `<div class="wa-cab">${esc(cab)}</div>` : '') +
       `<div class="wa-corpo">${esc(corpo).replaceAll('\n', '<br>')}</div>` +
       (mo.rodape ? `<div class="wa-rodape">${esc(mo.rodape)}</div>` : '') +
       `<div class="wa-hora">agora</div>` +
       (mo.botoes.length ? `<div class="wa-botoes">${mo.botoes.map((b) => `<div class="wa-botao">${b.tipo === 'URL' ? icon('link', 14) : b.tipo === 'PHONE_NUMBER' ? icon('chat', 14) : icon('reply', 14)} ${esc(b.texto)}</div>`).join('')}</div>` : '');
+    if (src) {
+      const v = tocando?.src === src ? tocando : Object.assign(document.createElement('video'), { src, controls: true, playsInline: true, preload: 'metadata' });
+      v.setAttribute('aria-label', 'Vídeo do cabeçalho');
+      alvo.querySelector('[data-video-previa]').append(v);
+    }
+    const ver = alvo.querySelector('[data-ver-video]');
+    if (ver) ver.onclick = () => carregando(ver, async () => {
+      const id = videoSel;
+      try { guardarPrevia(id, await ctx.arquivoLoja(API, { acao: 'midia_ver', id })); if (ctx.ativo()) previa(); } catch (e) { ctx.falha(e); }
+    });
   }
 
-  form.modelo.onchange = () => { const [n, l] = form.modelo.value.split('|'); modeloNome = n; idiomaSel = l; desenharVars(); previa(); resumo(); };
+  /* Teste aprovado: a campanha só abre para o mesmo conteúdo que alguém recebeu e conferiu. O servidor confere de novo. */
+  let esperaTeste = 0, versaoTeste = 0;
+  function conferirTeste() {
+    testeAtual = null; const vez = ++versaoTeste;
+    desenharAprovacao();
+    clearTimeout(esperaTeste);
+    if (!modeloAtual() || d.falta_migracao) return;
+    esperaTeste = setTimeout(async () => {
+      try {
+        const r = await chamar(ctx, 'situacao_teste', lerConfig());
+        if (vez !== versaoTeste || !ctx.ativo()) return;
+        testeAtual = r.teste; desenharAprovacao();
+      } catch { /* sem resposta: continua bloqueado */ }
+    }, 600);
+  }
+  function desenharAprovacao() {
+    const alvo = $('[data-aprovacao]');
+    alvo.innerHTML = !modeloAtual() ? '' : testeAtual?.aprovado ? `<div class="notice notice--success">${icon('check', 18)}<div><b>Teste aprovado.</b> Se mudar o modelo, as variáveis ou o vídeo, será preciso testar de novo.</div></div>`
+      : testeAtual ? `<div class="notice">${icon('info', 18)}<div>Teste aceito pela Meta. Confira a mensagem no aparelho antes de liberar a campanha.<div class="mt-2"><button type="button" class="btn btn--primary btn--sm" data-aprovar>Recebi e está certo</button></div></div></div>`
+        : `<p class="field-help">A campanha é liberada depois que você receber o teste deste conteúdo e aprovar.</p>`;
+    const b = alvo.querySelector('[data-aprovar]');
+    if (b) b.onclick = () => carregando(b, async () => { try { const r = await chamar(ctx, 'aprovar_teste', { teste: testeAtual.id }); ctx.aviso(r.mensagem, 'success'); conferirTeste(); } catch (e) { ctx.falha(e); } });
+    if ($('[data-selecao]').textContent) resumo();
+  }
+
+  form.modelo.onchange = () => { const [n, l] = form.modelo.value.split('|'); modeloNome = n; idiomaSel = l; desenharVars(); previa(); conferirTeste(); };
   form.onsubmit = (e) => e.preventDefault();
   $('[data-sem-nome]').onchange = previa;
   desenharVars();
   previa();
+  const btnDiag = $('[data-diagnostico]');
+  if (btnDiag) btnDiag.onclick = () => carregando(btnDiag, async () => {
+    try {
+      const r = await chamar(ctx, 'diagnostico');
+      $('[data-diagnostico-saida]').innerHTML = '<ul class="recup-diag">' + r.consultas.map((c) => `<li>${badge(c.ok ? 'OK' : 'Falhou', c.ok ? 'success' : 'danger')} ${esc(CONSULTAS[c.consulta] || c.consulta)}${c.ok ? '' : c.http ? erroMeta(c) : '<br><small>A Meta não respondeu a tempo.</small>'}</li>`).join('') + '</ul>' +
+        (r.consultas.some((c) => !c.ok && (c.consulta === 'waba' || c.consulta === 'modelos')) ? '<p class="field-help">Se a versão e a WABA acima forem as mesmas da chamada que funciona, o token cadastrado na Vercel é outro ou não tem acesso a essa conta. Mudou uma variável? Faça o Redeploy.</p>' : '');
+    } catch (e) { ctx.falha(e); }
+  });
 
   /* Lista de destinatários */
   const origensDisponiveis = [...new Set(d.contatos.filter((c) => !c.motivos.length).map((c) => c.origem).filter(Boolean))].sort();
@@ -138,7 +249,7 @@ export async function recuperacaoWhatsapp(box, ctx) {
     const n = marcados.size, mo = modeloAtual();
     const custo = d.config.preco_centavos ? ` · custo estimado ${brl(n * d.config.preco_centavos)}` : '';
     $('[data-selecao]').textContent = `${num(n)} selecionado(s). Cabem ${num(livres)} envio(s) nas próximas 24 h${custo}.`;
-    const podeEnviar = !enviando && n && d.liberado && mo && d.webhook;
+    const podeEnviar = !enviando && n && d.liberado && mo && d.webhook && testeAtual?.aprovado;
     $('[data-enviar]').disabled = !podeEnviar;
     $('[data-agendar]').disabled = !podeEnviar;
     $('[data-enviar]').textContent = n ? `Enviar para ${num(n)}` : 'Enviar';
@@ -177,6 +288,7 @@ export async function recuperacaoWhatsapp(box, ctx) {
     for (const i of box.querySelectorAll('[data-sel]')) i.onchange = () => { if (i.checked) marcados.add(i.dataset.sel); else marcados.delete(i.dataset.sel); resumo(); };
     resumo();
   };
+  conferirTeste();
   $('[data-busca]').oninput = (e) => { busca = e.target.value.trim().toLocaleLowerCase('pt-BR'); desenhar(); };
   desenhar();
 
@@ -193,7 +305,7 @@ export async function recuperacaoWhatsapp(box, ctx) {
       `${['agendada', 'pausada', 'enviando'].includes(c.situacao) && c.pendentes ? `<button type="button" class="btn btn--ghost btn--sm" data-cancelar="${c.id}">Cancelar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
     const acao = (sel, fn, conf) => { for (const b of box.querySelectorAll(sel)) b.onclick = () => carregando(b, async () => { try { if (conf && !(await confirmar(conf))) return; await fn(b.dataset[Object.keys(b.dataset)[0]]); ctx.recarregar(); } catch (e) { ctx.falha(e); } }); };
     acao('[data-pausar]', (id) => chamar(ctx, 'pausar', { campanha: id }));
-    acao('[data-retomar]', (id) => chamar(ctx, 'retomar', { campanha: id }));
+    acao('[data-retomar]', async (id) => { const r = await chamar(ctx, 'retomar', { campanha: id }); if (r.parou === 'video_indisponivel') ctx.aviso('O vídeo venceu ou saiu da Meta: cancele esta campanha e crie outra com um vídeo novo.', 'warning'); });
     acao('[data-cancelar]', (id) => chamar(ctx, 'cancelar', { campanha: id }), { titulo: 'Cancelar os envios restantes?', texto: 'Quem ainda não recebeu não vai receber. Quem já recebeu não é afetado.', ok: 'Cancelar envios', perigo: true });
   };
   desenharCampanhas();
@@ -205,7 +317,7 @@ export async function recuperacaoWhatsapp(box, ctx) {
     if (!cfg) return ctx.aviso('Escolha um modelo aprovado.', 'warning');
     const telefone = $('[data-tel-teste]').value.trim();
     if (!telefone) return ctx.aviso('Informe o seu celular com DDD para o teste.', 'warning');
-    ctx.aviso((await chamar(ctx, 'teste', { ...cfg, telefone })).mensagem, 'success');
+    try { ctx.aviso((await chamar(ctx, 'teste', { ...cfg, telefone })).mensagem, 'success'); conferirTeste(); } catch (e) { falhaMeta(e); }
   });
   $('[data-sair]').onsubmit = async (e) => {
     e.preventDefault();
@@ -257,6 +369,7 @@ export async function recuperacaoWhatsapp(box, ctx) {
         mostrar(conta, total);
         if (r.parou === 'limite_dia') { fim = 'Limite de 24 horas atingido. Continue a campanha amanhã em “Campanhas”.'; break; }
         if (r.parou === 'pausada' || r.parou === 'cancelada') { fim = 'Campanha ' + (r.parou === 'pausada' ? 'pausada' : 'cancelada') + '.'; break; }
+        if (r.parou === 'video_indisponivel') { fim = 'O vídeo venceu ou saiu da Meta. A campanha foi pausada e ninguém ficou marcado como falha: cancele e crie outra com um vídeo novo.'; break; }
         if (r.parou === 'fim') break;
       }
     } catch (e) { fim = `${e.message} Parte pode ter sido enviada: confira em “Campanhas”. Ninguém recebe duas vezes.`; }

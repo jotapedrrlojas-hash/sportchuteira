@@ -75,6 +75,7 @@ export const MIGRACOES = [
   ['072_email_sem_bloqueio_30_dias', 'Recuperação por e-mail: campanhas diferentes sem esperar 30 dias', "exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'sports' and p.proname = 'email_reservar' and p.prosrc like '%email_campanhas%')"],
   ['074_conta_cliente', 'Conta do cliente: entrar por código no e-mail', "to_regclass('sports.conta_dados') is not null"],
   ['075_exportar_conta_cliente', 'LGPD: exportar também os dados da conta do cliente', "to_regprocedure('sports.conta_exportar(text)') is not null"],
+  ['076_whatsapp_video_teste', 'WhatsApp: vídeo no modelo e teste aprovado', "to_regclass('sports.whatsapp_midias') is not null and exists (select 1 from information_schema.columns where table_schema = 'sports' and table_name = 'whatsapp_envios' and column_name = 'aprovado_em')"],
   ['077_remetente_login', 'Conta do cliente: e-mail dos códigos separado do marketing', "to_regclass('sports.gmail_conexao_login') is not null"],
 ];
 

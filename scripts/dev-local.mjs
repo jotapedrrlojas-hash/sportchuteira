@@ -465,7 +465,7 @@ const whatsFalso = createWhatsappFalso();
 const whatsClienteLocal = createWhatsAppCloudClient({ token: 'local-token', phoneNumberId: '123456789', businessAccountId: '987654321', fetchImpl: whatsFalso.fetchImpl });
 const authLocalWhats = { getUser: async (tk) => (sessaoLocal(tk) ? { data: { user: { id: adminId, email: ADMIN_EMAIL } } } : { error: new Error('sessão local inválida') }) };
 app.use(createRecuperacaoWhatsapp({ db, auth: authLocalWhats, client: whatsClienteLocal, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`],
-  liberado: true, cronSecret: process.env.CRON_SECRET || '' }));
+  mediaBase: ORIGIN + '/local-media/', liberado: true, cronSecret: process.env.CRON_SECRET || '' }));
 app.use(createWhatsappWebhook({ db, verifyToken: process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || 'local-verify', appSecret: process.env.WHATSAPP_APP_SECRET || '' }));
 app.get('/local-whatsapp', (_req, res) => res.json(whatsFalso.estado.mensagens));
 
