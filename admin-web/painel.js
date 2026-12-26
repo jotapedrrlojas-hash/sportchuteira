@@ -109,8 +109,17 @@ async function chamarLoja(path, dados = null) {
   catch { throw Error('Sem conexão com a loja. Tente de novo.'); }
   const r = await res.json().catch(() => null);
   if (res.status === 404) throw Error('Integração ainda não ligada na loja (confira as variáveis na Vercel e faça o redeploy).');
-  if (!res.ok || !r?.ok) throw Error(r?.mensagem || 'A loja não conseguiu concluir a operação.');
+  if (!res.ok || !r?.ok) throw Object.assign(Error(r?.mensagem || 'A loja não conseguiu concluir a operação.'), { dados: r });
   return r;
+}
+// Mesma chamada, para respostas que são um arquivo (ex.: vídeo da prévia do WhatsApp).
+async function arquivoLoja(path, dados) {
+  await tokenValido();
+  let res;
+  try { res = await fetch(loja + path, { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(dados), cache: 'no-store', signal: AbortSignal.timeout(60000) }); }
+  catch { throw Error('Sem conexão com a loja. Tente de novo.'); }
+  if (!res.ok) throw Error((await res.json().catch(() => null))?.mensagem || 'Não foi possível abrir o arquivo.');
+  return res.blob();
 }
 
 // Galeria de clientes (migração 033): arquivos na pasta clientes/ (foto WebP já tratada no navegador, vídeo e capa).
@@ -148,7 +157,7 @@ const AGORA = {
 
 /** Contexto entregue a cada tela. */
 const ctx = {
-  request, enviarFoto, enviarArquivoCliente, apagarArquivoCliente, loja, chamarLoja, servidor,
+  request, enviarFoto, enviarArquivoCliente, apagarArquivoCliente, loja, chamarLoja, arquivoLoja, servidor,
   rpc: (acao, dados = {}) => request('/rest/v1/rpc/sc_painel', { acao, dados }),
   operacao: (acao, dados = {}) => request('/rest/v1/rpc/sc_operacao', { acao, dados }),
   v2: (acao, dados = {}) => request('/rest/v1/rpc/sc_painel_v2', { acao, dados }),

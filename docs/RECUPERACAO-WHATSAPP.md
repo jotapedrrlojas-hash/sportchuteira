@@ -12,7 +12,10 @@ Rode uma vez, no SQL Editor do Supabase, **depois** das anteriores:
 
 - `db/migrations/070_recuperacao_whatsapp.sql` (aditiva e reversível; reverter: `db/reverter/070_recuperacao_whatsapp_down.sql`).
 
-Cria `sports.whatsapp_campanhas`, `sports.whatsapp_envios` (a fila), `sports.whatsapp_descadastros` (opt-out) e
+- `db/migrations/076_whatsapp_video_teste.sql` (aditiva e reversível): vídeos do cabeçalho e aprovação do teste. Antes dela a
+  tela e o teste de modelos sem vídeo funcionam, mas **criar campanha fica bloqueado**.
+
+A 070 cria `sports.whatsapp_campanhas`, `sports.whatsapp_envios` (a fila), `sports.whatsapp_descadastros` (opt-out) e
 `sports.whatsapp_marketing_config` (preço e limite), além das funções de fila/opt-out/status. Tudo com RLS; o painel
 nunca lê essas tabelas direto (passa pelo servidor com o token da sessão). Não altera leads, pedidos, checkout nem a
 confirmação de pagamento pelo WhatsApp.
@@ -31,6 +34,20 @@ confirmação de pagamento pelo WhatsApp.
 
 Sem `WHATSAPP_MARKETING_ENVIO=ligado`, nada é enviado a clientes — nem ao publicar o código. O teste manda para o
 número que o admin digitar, usando o mesmo cliente oficial.
+
+### A Meta não devolve os modelos (`meta_100` e outros)
+
+O superadmin vê, na própria tela, a versão, a WABA e o ID do número em uso, o status HTTP, o código, o subcódigo e a mensagem da
+Meta. **Testar conexão** faz três consultas só de leitura (número, WABA e modelos). O token nunca aparece; os demais perfis veem só o código.
+
+| O que aparece | Causa provável |
+|---|---|
+| WABA diferente da que funciona fora da loja | `WHATSAPP_BUSINESS_ACCOUNT_ID` com outro ID (ex.: do número ou do portfólio). |
+| WABA igual e falha em "Conta" ou "Modelos" | O `WHATSAPP_CLOUD_TOKEN` da Vercel é outro ou não tem acesso a essa conta (`whatsapp_business_management`). |
+| Só o número falha | `WHATSAPP_PHONE_NUMBER_ID` errado ou o token não tem acesso ao número. |
+| Código 190 | Token inválido ou expirado. |
+
+Depois de mudar uma variável na Vercel é preciso fazer **Redeploy**.
 
 ## 3. Webhook na Meta (status e respostas)
 
@@ -54,11 +71,17 @@ Crie e aprove no **Gerenciador do WhatsApp** um modelo de categoria **MARKETING*
 
 - Variáveis no corpo (`{{1}}`, `{{2}}`…). No painel, use `{nome}` dentro de uma variável para o **primeiro nome** do lead.
 - Opcional: cabeçalho de **texto** (com ou sem variável) e **botão de URL** para o catálogo/site (um trecho final da URL
-  pode ser dinâmico, `{{1}}`). Cabeçalho de mídia (imagem/vídeo) ainda não é suportado nesta tela.
+  pode ser dinâmico, `{{1}}`).
+- Opcional: cabeçalho de **vídeo**. Na tela, envie um MP4 (H.264 com áudio AAC, até 16 MB) ou informe o **ID oficial da mídia**
+  enviada por este mesmo número. O vídeo usado para aprovar o modelo na Meta não serve como esse ID. A Meta guarda o vídeo enviado por
+  30 dias; se ele vencer, a campanha é pausada antes de enviar. Cabeçalho de imagem ou documento ainda não é suportado.
 
 Só modelos **APPROVED** aparecem no seletor. A lista é buscada ao vivo na Meta (cache de 1 minuto).
 
 ## 5. Como funciona
+
+- **Teste aprovado:** a campanha só é criada se o mesmo conteúdo (modelo, variáveis, vídeo e botão) tiver sido testado e alguém
+  tiver clicado em **"Recebi e está certo"** nos últimos 7 dias. Mudou algo, precisa testar de novo. O servidor confere.
 
 - **Público:** leads com WhatsApp (consentimento já é obrigatório no cadastro). Filtros por origem, período, status,
   **sem compra** e **checkout abandonado**. Deduplicado por telefone **55+DDD+número**. Ficam de fora: descadastrados,
