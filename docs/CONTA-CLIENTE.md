@@ -43,5 +43,6 @@ Como se comporta:
 - O código só é enviado a quem já tem pedido com aquele e-mail. A tela responde igual em todos os casos.
 - Os dados da próxima compra vêm do que o cliente salvou na conta ou, sem isso, do último pedido **pago**.
 - O CPF nunca é salvo na conta: aparece mascarado (com `CPF_ENCRYPTION_KEY`) e é pedido em cada compra.
-- Anonimizar ou apagar um cliente no painel apaga sessões, códigos e dados salvos da conta. "Exportar dados" do painel ainda **não**
-  inclui o endereço salvo na conta (o próprio cliente o vê em Minha conta).
+- Anonimizar ou apagar um cliente no painel apaga sessões, códigos e dados salvos da conta.
+- "Exportar dados do cliente" (painel → Clientes) traz em `conta_na_loja` os dados salvos e as datas de acesso guardadas (até 30 dias),
+  depois da migração `075_exportar_conta_cliente.sql`. Associa só pelo e-mail do cadastro. Códigos, tokens e hashes nunca saem.
