@@ -42,6 +42,7 @@ Todas são aditivas (só criam funções/tabelas). Mesmo assim, confira que o ba
 - [ ] Recuperação por e-mail (18/12/2026): rodar `059_recuperacao_email.sql` (reversão em `db/reverter/059_recuperacao_email_down.sql`), criar o cliente OAuth no Google Cloud e cadastrar `GMAIL_OAUTH_CLIENT_ID` e `GMAIL_OAUTH_CLIENT_SECRET` na Vercel. Passo a passo em `docs/RECUPERACAO-EMAIL.md`. O envio para clientes só liga com `EMAIL_RECUPERACAO_ENVIO=ligado`.
 - [ ] Recuperação por e-mail sem o bloqueio de 30 dias (26/12/2026): rodar `072_email_sem_bloqueio_30_dias.sql` (reversão em `db/reverter/072_email_sem_bloqueio_30_dias_down.sql`).
 - [ ] Conta do cliente (26/12/2026): rodar `074_conta_cliente.sql` (reversão em `db/reverter/074_conta_cliente_down.sql`) com o Gmail conectado. Detalhes em `docs/CONTA-CLIENTE.md`.
+- [ ] Exportação LGPD com a conta (26/12/2026): rodar `075_exportar_conta_cliente.sql` depois da 048 (só troca funções; reversão em `db/reverter/075_exportar_conta_cliente_down.sql`). Sem ela, o painel exporta como antes e avisa que faltou a conta.
 - [ ] Fase 13 (opcional): modelo de WhatsApp aprovado pela Meta para lembrete automático de carrinho.
   - O lucro do Dashboard e dos Relatórios usa os custos e taxas de Tráfego pago → Custos e alertas: sem eles, o lucro aparece maior.
   - Carrinho abandonado **antes** de criar o pedido exige guardar o contato na finalização com consentimento (decisão sua sobre o texto do aviso). Hoje a tela "Pedidos não pagos" cobre quem criou o pedido e não pagou.

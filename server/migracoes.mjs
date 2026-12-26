@@ -74,6 +74,7 @@ export const MIGRACOES = [
   ['071_sobre_publicavel', 'Página /sobre: publicar só a /sobre', "exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'sc_home' and p.prosrc like '%''about_page''%')"],
   ['072_email_sem_bloqueio_30_dias', 'Recuperação por e-mail: campanhas diferentes sem esperar 30 dias', "exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'sports' and p.proname = 'email_reservar' and p.prosrc like '%email_campanhas%')"],
   ['074_conta_cliente', 'Conta do cliente: entrar por código no e-mail', "to_regclass('sports.conta_dados') is not null"],
+  ['075_exportar_conta_cliente', 'LGPD: exportar também os dados da conta do cliente', "to_regprocedure('sports.conta_exportar(text)') is not null"],
 ];
 
 const NOME = /^\d{3}_[a-z0-9_]+$/;
