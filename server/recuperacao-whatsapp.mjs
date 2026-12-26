@@ -5,6 +5,9 @@
  *     estado | historico                     contatos com motivos de exclusão, modelos aprovados, config, limite e campanhas
  *     previa { modelo, variaveis, ... }       corpo/cabeçalho/botão resolvidos como vão na mensagem (valida as variáveis)
  *     teste { modelo, variaveis, telefone }   uma mensagem só para o número informado por quem está logado
+ *     situacao_teste | aprovar_teste          o conteúdo atual já tem teste aprovado? / "recebi e conferi" (migração 076)
+ *     midia_enviar | midia_registrar | midia_ver   vídeo do cabeçalho: envia à Meta, confere um ID oficial, mostra na prévia
+ *     diagnostico                             consultas só de leitura na Meta, sem segredos (só o superadmin)
  *     criar { modelo, variaveis, telefones }  congela a campanha e enfileira os elegíveis (fila persistente, não envia)
  *     enviar { campanha }                     processa um lote da fila (até LOTE); o banco confere o limite e o opt-out
  *     agendar { campanha, quando }            marca a campanha para disparar depois (cron)
@@ -15,21 +18,29 @@
  *   POST /webhooks/whatsapp                   status (aceito/entregue/lido/falhou) e respostas — assinatura X-Hub-Signature-256
  *
  * O envio para clientes só funciona com WHATSAPP_MARKETING_ENVIO=ligado na Vercel. Sem ela, só o teste.
+ * E uma campanha só é criada se o MESMO conteúdo (modelo, variáveis, vídeo e botão) tiver um teste aprovado há até 7 dias.
  * Os segredos (token da Meta, app secret) ficam só no servidor da loja; o painel nunca os lê.
  */
 import express from 'express';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { rateLimit } from 'express-rate-limit';
 import { limitar } from './limite-banco.mjs';
-import { telefoneWhatsapp } from './whatsapp-cloud.mjs';
+import { telefoneWhatsapp, WhatsAppError, VIDEO_MAX, VIDEO_MIMES } from './whatsapp-cloud.mjs';
 
 export const PERFIS_WHATSAPP = ['superadmin', 'store_admin', 'gerente', 'marketing'];
+const PERFIL_DIAGNOSTICO = 'superadmin';
 const PERFIS_CONFIG = ['superadmin', 'store_admin', 'gerente'];
 export const LOTE = 10;
 const PRAZO_LOTE_MS = 12_000; // a função da Vercel tem 30 s: depois disto não começa outro envio no mesmo pedido
 const PAUSA_MS = 1100;        // ritmo abaixo dos limites de pacing da Meta
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CACHE_MODELOS_MS = 60_000;
+const CACHE_ERRO_MS = 5_000; // depois de corrigir a configuração, a tela não fica presa no erro antigo
+const MEDIA_ID = /^\d{5,30}$/;
+const VIDEO_ENVIADO = /^clientes\/[A-Za-z0-9][A-Za-z0-9_.-]{0,120}\.mp4$/; // pasta do Storage em que o painel já pode enviar vídeo
+const FALTA_076 = 'Rode a migração 076_whatsapp_video_teste.sql no SQL Editor do Supabase para liberar vídeos e campanhas.';
 
 // Palavras que, sozinhas ou no começo da resposta, são pedido de saída (opt-out).
 const SAIR = /^(sair|parar|pare|cancelar|descadastrar|remover|remove|stop|unsubscribe|nao quero|não quero|pare de enviar)\b/i;
@@ -37,6 +48,10 @@ const SAIR = /^(sair|parar|pare|cancelar|descadastrar|remover|remove|stop|unsubs
 const MENSAGENS = {
   sem_resposta: 'A Meta não respondeu a tempo: a mensagem pode ter saído. Confira no gerenciador do WhatsApp.',
   sem_waba: 'Cadastre WHATSAPP_BUSINESS_ACCOUNT_ID na Vercel para listar os modelos aprovados.',
+  waba_invalido: 'WHATSAPP_BUSINESS_ACCOUNT_ID na Vercel deve ter só os números do ID da conta WhatsApp Business.',
+  meta_100: 'A Meta recusou um parâmetro ou o ID usado (100).',
+  meta_131053: 'A Meta não conseguiu usar o vídeo. Envie em MP4 (H.264 com áudio AAC), até 16 MB.',
+  meta_132012: 'O conteúdo não está no formato que o modelo pede.',
   meta_132001: 'O modelo não existe nesse idioma ou ainda não foi aprovado.',
   meta_132000: 'As variáveis preenchidas não batem com as do modelo.',
   meta_131026: 'O número do cliente não tem WhatsApp ou não pode receber.',
@@ -62,6 +77,9 @@ export function personalizar(texto, nome) {
 /** Valor de variável de modelo: a Meta recusa quebra de linha, tabulação e 4+ espaços seguidos. */
 export const limparVariavel = (v, nome) => personalizar(v, nome).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/ {4,}/g, '   ').trim().slice(0, 1024);
 
+/** A Meta recusa variável vazia: só "{nome}", para quem não tem nome, vira "cliente" (como na confirmação de pagamento). */
+const variavel = (v, nome) => limparVariavel(v, nome) || 'cliente';
+
 /** Nº de variáveis ({{1}}..{{n}}) no texto de um componente. */
 export const contarVariaveis = (texto) => { let max = 0; for (const m of String(texto ?? '').matchAll(/\{\{(\d{1,2})\}\}/g)) max = Math.max(max, Number(m[1])); return max; };
 
@@ -77,11 +95,24 @@ export function lerModelo(t) {
     name: t.name, language: t.language, category: t.category,
     corpo: body?.text ?? '', vars: contarVariaveis(body?.text),
     cabecalho: header?.format === 'TEXT' ? (header.text ?? '') : null, cabecalho_vars: header?.format === 'TEXT' ? contarVariaveis(header.text) : 0,
-    cabecalho_midia: header && header.format !== 'TEXT' ? header.format : null,
+    cabecalho_midia: header && header.format !== 'TEXT' ? header.format : null, // VIDEO é aceito; os demais, não
     rodape: footer?.text ?? null,
     botoes: buttons.map((b) => ({ tipo: b.type, texto: b.text ?? '', url: b.url ?? null })),
     botao_url_dinamico: botaoUrlDinamico, // índice do botão URL com {{1}} na URL, ou -1
   };
+}
+
+/** Impressão do conteúdo que o cliente vai receber, incluindo o texto aprovado na Meta: mudou algo, o teste não vale mais. */
+export const conteudoHash = ({ modelo, idioma, variaveis, cabecalho, botao }) => createHash('sha256').update(JSON.stringify([
+  modelo.name, idioma, modelo.corpo, modelo.cabecalho, modelo.cabecalho_midia, modelo.rodape, modelo.botoes,
+  variaveis, typeof cabecalho === 'string' ? cabecalho : cabecalho?.id ?? null, botao?.valor ?? null])).digest('hex');
+
+/** MP4 com vídeo H.264? O iPhone grava em HEVC por padrão, que a Meta não aceita. Devolve o motivo da recusa ou null. */
+export function recusaVideo(bytes) {
+  if (bytes.length > VIDEO_MAX) return 'O vídeo passa de 16 MB, o limite da Meta. Reduza e envie de novo.';
+  if (bytes.length < 12 || bytes.subarray(4, 8).toString('latin1') !== 'ftyp') return 'O arquivo não é um MP4 válido.';
+  if (!bytes.includes('avc1') && !bytes.includes('avc3')) return 'O vídeo precisa estar em H.264 (no iPhone: Ajustes › Câmera › Formatos › Mais compatível).';
+  return null;
 }
 
 const codigoBanco = (error) => (/^[A-Z0-9_]{1,40}$/.test(error?.code ?? '') ? error.code : 'SEM_CODIGO');
@@ -91,7 +122,7 @@ const codigoBanco = (error) => (/^[A-Z0-9_]{1,40}$/.test(error?.code ?? '') ? er
  * liberado: envio para clientes ligado (WHATSAPP_MARKETING_ENVIO=ligado).
  */
 export function createRecuperacaoWhatsapp({ db, auth, client = null, faltam = [], liberado = false, cronSecret = '',
-  allowedOrigins = [], pausaMs = PAUSA_MS, log = console.error }) {
+  allowedOrigins = [], mediaBase = '', buscarImpl = fetch, pausaMs = PAUSA_MS, log = console.error }) {
   const router = express.Router();
   const base = '/api/painel/recuperacao-whatsapp';
   const origins = new Set(allowedOrigins.filter(Boolean));
@@ -99,13 +130,18 @@ export function createRecuperacaoWhatsapp({ db, auth, client = null, faltam = []
   const auditar = (quem, acao, alvo) => db.query('INSERT INTO sports.admin_audit (actor_id, action, entity_id) VALUES ($1, $2, $3)',
     [quem, 'recuperacao_whatsapp.' + acao, alvo]).catch((e) => log('recuperacao_whatsapp.auditoria', codigoBanco(e)));
 
+  // Migração 076: conferida até existir (depois disso, não consulta mais).
+  let tem076 = false;
+  const pronta076 = async () => (tem076 ||= (await db.query(`SELECT to_regclass('sports.whatsapp_midias') IS NOT NULL AND EXISTS (SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'sports' AND table_name = 'whatsapp_envios' AND column_name = 'aprovado_em') AS ok`)).rows[0].ok);
+
   // Cache curto dos modelos aprovados (evita bater na Meta a cada tela/prévia).
   let modelosCache = null, modelosEm = 0;
   async function modelos() {
     if (!client) return { modelos: [], erro: 'sem_cliente' };
-    if (modelosCache && Date.now() - modelosEm < CACHE_MODELOS_MS) return modelosCache;
+    if (modelosCache && Date.now() - modelosEm < (modelosCache.erro ? CACHE_ERRO_MS : CACHE_MODELOS_MS)) return modelosCache;
     const r = await client.listTemplates().catch(() => ({ error: 'sem_resposta' }));
-    modelosCache = r.error ? { modelos: [], erro: r.error } : { modelos: r.templates.map(lerModelo) };
+    modelosCache = r.error ? { modelos: [], erro: r.error, meta: r.meta ?? null } : { modelos: r.templates.map(lerModelo) };
     modelosEm = Date.now();
     return modelosCache;
   }
@@ -124,21 +160,30 @@ export function createRecuperacaoWhatsapp({ db, auth, client = null, faltam = []
     for (const v of variaveis) { if (!v.trim() || v.length > 1024) return { erro: 'Cada variável precisa ter de 1 a 1024 caracteres.' }; }
     const cabecalho = m.cabecalho_vars ? String(body.cabecalho ?? '') : null;
     if (m.cabecalho_vars && (!cabecalho.trim() || cabecalho.length > 60)) return { erro: 'Preencha a variável do cabeçalho (até 60 caracteres).' };
-    if (m.cabecalho_midia) return { erro: `Este modelo tem cabeçalho de ${m.cabecalho_midia.toLowerCase()}, ainda não suportado aqui. Use um modelo com cabeçalho de texto ou sem cabeçalho.` };
+    let video = null;
+    if (m.cabecalho_midia === 'VIDEO') {
+      if (!(await pronta076())) return { erro: FALTA_076 };
+      const id = String(body.video ?? '');
+      const { rows: [v] } = MEDIA_ID.test(id) ? await db.query('SELECT media_id, expira_em < now() AS vencida FROM sports.whatsapp_midias WHERE media_id = $1', [id]) : { rows: [] };
+      if (!v) return { erro: 'Escolha o vídeo do cabeçalho.' };
+      if (v.vencida) return { erro: 'Este vídeo venceu na Meta (30 dias). Envie de novo.' };
+      video = { tipo: 'video', id };
+    } else if (m.cabecalho_midia) return { erro: `Este modelo tem cabeçalho de ${m.cabecalho_midia.toLowerCase()}, ainda não suportado aqui. Use um modelo com vídeo, com cabeçalho de texto ou sem cabeçalho.` };
     let botao = null;
     if (m.botao_url_dinamico >= 0) {
       const valor = String(body.botao ?? '').trim();
       if (!valor || valor.length > 2000) return { erro: 'Preencha o trecho da URL do botão.' };
       botao = { tipo: 'url', index: m.botao_url_dinamico, valor };
     }
-    return { modelo: m, idioma, variaveis, cabecalho, botao };
+    return { modelo: m, idioma, variaveis, cabecalho: video ?? cabecalho, botao };
   }
 
   /** Monta os componentes da Meta para um destinatário (personaliza {nome}). */
   function componentes({ modelo, variaveis, cabecalho, botao }, nome) {
     const comps = [];
-    if (cabecalho) comps.push({ type: 'header', parameters: [{ type: 'text', text: limparVariavel(cabecalho, nome) }] });
-    if (variaveis.length) comps.push({ type: 'body', parameters: variaveis.map((v) => ({ type: 'text', text: limparVariavel(v, nome) })) });
+    if (cabecalho?.tipo === 'video') comps.push({ type: 'header', parameters: [{ type: 'video', video: { id: cabecalho.id } }] });
+    else if (cabecalho) comps.push({ type: 'header', parameters: [{ type: 'text', text: variavel(cabecalho, nome) }] });
+    if (variaveis.length) comps.push({ type: 'body', parameters: variaveis.map((v) => ({ type: 'text', text: variavel(v, nome) })) });
     if (botao) comps.push({ type: 'button', sub_type: 'url', index: String(botao.index), parameters: [{ type: 'text', text: limparVariavel(botao.valor, nome) }] });
     return comps;
   }
@@ -153,6 +198,7 @@ export function createRecuperacaoWhatsapp({ db, auth, client = null, faltam = []
       const reason = /^[a-z0-9_]{1,40}$/.test(e?.code ?? '') ? e.code : 'erro_envio';
       await db.query("UPDATE sports.whatsapp_envios SET situacao = 'falhou', codigo = $2, atualizado_em = now() WHERE id = $1", [id, reason]);
       log('recuperacao_whatsapp.envio', reason);
+      if (e?.meta) campanha.erroMeta = e.meta; // só o superadmin vê, na resposta do teste
       return 'falhou';
     }
   }
@@ -167,6 +213,15 @@ export function createRecuperacaoWhatsapp({ db, auth, client = null, faltam = []
     const m = await acharModelo(c.modelo, c.idioma);
     if (!m) return { erro: 'modelo_sumiu' };
     const campanha = { modelo: m, idioma: c.idioma, variaveis: c.variaveis, cabecalho: c.cabecalho, botao: c.botao };
+    // Vídeo apagado ou vencido na Meta: para antes de queimar a fila (ninguém é marcado como falha).
+    if (c.cabecalho?.tipo === 'video') {
+      const v = client ? await client.verMidia(c.cabecalho.id) : { error: 'sem_cliente' };
+      if (v.error) {
+        await db.query("UPDATE sports.whatsapp_campanhas SET situacao = 'pausada', atualizado_em = now() WHERE id = $1 AND situacao IN ('rascunho', 'agendada', 'enviando')", [campanhaId]);
+        log('recuperacao_whatsapp.video', v.error);
+        return { parou: 'video_indisponivel', conta: {} };
+      }
+    }
     const { limite_dia } = await cfg();
     await db.query("UPDATE sports.whatsapp_campanhas SET situacao = 'enviando', atualizado_em = now() WHERE id = $1 AND situacao IN ('rascunho', 'agendada', 'enviando')", [campanhaId]);
     const conta = { aceito: 0, falhou: 0 };
@@ -221,9 +276,98 @@ export function createRecuperacaoWhatsapp({ db, auth, client = null, faltam = []
     } catch (e) { next(e); }
   });
 
+  const listarMidias = async () => (await db.query(`SELECT media_id AS id, nome, tamanho, origem, expira_em, criado_em FROM sports.whatsapp_midias
+    WHERE expira_em IS NULL OR expira_em > now() ORDER BY criado_em DESC LIMIT 30`)).rows;
+  const guardarMidia = async (id, { nome, mime, tamanho, origem }, quem) => {
+    const { rows: [v] } = await db.query(`INSERT INTO sports.whatsapp_midias (media_id, nome, mime, tamanho, origem, expira_em, criado_por)
+      VALUES ($1, $2, $3, $4, $5::text, CASE WHEN $5::text = 'upload' THEN now() + interval '30 days' END, $6)
+      ON CONFLICT (media_id) DO UPDATE SET nome = excluded.nome RETURNING media_id AS id, nome, tamanho, origem, expira_em, criado_em`, [id, nome, mime, tamanho, origem, quem]);
+    return v;
+  };
+  const nomeVideo = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f<>]+/g, ' ').trim().slice(0, 120) || 'Vídeo';
+  const ehDono = (req) => req.admin.role === PERFIL_DIAGNOSTICO;
+  /** Teste mais recente deste conteúdo (7 dias) que não falhou. Aprovado vem antes. */
+  const testeDe = async (c) => (await db.query(`SELECT id, situacao, aprovado_em FROM sports.whatsapp_envios
+    WHERE tipo = 'teste' AND conteudo_hash = $1 AND situacao IN ('aceito', 'entregue', 'lido', 'respondido') AND criado_em > now() - interval '7 days'
+    ORDER BY aprovado_em IS NULL, criado_em DESC LIMIT 1`, [conteudoHash(c)])).rows[0] ?? null;
+
   const acoes = {
+    async diagnostico(req, res) {
+      if (!ehDono(req)) return responde(res, 403, 'Só o dono da loja vê o diagnóstico da Meta.');
+      if (!client) return responde(res, 409, 'O WhatsApp não está configurado neste deploy.' + (faltam.length ? ' Falta: ' + faltam.join(', ') + '.' : ''));
+      modelosCache = null;
+      const consultas = await client.diagnosticar();
+      await auditar(req.admin.id, 'diagnostico', consultas.every((x) => x.ok) ? 'ok' : 'com_erro');
+      responde(res, 200, '', { meta: client.configuracao, consultas });
+    },
+    async midia_enviar(req, res) {
+      if (!client) return responde(res, 409, 'O WhatsApp não está configurado neste deploy.');
+      if (!(await pronta076())) return responde(res, 409, FALTA_076);
+      const arquivo = String(req.body.arquivo ?? '');
+      if (!mediaBase || !VIDEO_ENVIADO.test(arquivo)) return responde(res, 400, 'Vídeo inválido.');
+      let bytes;
+      try {
+        const r = await buscarImpl(new URL(arquivo, mediaBase).toString(), { redirect: 'error', signal: AbortSignal.timeout(9000) });
+        if (!r.ok) throw Error('http');
+        if (Number(r.headers.get('content-length')) > VIDEO_MAX) return responde(res, 400, 'O vídeo passa de 16 MB, o limite da Meta. Reduza e envie de novo.');
+        bytes = Buffer.from(await r.arrayBuffer());
+      } catch { return responde(res, 502, 'Não consegui ler o vídeo enviado. Tente de novo.'); }
+      const recusa = recusaVideo(bytes);
+      if (recusa) return responde(res, 400, recusa);
+      try {
+        const id = await client.enviarVideo(bytes);
+        const video = await guardarMidia(id, { nome: nomeVideo(req.body.nome), mime: 'video/mp4', tamanho: bytes.length, origem: 'upload' }, req.admin.id);
+        await auditar(req.admin.id, 'video', id);
+        responde(res, 201, 'Vídeo enviado para a Meta.', { video });
+      } catch (e) {
+        if (!(e instanceof WhatsAppError)) throw e;
+        log('recuperacao_whatsapp.video', e.code);
+        responde(res, 502, e.code === 'sem_resposta' ? 'A Meta não respondeu a tempo. Tente enviar o vídeo de novo.' : mensagemErro(e.code), ehDono(req) && e.meta ? { diagnostico: e.meta } : {});
+      }
+    },
+    async midia_registrar(req, res) {
+      if (!client) return responde(res, 409, 'O WhatsApp não está configurado neste deploy.');
+      if (!(await pronta076())) return responde(res, 409, FALTA_076);
+      const id = String(req.body.id ?? '').trim();
+      if (!MEDIA_ID.test(id)) return responde(res, 400, 'O ID de mídia da Meta tem só números.');
+      const v = await client.verMidia(id);
+      if (v.error) return responde(res, 502, 'A Meta não encontrou esse ID neste número (ou ele venceu).', ehDono(req) && v.meta ? { diagnostico: v.meta } : {});
+      if (!VIDEO_MIMES.includes(v.mime) || v.tamanho > VIDEO_MAX) return responde(res, 400, 'Esse ID não é de um vídeo MP4 ou 3GP de até 16 MB.');
+      const video = await guardarMidia(id, { nome: nomeVideo(req.body.nome || 'ID ' + id), mime: v.mime, tamanho: v.tamanho, origem: 'id' }, req.admin.id);
+      await auditar(req.admin.id, 'video', id);
+      responde(res, 201, 'Vídeo conferido na Meta.', { video });
+    },
+    /** Bytes do vídeo para a prévia, em fluxo. O endereço temporário e o token da Meta não saem do servidor. */
+    async midia_ver(req, res) {
+      const id = String(req.body.id ?? '');
+      if (!client || !(await pronta076()) || !MEDIA_ID.test(id)) return responde(res, 400, 'Vídeo inválido.');
+      const { rowCount } = await db.query('SELECT 1 FROM sports.whatsapp_midias WHERE media_id = $1', [id]);
+      if (!rowCount) return responde(res, 404, 'Vídeo não encontrado.');
+      const v = await client.verMidia(id);
+      const r = v.error || !VIDEO_MIMES.includes(v.mime) ? null : await client.baixarMidia(v.url);
+      if (!r?.body) return responde(res, 502, 'Não consegui abrir o vídeo na Meta. Ele pode ter vencido.');
+      res.status(200).type(v.mime);
+      await pipeline(Readable.fromWeb(r.body), res).catch(() => res.destroy());
+    },
+    async situacao_teste(req, res) {
+      const c = await lerCampanha(req.body);
+      if (c.erro) return responde(res, 200, c.erro, { completo: false, teste: null });
+      if (!(await pronta076())) return responde(res, 200, FALTA_076, { completo: true, teste: null });
+      const t = await testeDe(c);
+      responde(res, 200, '', { completo: true, teste: t && { id: t.id, situacao: t.situacao, aprovado: Boolean(t.aprovado_em) } });
+    },
+    async aprovar_teste(req, res) {
+      if (!(await pronta076())) return responde(res, 409, FALTA_076);
+      const { teste } = req.body;
+      if (typeof teste !== 'string' || !UUID.test(teste)) return responde(res, 400, 'Teste inválido.');
+      const { rowCount } = await db.query(`UPDATE sports.whatsapp_envios SET aprovado_em = now(), aprovado_por = $2, atualizado_em = now()
+        WHERE id = $1 AND tipo = 'teste' AND conteudo_hash IS NOT NULL AND situacao IN ('aceito', 'entregue', 'lido', 'respondido') AND criado_em > now() - interval '7 days'`, [teste, req.admin.id]);
+      if (!rowCount) return responde(res, 409, 'Este teste falhou ou é antigo. Envie outro teste.');
+      await auditar(req.admin.id, 'aprovar_teste', teste);
+      responde(res, 200, 'Teste aprovado. A campanha com este conteúdo está liberada por 7 dias.');
+    },
     async estado(req, res) {
-      const [{ rows: contatos }, { rows: [u] }, config, mods, { rows: campanhas }] = await Promise.all([
+      const [{ rows: contatos }, { rows: [u] }, config, mods, { rows: campanhas }, ok076] = await Promise.all([
         db.query('SELECT telefone, lead_id, nome, origem, status, criado_em, tem_compra, abandonou, motivos FROM sports.whatsapp_contatos() ORDER BY cardinality(motivos) = 0 DESC, criado_em DESC'),
         db.query('SELECT sports.whatsapp_enviados_24h() AS n'),
         cfg(),
@@ -238,6 +382,7 @@ export function createRecuperacaoWhatsapp({ db, auth, client = null, faltam = []
             count(e.*) FILTER (WHERE e.situacao = 'falhou') AS falhas
           FROM sports.whatsapp_campanhas c LEFT JOIN sports.whatsapp_envios e ON e.campanha_id = c.id
           GROUP BY c.id ORDER BY c.criado_em DESC LIMIT 50`),
+        pronta076(),
       ]);
       const motivos = {};
       for (const x of contatos) for (const mm of x.motivos) motivos[mm] = (motivos[mm] ?? 0) + 1;
@@ -245,6 +390,8 @@ export function createRecuperacaoWhatsapp({ db, auth, client = null, faltam = []
         liberado, lote: LOTE, meu_email: req.admin.email,
         config: { ...config, usados: u.n, pode: PERFIS_CONFIG.includes(req.admin.role) },
         modelos: mods.modelos, modelos_erro: mods.erro ?? null, webhook: Boolean(client),
+        videos: ok076 ? await listarMidias() : [], falta_migracao: ok076 ? null : FALTA_076,
+        ...(ehDono(req) && client ? { meta: { ...client.configuracao, erro: mods.meta ?? null } } : {}),
         total: contatos.length, elegiveis: contatos.filter((x) => !x.motivos.length).length, motivos,
         contatos: contatos.slice(0, 3000),
         campanhas: campanhas.map((c) => ({ ...c, total: Number(c.total), pendentes: Number(c.pendentes), enviados: Number(c.enviados), entregues: Number(c.entregues), lidos: Number(c.lidos), respostas: Number(c.respostas), falhas: Number(c.falhas) })),
@@ -260,8 +407,9 @@ export function createRecuperacaoWhatsapp({ db, auth, client = null, faltam = []
       if (c.erro) return responde(res, 400, c.erro);
       const nome = req.body.sem_nome === true ? '' : 'Ana';
       responde(res, 200, '', {
-        cabecalho: c.cabecalho ? limparVariavel(c.cabecalho, nome) : (c.modelo.cabecalho_vars ? '' : c.modelo.cabecalho),
-        corpo: c.modelo.corpo.replace(/\{\{(\d{1,2})\}\}/g, (_, n) => limparVariavel(c.variaveis[Number(n) - 1] ?? '', nome)),
+        video: c.cabecalho?.tipo === 'video' ? c.cabecalho.id : null,
+        cabecalho: typeof c.cabecalho === 'string' && c.cabecalho ? variavel(c.cabecalho, nome) : (c.modelo.cabecalho_vars ? '' : c.modelo.cabecalho),
+        corpo: c.modelo.corpo.replace(/\{\{(\d{1,2})\}\}/g, (_, n) => variavel(c.variaveis[Number(n) - 1] ?? '', nome)),
         rodape: c.modelo.rodape, botoes: c.modelo.botoes,
       });
     },
@@ -274,16 +422,20 @@ export function createRecuperacaoWhatsapp({ db, auth, client = null, faltam = []
       const { limite_dia } = await cfg();
       const { rows: [{ r }] } = await db.query('SELECT sports.whatsapp_reservar_teste($1, $2, $3) AS r', [to.slice(1), req.admin.id, limite_dia]);
       if (!r.id) return responde(res, 429, mensagemErro(r.motivo));
-      const estado = await enviarUm(r.id, to.slice(1), req.body.nome_teste || '', c);
+      const ok076 = await pronta076();
+      if (ok076) await db.query('UPDATE sports.whatsapp_envios SET conteudo_hash = $2 WHERE id = $1', [r.id, conteudoHash(c)]);
+      const estado = await enviarUm(r.id, to.slice(1), req.body.nome_teste || 'Ana', c);
       await auditar(req.admin.id, 'teste', estado);
-      if (estado === 'aceito') return responde(res, 200, 'Teste enviado para ' + to + '. Confira no aparelho (pode levar alguns segundos).');
+      if (estado === 'aceito') return responde(res, 200, 'Teste enviado para ' + to + '. Confira no aparelho (pode levar alguns segundos).', ok076 ? { teste: r.id } : {});
       const { rows: [e] } = await db.query('SELECT codigo FROM sports.whatsapp_envios WHERE id = $1', [r.id]);
-      return responde(res, 502, mensagemErro(e?.codigo));
+      return responde(res, 502, mensagemErro(e?.codigo), ehDono(req) && c.erroMeta ? { diagnostico: c.erroMeta } : {});
     },
     async criar(req, res) {
       if (!liberado) return responde(res, 403, 'O envio para clientes está desligado. Cadastre WHATSAPP_MARKETING_ENVIO=ligado na Vercel quando quiser liberar.');
       const c = await lerCampanha(req.body);
       if (c.erro) return responde(res, 400, c.erro);
+      if (!(await pronta076())) return responde(res, 409, FALTA_076);
+      if (!(await testeDe(c))?.aprovado_em) return responde(res, 409, 'Envie um teste deste conteúdo, confira no aparelho e aprove. Só depois a campanha é liberada.');
       const telefones = Array.isArray(req.body.telefones) ? [...new Set(req.body.telefones.map((t) => String(t ?? '')).filter((t) => /^55\d{10,11}$/.test(t)))] : [];
       if (!telefones.length || telefones.length > 5000) return responde(res, 400, 'Selecione de 1 a 5000 contatos.');
       const { preco_centavos } = await cfg();

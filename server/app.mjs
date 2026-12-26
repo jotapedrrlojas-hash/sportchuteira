@@ -30,6 +30,7 @@ import { gmailConfig, gmailLoginConfig, createGmail } from './gmail.mjs';
 import { createContaCliente } from './conta-cliente.mjs';
 import { createRecuperacaoEmail } from './recuperacao-email.mjs';
 import { createRecuperacaoWhatsapp, createWhatsappWebhook } from './recuperacao-whatsapp.mjs';
+import { mediaBase } from './store-markup.mjs';
 import { vapidConfig, createWebPush } from './web-push.mjs';
 import { createNotificacoesPainel } from './notificacoes-painel.mjs';
 import { createResumoIA } from './resumo-ia.mjs';
@@ -158,6 +159,7 @@ export async function createServerApp(env = process.env) {
   // Recuperação por WhatsApp (migração 070): modelos aprovados da Meta, fila de envios e webhook de status.
   // O envio para clientes exige WHATSAPP_MARKETING_ENVIO=ligado; sem ela, só o teste para o número do admin.
   app.use(createRecuperacaoWhatsapp({ db, auth: api, client: whatsClient, allowedOrigins: [origemLoja, ...panelOrigins],
+    mediaBase: env.PRODUCT_MEDIA_BASE_URL ? mediaBase(env.PRODUCT_MEDIA_BASE_URL).toString() : '',
     liberado: env.WHATSAPP_MARKETING_ENVIO?.trim() === 'ligado', cronSecret: env.CRON_SECRET || '',
     faltam: whats?.error ? [whats.error] : (!whats ? ['WHATSAPP_CLOUD_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID'] : (whats.businessAccountId ? [] : ['WHATSAPP_BUSINESS_ACCOUNT_ID'])) }));
   app.use(createWhatsappWebhook({ db, verifyToken: env.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim() || '', appSecret: env.WHATSAPP_APP_SECRET?.trim() || '' }));
