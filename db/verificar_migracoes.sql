@@ -63,6 +63,7 @@ from (values
   ('069_meta_ads', to_regclass('sports.meta_campanhas_dia') is not null and to_regclass('sports.meta_sync') is not null),
   ('070_recuperacao_whatsapp', to_regclass('sports.whatsapp_envios') is not null),
   ('071_sobre_publicavel', exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'sc_home' and p.prosrc like '%''about_page''%')),
-  ('072_email_sem_bloqueio_30_dias', exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'sports' and p.proname = 'email_reservar' and p.prosrc like '%email_campanhas%'))
+  ('072_email_sem_bloqueio_30_dias', exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'sports' and p.proname = 'email_reservar' and p.prosrc like '%email_campanhas%')),
+  ('074_conta_cliente', to_regclass('sports.conta_dados') is not null)
 ) as m(migracao, aplicada)
 order by migracao;

@@ -47,7 +47,7 @@ const MAX_LINES = 25;
 const MAX_QTY = 10;
 const CART = 'sc_cart';
 const SCOPE = 'sc_ck';
-const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
+export const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
 const digits = (v) => String(v ?? '').replace(/\D/g, '');
 const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -202,7 +202,7 @@ const FRETE_CORREIOS = new Set(['expresso']);
  * @param o.webhookToken (compatibilidade) token do webhook da Paradise
  * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
  */
-export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null, cpfKey = null, onPaid = null, notify = null, installments = null, pixMercadoPago = 'principal', conversions = null, cfg = async () => ({}), cfgPreview = async () => null, logoImg = () => '', bannerImg = () => '' }) {
+export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null, cpfKey = null, onPaid = null, notify = null, installments = null, pixMercadoPago = 'principal', conversions = null, comprador = null, cfg = async () => ({}), cfgPreview = async () => null, logoImg = () => '', bannerImg = () => '' }) {
   // Aparência do checkout (painel → Configurações → Checkout): classes no body, tema servido e logo. Vazio = padrão de hoje.
   const checkoutLook = (c, previaToken = '') => {
     const o = {};
@@ -826,6 +826,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     const etapas = etapasOn(c);
     const stepN = (n) => etapas ? '' : `<span class="step-n">${n}</span>`;
     const fsDados = `<fieldset><legend>${stepN(1)}${esc(cTxt(c, 'bloco_dados'))}</legend>` +
+      (buyer.daConta ? '<p class="notice wide">Preenchemos com os dados da sua <a href="/minha-conta#dados">conta</a>. Confira o endereço; se mudar aqui, vale só para esta compra.</p>' : '') +
       field('nome', 'Nome completo', buyer, 'required maxlength="120" autocomplete="name"').replace('<label>', '<label class="wide">') +
       field('email', 'E-mail', buyer, 'type="email" required maxlength="160" autocomplete="email"') +
       field('telefone', 'Celular com DDD', buyer, 'type="tel" required maxlength="20" autocomplete="tel-national" inputmode="tel"') +
@@ -1065,7 +1066,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           content_ids: [...new Set(items.map((i) => i.slug))], contents: items.map((i) => ({ id: i.slug, quantity: i.quantity, item_price: i.unit_price_cents / 100 })),
           num_items: items.reduce((n, i) => n + i.quantity, 0) } });
       }
-      checkoutForm(res, { items, subtotal, benefits, attempt: randomUUID(), couponsOn: await couponsReady(), coupon: saved.coupon ?? null, couponHint: saved.hint ?? '', social: await proof().catch(() => ''), eventId, remind: await draftsReady(), cfg: await cfg().catch(() => ({})) });
+      checkoutForm(res, { items, subtotal, benefits, buyer: (await comprador?.(req)) ?? {}, attempt: randomUUID(), couponsOn: await couponsReady(), coupon: saved.coupon ?? null, couponHint: saved.hint ?? '', social: await proof().catch(() => ''), eventId, remind: await draftsReady(), cfg: await cfg().catch(() => ({})) });
     } catch (error) { next(error); }
   });
 

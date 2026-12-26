@@ -22,7 +22,7 @@ import { rateLimit } from 'express-rate-limit';
 import { limitar } from './limite-banco.mjs';
 import { esc } from './store-markup.mjs';
 import { site } from './store-config.mjs';
-import { GMAIL_REMETENTE, ErroGmail, montarMime } from './gmail.mjs';
+import { GMAIL_REMETENTE, ErroGmail, montarMime, abrirConexaoGmail, marcarGmailExpirado } from './gmail.mjs';
 
 export const PERFIS_RECUPERACAO = ['superadmin', 'store_admin', 'gerente', 'marketing'];
 const PERFIS_CONEXAO = ['superadmin'];
@@ -151,17 +151,8 @@ export function createRecuperacaoEmail({ db, auth, gmail = null, faltam = [], or
   });
 
   const conexao = async () => (await db.query('SELECT token_cifrado, situacao, conectado_em FROM sports.gmail_conexao WHERE singleton')).rows[0] ?? { situacao: 'desconectado' };
-  // Só marca a conexão que falhou: não derruba uma reconexão feita no meio do envio.
-  const marcarExpirada = async (codigo, cifrado) => {
-    if (codigo === 'AUTORIZACAO_EXPIRADA') await db.query("UPDATE sports.gmail_conexao SET situacao = 'expirado' WHERE singleton AND token_cifrado = $1", [cifrado]);
-  };
-  /** Token de acesso só para esta requisição (não fica guardado). */
-  async function abrirGmail() {
-    const { token_cifrado: cifrado, situacao } = await conexao();
-    if (!gmail || !cifrado || situacao !== 'conectado') throw new ErroGmail('AUTORIZACAO_EXPIRADA', { parar: true });
-    try { return { cifrado, acesso: await gmail.acesso(gmail.decifrar(cifrado)) }; }
-    catch (e) { await marcarExpirada(e.codigo, cifrado); throw e; }
-  }
+  const marcarExpirada = (codigo, cifrado) => marcarGmailExpirado(db, codigo, cifrado);
+  const abrirGmail = () => abrirConexaoGmail(db, gmail);
 
   /** Reserva no banco, envia e registra o resultado. Devolve { email, situacao, motivo?, codigo?, parar? }. */
   async function enviarUm({ tipo, campanha = null, email, assunto, mensagem, quem, sessao }) {

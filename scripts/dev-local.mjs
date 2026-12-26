@@ -30,6 +30,7 @@ import { cpfKey } from '../server/cpf-cripto.mjs';
 import { createPainelRoutes } from '../server/painel-api.mjs';
 import { createMpRelatorios } from '../server/mercadopago-relatorios.mjs';
 import { createGmail } from '../server/gmail.mjs';
+import { createContaCliente } from '../server/conta-cliente.mjs';
 import { createRecuperacaoEmail } from '../server/recuperacao-email.mjs';
 import { createRecuperacaoWhatsapp, createWhatsappWebhook } from '../server/recuperacao-whatsapp.mjs';
 import { createWhatsAppCloudClient } from '../server/whatsapp-cloud.mjs';
@@ -449,6 +450,9 @@ const gmailLocal = createGmail({ clientId: 'local.apps.googleusercontent.com', c
 gmailLocal.urlAutorizacao = (estado) => `${ORIGIN}/api/gmail/callback?code=codigo-local&state=${estado}`;
 app.use(createRecuperacaoEmail({ db, gmail: gmailLocal, origem: ORIGIN, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`], painelUrl: ORIGIN + '/admin#/recuperacao-email', liberado: true, pausaMs: 200,
   auth: { getUser: async (tk) => (sessaoLocal(tk) ? { data: { user: { id: adminId, email: ADMIN_EMAIL } } } : { error: new Error('sessão local inválida') }) } }));
+// Conta do cliente (migração 074): o Gmail falso já começa conectado. Entre com cliente@example.test e leia o código em /local-gmail.
+await db.query("INSERT INTO sports.gmail_conexao (token_cifrado, situacao, conectado_em) VALUES ($1, 'conectado', now())", [gmailLocal.cifrar('refresh-falso-123')]);
+const contaLocal = createContaCliente({ db, gmail: gmailLocal, origem: ORIGIN, cpfKey: chaveCpfLocal });
 app.get('/local-gmail', (_req, res) => res.json(gmailFalso.estado.mensagens.map(({ para, assunto, de, listUnsubscribe, texto }) => ({ para, assunto, de, listUnsubscribe, texto }))));
 
 // Recuperação por WhatsApp (migração 070): Meta FALSA. Modelos aprovados de exemplo e envios só em memória, em /local-whatsapp.
@@ -495,7 +499,7 @@ if (cardLocal) console.log('Cartão e Pix de teste: Mercado Pago (credenciais do
 app.use(createPixAvulsoPainel({ db, client: cardLocal, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`],
   verifyToken: async (token) => sessaoLocal(token)?.sub ?? null, log: (...a) => console.error(...a) }));
 app.use(createStorefront({
-  db, productMediaBaseUrl: 'https://fotos.local.invalid/produtos/', videoBaseUrl: ORIGIN + '/local-media/', notify,
+  db, productMediaBaseUrl: 'https://fotos.local.invalid/produtos/', videoBaseUrl: ORIGIN + '/local-media/', notify, conta: contaLocal,
   checkout: (opts) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, ...opts, cpfKey: chaveCpfLocal, card: cardLocal, notify,
     onPaid: (orderId) => notify({ tipo: 'venda', orderId }),
     installments: cardLocal ? createInstallments({ publicKey: mpLocal.publicKey, max: maxInstallments() }) : null })),

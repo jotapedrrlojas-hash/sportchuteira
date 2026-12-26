@@ -27,6 +27,7 @@ import { createAvaliacoesPainel } from './avaliacoes-painel.mjs';
 import { createPainelRoutes } from './painel-api.mjs';
 import { createMpRelatorios } from './mercadopago-relatorios.mjs';
 import { gmailConfig, createGmail } from './gmail.mjs';
+import { createContaCliente } from './conta-cliente.mjs';
 import { createRecuperacaoEmail } from './recuperacao-email.mjs';
 import { createRecuperacaoWhatsapp, createWhatsappWebhook } from './recuperacao-whatsapp.mjs';
 import { vapidConfig, createWebPush } from './web-push.mjs';
@@ -145,9 +146,12 @@ export async function createServerApp(env = process.env) {
   // O envio para clientes exige EMAIL_RECUPERACAO_ENVIO=ligado; sem ela, só o teste para quem está logado.
   const gmailCfg = gmailConfig(env);
   const origemLoja = new URL(APP_ORIGIN).origin;
+  const gmail = gmailCfg.faltam ? null : createGmail({ ...gmailCfg, redirectUri: origemLoja + '/api/gmail/callback' });
   app.use(createRecuperacaoEmail({ db, auth: api, origem: origemLoja, allowedOrigins: [origemLoja, ...panelOrigins], faltam: gmailCfg.faltam ?? [],
     painelUrl: panelOrigins[0] ? panelOrigins[0] + '/admin#/recuperacao-email' : null, liberado: env.EMAIL_RECUPERACAO_ENVIO?.trim() === 'ligado',
-    gmail: gmailCfg.faltam ? null : createGmail({ ...gmailCfg, redirectUri: origemLoja + '/api/gmail/callback' }) }));
+    gmail }));
+  // Conta do cliente (migração 074): código de entrada pelo mesmo Gmail conectado. LOGIN_CLIENTE=desligado esconde o login.
+  const conta = createContaCliente({ db, gmail, origem: origemLoja, cpfKey, ligado: env.LOGIN_CLIENTE?.trim() !== 'desligado' });
   // Recuperação por WhatsApp (migração 070): modelos aprovados da Meta, fila de envios e webhook de status.
   // O envio para clientes exige WHATSAPP_MARKETING_ENVIO=ligado; sem ela, só o teste para o número do admin.
   app.use(createRecuperacaoWhatsapp({ db, auth: api, client: whatsClient, allowedOrigins: [origemLoja, ...panelOrigins],
@@ -249,7 +253,7 @@ export async function createServerApp(env = process.env) {
   app.use(createAvaliacoesPainel({ db, express, verifyToken, allowedOrigins: [APP_ORIGIN, ...panelOrigins], cronSecret: env.CRON_SECRET || '',
     ia: iaCfg && !iaCfg.error ? createAvaliacoesIA({ client: createAnthropicClient(iaCfg), model: iaCfg.model }) : null, iaMotivo: iaCfg?.error ?? null,
     whatsapp: whats && !whats.error ? createWhatsAppCloudClient(whats) : null, origem: publicOrigin || APP_ORIGIN }));
-  app.use(createStorefront({ db, productMediaBaseUrl: env.PRODUCT_MEDIA_BASE_URL, checkout, notify, conversions }));
+  app.use(createStorefront({ db, productMediaBaseUrl: env.PRODUCT_MEDIA_BASE_URL, checkout, notify, conversions, conta }));
   app.use(createAdminApp({ origin: APP_ORIGIN, auth: api, db, trustProxy: ingressCidrs }));
   return app;
 }
