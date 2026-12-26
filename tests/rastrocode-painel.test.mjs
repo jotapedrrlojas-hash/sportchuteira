@@ -96,6 +96,20 @@ test('requires a valid session with an allowed role and an allowed origin', asyn
   assert.equal(pre.status, 204);
 });
 
+test('one order at a time: sendable when paid, with the reason when not (what the order drawer shows)', async () => {
+  const pago = await (await call('/pedidos/' + await numeroPago())).json();
+  assert.equal(pago.configurado, true);
+  assert.equal(pago.pedido.envio, 'nao_enviado');
+  assert.equal(pago.pedido.bloqueio, null);
+  const naoPago = await (await call('/pedidos/' + await numeroNaoPago())).json();
+  assert.equal(naoPago.pedido.bloqueio.codigo, 'SEM_PAGAMENTO');
+  assert.match(naoPago.pedido.bloqueio.texto, /pagamento/);
+  assert.equal((await call('/pedidos/999999')).status, 404);
+  assert.equal((await call('/pedidos/abc')).status, 404);
+  assert.equal((await call('/pedidos/1', { token: 'tok-mkt' })).status, 403);
+  assert.equal(calls.length, 0, 'consultar não chama a RastroCode');
+});
+
 test('lists only paid orders and sends the documented JSON with X-API-Key; never twice', async () => {
   const lista = await (await call('/pedidos')).json();
   assert.equal(lista.length, 1);

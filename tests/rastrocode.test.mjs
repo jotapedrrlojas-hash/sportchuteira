@@ -2,7 +2,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
-import { createRastrocodeClient, createDispatcher, dispatchRepository } from '../server/rastrocode.mjs';
+import { createRastrocodeClient, createDispatcher, dispatchRepository, motivoBloqueio, retryAfterMs, ENVIO_PRESO_MS } from '../server/rastrocode.mjs';
 import { createNotifier, outboxRepository, isEligible, renderNotification } from '../server/notifications.mjs';
 
 const db = new PGlite();
@@ -105,4 +105,54 @@ test('balance check is read-only, authenticated, and does not create orders', as
   assert.equal(calls[0].url, 'https://app.rastrocode.site/api/v1/balance');
   assert.equal(calls[0].options.method, 'GET');
   assert.equal(calls[0].options.body, undefined);
+});
+
+test('ambiguous answers (409, 408, success: false) need review; Retry-After is respected and capped', async () => {
+  const responses = [{ status: 409 }, { status: 408 }, { status: 200, body: { success: false } }, { status: 401 }];
+  const client = createRastrocodeClient({ apiKey: key, fetchImpl: fakeFetch(responses) });
+  const outcomes = [];
+  for (let i = 0; i < 4; i++) { const r = await client.createOrder({}); outcomes.push([r.outcome, r.code]); }
+  assert.deepEqual(outcomes, [['needs_review', 'HTTP_409'], ['needs_review', 'HTTP_408'], ['needs_review', 'SUCCESS_FALSE'], ['rejected', 'HTTP_401']]);
+  assert.equal(retryAfterMs('120'), 120000);
+  assert.equal(retryAfterMs('Sat, 26 Dec 2026 12:05:00 GMT', Date.parse('2026-12-26T12:00:00Z')), 300000);
+  assert.equal(retryAfterMs('99999999'), 6 * 3600000);
+  for (const v of [null, '', 'x', '-5']) assert.equal(retryAfterMs(v), 0);
+  const limited = createRastrocodeClient({ apiKey: key, fetchImpl: async () => ({ ok: false, status: 429, headers: new Headers({ 'retry-after': '600' }), json: async () => ({}) }) });
+  assert.equal((await limited.createOrder({})).retryAfter, 600000);
+});
+
+test('an interrupted send goes to review; an order cancelled or refunded while queued is never sent', async () => {
+  const repo = dispatchRepository(db);
+  const now = new Date();
+  const set = (state, when) => db.query('UPDATE sports.shipping_dispatches SET state = $2, attempts = 0, next_attempt_at = $3, updated_at = $3 WHERE order_id = $1', [paidOrder, state, when]);
+  await set('sending', new Date(now.getTime() - 5000));
+  await repo.recuperarPresos(now);
+  assert.equal((await repo.status(paidOrder)).state, 'sending', 'recent send is left alone');
+  await set('sending', new Date(now.getTime() - ENVIO_PRESO_MS - 1000));
+  await repo.recuperarPresos(now);
+  const s = await repo.status(paidOrder);
+  assert.deepEqual([s.state, s.last_error_code], ['needs_review', 'INTERROMPIDO']);
+
+  const calls = [];
+  const client = createRastrocodeClient({ apiKey: key, fetchImpl: fakeFetch([], calls) });
+  const dispatch = createDispatcher({ repo, client, mapOrder: () => ({}), now: () => now });
+  await set('retry', new Date(now.getTime() - 1000));
+  await db.query("UPDATE sports.orders SET status = 'cancelled' WHERE id = $1", [paidOrder]);
+  assert.equal((await dispatch(paidOrder)).skipped, true);
+  await db.query("UPDATE sports.orders SET status = 'confirmed' WHERE id = $1", [paidOrder]).catch(() => {});
+  await db.query("UPDATE sports.payments SET status = 'refunded' WHERE order_id = $1", [paidOrder]);
+  assert.equal((await dispatch(paidOrder)).skipped, true);
+  assert.equal(calls.length, 0);
+});
+
+test('every blocked situation has a reason; a sendable order has none', () => {
+  const p = { envio: 'nao_enviado', status: 'confirmed', pago: true, tem_dados: true };
+  assert.equal(motivoBloqueio(p), null);
+  for (const status of ['preparing', 'shipped', 'in_transit']) assert.equal(motivoBloqueio({ ...p, status }), null, status);
+  const casos = [[{ envio: 'accepted' }, 'ACEITO'], [{ envio: 'sending' }, 'ENVIANDO'], [{ envio: 'needs_review' }, 'CONFERIR'], [{ envio: 'rejected' }, 'RECUSADO'],
+    [{ status: 'awaiting_payment', pago: false }, 'SEM_PAGAMENTO'], [{ status: 'cancelled' }, 'CANCELADO'], [{ status: 'refunded' }, 'ESTORNADO'], [{ status: 'delivered' }, 'ENTREGUE'],
+    [{ pago: false }, 'SEM_PAGAMENTO'], [{ pago: false, estornado: true }, 'ESTORNADO'], [{ tem_dados: false }, 'SEM_ENDERECO'],
+    [{ envio: 'retry', proxima_em: new Date(Date.now() + 60000) }, 'AGUARDAR']];
+  for (const [extra, codigo] of casos) { const b = motivoBloqueio({ ...p, ...extra }); assert.equal(b?.codigo, codigo); assert.ok(b.texto.length > 10); }
+  assert.equal(motivoBloqueio({ ...p, envio: 'retry', proxima_em: new Date(Date.now() - 1000) }), null);
 });
