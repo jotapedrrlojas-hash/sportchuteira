@@ -26,7 +26,7 @@ import { avaliacoesIaConfig, createAvaliacoesIA, createAnthropicClient } from '.
 import { createAvaliacoesPainel } from './avaliacoes-painel.mjs';
 import { createPainelRoutes } from './painel-api.mjs';
 import { createMpRelatorios } from './mercadopago-relatorios.mjs';
-import { gmailConfig, createGmail } from './gmail.mjs';
+import { gmailConfig, gmailLoginConfig, createGmail } from './gmail.mjs';
 import { createContaCliente } from './conta-cliente.mjs';
 import { createRecuperacaoEmail } from './recuperacao-email.mjs';
 import { createRecuperacaoWhatsapp, createWhatsappWebhook } from './recuperacao-whatsapp.mjs';
@@ -147,11 +147,14 @@ export async function createServerApp(env = process.env) {
   const gmailCfg = gmailConfig(env);
   const origemLoja = new URL(APP_ORIGIN).origin;
   const gmail = gmailCfg.faltam ? null : createGmail({ ...gmailCfg, redirectUri: origemLoja + '/api/gmail/callback' });
+  // Remetente dos códigos de login (migração 077): conexão própria; GMAIL_LOGIN_OAUTH_* dá a ele também um cliente OAuth próprio.
+  const gmailLoginCfg = gmailLoginConfig(env);
+  const gmailLogin = gmailLoginCfg.faltam ? null : createGmail({ ...gmailLoginCfg, uso: 'login', redirectUri: origemLoja + '/api/gmail/callback' });
   app.use(createRecuperacaoEmail({ db, auth: api, origem: origemLoja, allowedOrigins: [origemLoja, ...panelOrigins], faltam: gmailCfg.faltam ?? [],
     painelUrl: panelOrigins[0] ? panelOrigins[0] + '/admin#/recuperacao-email' : null, liberado: env.EMAIL_RECUPERACAO_ENVIO?.trim() === 'ligado',
-    gmail }));
-  // Conta do cliente (migração 074): código de entrada pelo mesmo Gmail conectado. LOGIN_CLIENTE=desligado esconde o login.
-  const conta = createContaCliente({ db, gmail, origem: origemLoja, cpfKey, ligado: env.LOGIN_CLIENTE?.trim() !== 'desligado' });
+    gmail, gmailLogin, faltamLogin: gmailLoginCfg.faltam ?? [] }));
+  // Conta do cliente (migração 074): código de entrada pela conta do login ou, até ela ser conectada, pelo Gmail do marketing. LOGIN_CLIENTE=desligado esconde o login.
+  const conta = createContaCliente({ db, gmail, gmailLogin, origem: origemLoja, cpfKey, ligado: env.LOGIN_CLIENTE?.trim() !== 'desligado' });
   // Recuperação por WhatsApp (migração 070): modelos aprovados da Meta, fila de envios e webhook de status.
   // O envio para clientes exige WHATSAPP_MARKETING_ENVIO=ligado; sem ela, só o teste para o número do admin.
   app.use(createRecuperacaoWhatsapp({ db, auth: api, client: whatsClient, allowedOrigins: [origemLoja, ...panelOrigins],

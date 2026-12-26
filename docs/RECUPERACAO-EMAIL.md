@@ -69,7 +69,8 @@ Depois, publicar a loja de novo (Redeploy).
 ### 4. Painel
 1. Marketing → **Recuperação por e-mail** → **Conectar Gmail** (só o dono), entrar com sportschuteirasofc@gmail.com e autorizar.
 2. **Enviar teste para mim** e conferir na caixa de entrada: remetente, botão do catálogo e link de descadastro.
-   O escopo `gmail.send` não deixa a loja perguntar qual conta autorizou; o remetente do teste é a conferência.
+   Depois da migração 077, ao conectar o Google informa também qual conta autorizou (escopos `openid` e `userinfo.email`; adicione os dois
+   em **Acesso a dados**), só para impedir a mesma conta no marketing e no login. O remetente do teste continua sendo a conferência.
 3. Quando quiser liberar: `EMAIL_RECUPERACAO_ENVIO=ligado` e Redeploy.
 
 ## Limites e falhas

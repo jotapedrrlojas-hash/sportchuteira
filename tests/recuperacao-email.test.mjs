@@ -246,7 +246,7 @@ test('descadastro no meio da campanha: o banco confere de novo na hora de enviar
 });
 
 test('acesso: sem sessão, perfil sem permissão, inativo e outra origem', async () => {
-  for (const acao of ['estado', 'historico', 'previa', 'teste', 'criar', 'enviar', 'descadastrar', 'conectar', 'desconectar']) {
+  for (const acao of ['estado', 'historico', 'previa', 'teste', 'criar', 'enviar', 'descadastrar', 'conectar', 'desconectar', 'conectar_login', 'desconectar_login', 'testar_login']) {
     assert.equal((await chamar(acao, TEXTO, { quem: null })).status, 401, acao);
     assert.equal((await chamar(acao, TEXTO, { quem: 'ninguem' })).status, 401, acao);
     for (const quem of ['atendimento', 'estoque', 'inativo']) assert.equal((await chamar(acao, TEXTO, { quem })).status, 403, acao + ' ' + quem);
@@ -254,6 +254,7 @@ test('acesso: sem sessão, perfil sem permissão, inativo e outra origem', async
   for (const quem of ['gerente', 'marketing']) {
     assert.equal((await chamar('conectar', {}, { quem })).status, 403);
     assert.equal((await chamar('desconectar', {}, { quem })).status, 403);
+    for (const acao of ['conectar_login', 'desconectar_login', 'testar_login']) assert.equal((await chamar(acao, {}, { quem })).status, 403);
   }
   assert.equal((await chamar('estado', {}, { quem: 'marketing' })).json.conexao.redirecionamento, null);
   assert.equal((await chamar('estado', {}, { headers: { Origin: 'https://outro.example' } })).status, 403);
@@ -356,7 +357,7 @@ test('OAuth: só gmail.send, estado de uso único, token cifrado e nenhum segred
   const conectar = async () => new URL((await chamar('conectar', {}, { quem: 'dono' })).json.url);
   const u = await conectar();
   assert.equal(u.origin + u.pathname, 'https://accounts.google.com/o/oauth2/v2/auth');
-  assert.equal(u.searchParams.get('scope'), 'https://www.googleapis.com/auth/gmail.send');
+  assert.equal(u.searchParams.get('scope'), 'openid email https://www.googleapis.com/auth/gmail.send');
   assert.deepEqual(['response_type', 'access_type', 'prompt', 'login_hint', 'redirect_uri'].map((k) => u.searchParams.get(k)), ['code', 'offline', 'consent', 'sportschuteirasofc@gmail.com', ORIGEM + '/api/gmail/callback']);
   assert.ok(!u.href.includes(SEGREDO));
   const volta = (p) => fetch(`${base}/api/gmail/callback?${new URLSearchParams(p)}`);

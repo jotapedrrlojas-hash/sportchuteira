@@ -70,10 +70,35 @@ export async function recuperacaoEmail(box, ctx) {
       (c.pode ? `<br><small>Endereço de retorno para o Google Cloud: <span class="mono recup-quebra">${esc(c.redirecionamento)}</span></small>` : '<br><small>Só o dono da conta conecta o Gmail.</small>') +
       (c.pode && c.situacao !== 'sem_chaves' ? '<div class="row"><button type="button" class="btn btn--primary btn--sm" data-conectar>Conectar Gmail</button></div>' : '') + '</div></div>';
   };
+  /* Conta separada para os códigos de "Entrar" (migração 077). A loja na versão anterior não manda d.login. */
+  const cartaoLogin = () => {
+    const l = d.login;
+    if (!l) return '';
+    const total = l.usados.login + l.usados.marketing + l.usados.reserva;
+    const reserva = l.reserva ? `Enquanto isso, os códigos saem pelo Gmail do marketing como reserva, até ${num(l.limite_reserva)} em 24 horas.` : 'Como o Gmail do marketing também não está conectado, ninguém consegue entrar na conta agora.';
+    const falhou = l.situacao === 'expirado' || (l.separado && l.situacao === 'sem_chaves') || (l.situacao === 'conectado' && l.falha);
+    const [rotulo, tom, texto] = falhou ? ['Com falha', 'danger', `<b>A conta do login não está enviando.</b> ${l.situacao === 'sem_chaves' ? `Falta cadastrar na Vercel: <span class="mono">${esc(l.faltam.join(', '))}</span>.` : esc(l.falha?.texto || 'A autorização venceu ou foi removida. Conecte de novo.')}${l.falha ? ` Última falha em ${esc(dataHora(l.falha.em))}.` : ''} ${reserva}`]
+      : l.situacao === 'conectado' ? ['Separado', 'success', `Os códigos saem de <b>${esc(l.email)}</b>, conectado em ${esc(dataHora(l.conectado_em))}. Os e-mails de marketing nunca usam esta conta.`]
+        : ['Ainda não separado', 'warning', `<b>Os códigos de login ainda saem pelo mesmo Gmail do marketing.</b> Se o Google bloquear essa conta, os dois param. ` +
+          (l.situacao === 'sem_migracao' ? 'Rode a migração <span class="mono recup-quebra">077_remetente_login.sql</span> no SQL Editor do Supabase para liberar a separação.'
+            : l.situacao === 'sem_chaves' ? `Falta cadastrar na Vercel: <span class="mono">${esc(l.faltam.join(', '))}</span>.` : `Conecte outra conta Google, diferente de <b>${esc(d.remetente)}</b>.`)];
+    const avisos = [
+      l.situacao !== 'sem_migracao' && l.situacao !== 'sem_chaves' && !l.cliente_proprio ? 'O login usa o mesmo app do Google Cloud do marketing: se o Google bloquear o app, os dois param. Para separar também isso, crie um app com a conta do login e cadastre GMAIL_LOGIN_OAUTH_CLIENT_ID e GMAIL_LOGIN_OAUTH_CLIENT_SECRET na Vercel. Se o app atual for do tipo Pessoal, isso é obrigatório: ele só aceita a conta que o criou.' : '',
+      l.separado && !l.marketing_confirmado ? `O Google ainda não confirmou qual conta está no marketing (ela foi conectada antes desta separação). A loja considera ${d.remetente}; ao reconectar o marketing, ela confere.` : '',
+    ].filter(Boolean);
+    return `<section class="card mt-2" data-login><div class="card-head"><div><h2>E-mail dos códigos de login</h2><p>Usado só em “Entrar / Minha conta” da loja.</p></div>${badge(rotulo, tom)}</div><div class="card-body"><p>${texto}</p>` +
+      avisos.map((a) => `<p class="muted small mt-2">${esc(a)}</p>`).join('') +
+      `<p class="muted small mt-2">Códigos em 24 horas: ${num(total)} de ${num(l.limite)}${l.usados.reserva ? `, ${num(l.usados.reserva)} pela reserva` : ''}. Contagem à parte da recuperação por e-mail.</p>` +
+      (l.pode ? (l.situacao === 'desconectado' || l.situacao === 'expirado' ? `<p class="muted small mt-2">Endereço de retorno para o Google Cloud: <span class="mono recup-quebra">${esc(l.redirecionamento)}</span></p>` : '') +
+        '<div class="row mt-2">' + (['desconectado', 'expirado'].includes(l.situacao) || falhou && l.situacao === 'conectado' ? '<button type="button" class="btn btn--primary btn--sm" data-login-conectar>Conectar conta do login</button>' : '') +
+        (l.situacao === 'conectado' ? '<button type="button" class="btn btn--secondary btn--sm" data-login-testar>Enviar teste para mim</button>' : '') +
+        (l.separado ? '<button type="button" class="btn btn--ghost btn--sm" data-login-desconectar>Desconectar</button>' : '') + '</div>'
+        : '<p class="muted small mt-2">Só o dono da conta conecta.</p>') + '</div></section>';
+  };
   const kpi = (t, v, s, tom = '') => `<article class="kpi${tom ? ' kpi--' + tom : ''}"><span class="kpi-top">${esc(t)}</span><strong>${num(v)}</strong><small class="muted">${esc(s)}</small></article>`;
   const m = d.motivos;
 
-  box.innerHTML = titulo + avisoConexao() +
+  box.innerHTML = titulo + avisoConexao() + cartaoLogin() +
     (m.sem_aceite ? `<div class="notice mt-2">${icon('info', 18)}<div><b>${num(m.sem_aceite)} contato(s) sem aceite de e-mail.</b> Lista importada (CSV do TikTok, planilha) e pop-up do WhatsApp não provam que a pessoa aceitou receber e-mail. O aceite é gravado sozinho quando ela envia o formulário “Receba ofertas” da loja com o e-mail.${d.aceite.pode ? ' Se elas já aceitaram por outro caminho, registre como foi.<div class="row"><button type="button" class="btn btn--secondary btn--sm" data-ir-aceite>Registrar aceite</button></div>' : ''}</div></div>` : '') +
     (m.ja_recebeu ? `<div class="notice mt-2">${icon('info', 18)}<div><b>${num(m.ja_recebeu)} contato(s) de fora por terem recebido há menos de 30 dias.</b> Para poder mandar campanhas diferentes sem essa espera, rode a migração <span class="mono recup-quebra">${MIGRACAO_SEM_BLOQUEIO}</span> no SQL Editor do Supabase.</div></div>` : '') +
     '<section class="kpis mt-2">' + kpi('Podem receber', d.elegiveis, `de ${num(d.total)} contato(s) com e-mail`, d.elegiveis ? 'green' : '') + kpi('Sem aceite', m.sem_aceite || 0, 'não recebem', m.sem_aceite ? 'amber' : '') +
@@ -223,6 +248,17 @@ export async function recuperacaoEmail(box, ctx) {
     const { url } = await chamar(ctx, 'conectar');
     ctx.sujo = null;
     location.assign(url);
+  });
+  acao('[data-login-conectar]', async () => {
+    const { url } = await chamar(ctx, 'conectar_login');
+    ctx.sujo = null;
+    location.assign(url);
+  });
+  acao('[data-login-testar]', async () => { try { ctx.aviso((await chamar(ctx, 'testar_login')).mensagem); } finally { ctx.recarregar(); } });
+  acao('[data-login-desconectar]', async () => {
+    if (!(await confirmar({ titulo: 'Desconectar a conta do login?', texto: 'Os códigos de “Entrar” voltam a sair pelo Gmail do marketing. Quem já entrou continua na conta.', ok: 'Desconectar', perigo: true }))) return;
+    ctx.aviso((await chamar(ctx, 'desconectar_login')).mensagem);
+    ctx.recarregar();
   });
   acao('[data-desconectar]', async () => {
     if (!(await confirmar({ titulo: 'Desconectar o Gmail?', texto: 'Nenhum e-mail sai até alguém conectar de novo. O histórico continua.', ok: 'Desconectar', perigo: true }))) return;

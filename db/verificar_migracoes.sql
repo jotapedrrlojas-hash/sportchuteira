@@ -64,6 +64,7 @@ from (values
   ('070_recuperacao_whatsapp', to_regclass('sports.whatsapp_envios') is not null),
   ('071_sobre_publicavel', exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'sc_home' and p.prosrc like '%''about_page''%')),
   ('072_email_sem_bloqueio_30_dias', exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'sports' and p.proname = 'email_reservar' and p.prosrc like '%email_campanhas%')),
-  ('074_conta_cliente', to_regclass('sports.conta_dados') is not null)
+  ('074_conta_cliente', to_regclass('sports.conta_dados') is not null),
+  ('077_remetente_login', to_regclass('sports.gmail_conexao_login') is not null)
 ) as m(migracao, aplicada)
 order by migracao;
