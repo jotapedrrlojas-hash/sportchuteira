@@ -4,6 +4,7 @@ import { esc, icon, brl, badge, badgePedido, pagamentoDoPedido, situacoesPedido,
 import { compradorDoPedido, contatoHtml } from './clientes.js';
 import { novoPedidoManual } from './pedido-manual.js';
 import { apagarPedidos, PERFIS_APAGAR } from './pedidos-apagar.js';
+import { cartaoRastrocode } from './rastrocode-envio.js';
 import { contagensFilas, chipsFilas, explicacaoFila, listarFila, ultimaConsultaHtml, detalheFila, cobrancasHtml, remessaHtml, ligarPostagem } from './pedidos-filas.js';
 
 const PERFIS_MANUAL = ['superadmin', 'store_admin', 'gerente', 'atendimento'];
@@ -15,7 +16,7 @@ let ultimaVarredura = 0;
 let filtro = { busca: '', estado: '', fila: '' }, pagina = 0;
 const ESTADOS = [['', 'Todos'], ['awaiting_payment', 'Aguardando pagamento'], ['confirmed', 'A preparar'], ['preparing', 'Em preparação'], ['shipped', 'Enviados'], ['in_transit', 'Em trânsito'], ['delivered', 'Entregues'], ['cancelled', 'Cancelados'], ['refunded', 'Reembolsados']];
 // Ação principal de cada situação (todas abrem o pedido, já na parte certa).
-const ACAO_PRINCIPAL = { awaiting_payment: 'Ver pagamento', confirmed: 'Preparar', preparing: 'Enviar', shipped: 'Acompanhar', in_transit: 'Acompanhar' };
+const ACAO_PRINCIPAL = { awaiting_payment: 'Ver pagamento', confirmed: 'Preparar e enviar', preparing: 'Enviar', shipped: 'Acompanhar', in_transit: 'Acompanhar' };
 const TRANSPORTADORAS = ['Correios', 'Jadlog', 'Loggi', 'J&T Express', 'Total Express'];
 
 export async function pedidos(box, ctx) {
@@ -48,7 +49,7 @@ export async function pedidos(box, ctx) {
     { chave: 'status', titulo: 'Situação', classe: 'm-status', valor: (r) => (situacoesPedido[r.status] || [r.status])[0], html: (r) => badgePedido(r.status) },
     comConsulta ? { chave: 'consulta', titulo: 'Última consulta ao gateway', classe: 'm-oculto', sort: false, html: (r) => ultimaConsultaHtml(r.ultima_consulta) }
       : { chave: 'rastreio', titulo: 'Rastreio', classe: 'm-oculto', html: (r) => (r.rastreio ? `<span class="mono">${esc(r.rastreio)}</span>` : '<span class="muted">—</span>') },
-    { chave: 'abrir', titulo: '', sort: false, classe: 'actions-col m-acao', html: (r) => `<span class="btn btn--ghost btn--sm">${esc(ACAO_PRINCIPAL[r.status] || 'Detalhes')} ${icon('chevron', 14)}</span>` },
+    { chave: 'abrir', titulo: '', sort: false, classe: 'actions-col m-acao', html: (r) => `<span class="btn ${['confirmed', 'preparing'].includes(r.status) ? 'btn--primary' : 'btn--ghost'} btn--sm">${esc(ACAO_PRINCIPAL[r.status] || 'Detalhes')} ${icon('chevron', 14)}</span>` },
   ], dados, { vazio: filtro.fila ? 'Nenhum pedido nesta fila. Tudo em dia.' : filtro.busca || filtro.estado ? 'Nenhum pedido com esses filtros.' : 'Nenhum pedido registrado ainda.', aoClicar: (p) => detalhe(p, ctx) });
   box.querySelector('[data-tabela] table')?.classList.add('table--cards', 'table--pedidos');
   const manual = box.querySelector('[data-manual]');
@@ -81,7 +82,10 @@ async function detalhe(p, ctx) {
   catch (e) { d.corpo.innerHTML = empty({ icone: 'alert', titulo: 'Não foi possível carregar o pedido', texto: esc(e.message) }); return; }
   const [pagT, pagTom] = pagamentoDoPedido(p.status);
   const podeEnviar = ctx.pode('pedidos') && ['confirmed', 'preparing', 'shipped'].includes(p.status);
-  d.corpo.innerHTML =
+  // Pedido pago: enviar é o próximo passo, então vem primeiro (no celular, sem precisar rolar). Nos demais, junto da entrega.
+  const enviarPrimeiro = ['confirmed', 'preparing'].includes(p.status);
+  const lugarRastrocode = '<div data-rastrocode></div>';
+  d.corpo.innerHTML = (enviarPrimeiro ? lugarRastrocode : '') +
     `<section class="card"><div class="card-head"><h3>${icon('users', 18)} Cliente</h3></div><div class="card-body"><dl class="dl"><dt>Nome</dt><dd>${esc(p.cliente || 'Cliente sem cadastro')}</dd><dt>Pagamento</dt><dd>${badge(pagT, pagTom)}</dd><dt>Situação</dt><dd>${badgePedido(p.status)}</dd></dl>` +
     (comprador ? `<h4 class="mt-2">${icon('truck', 16)} Contato e endereço de entrega</h4>` + contatoHtml(comprador) +
       `<div class="row mt-1"><button type="button" class="btn btn--ghost btn--sm" data-cpf>${icon('eye', 15)} Mostrar CPF</button><span class="mono" data-cpf-valor></span></div>` +
@@ -97,11 +101,12 @@ async function detalhe(p, ctx) {
     `<section class="card"><div class="card-head"><h3>${icon('money', 18)} Valores</h3></div><div class="card-body"><div class="totals"><div><span>Subtotal</span><span>${esc(brl(info.subtotal))}</span></div>` +
     (info.desconto ? `<div><span>Desconto</span><span class="text-success">− ${esc(brl(info.desconto))}</span></div>` : '') +
     `<div><span>Frete</span><span>${info.frete ? esc(brl(info.frete)) : 'Grátis'}</span></div><div class="total"><span>Total</span><span>${esc(brl(info.total))}</span></div></div></div></section>` +
+    (enviarPrimeiro || p.status === 'delivered' ? '' : lugarRastrocode) +
     `<section class="card"><div class="card-head"><h3>${icon('truck', 18)} Entrega e rastreamento</h3></div><div class="card-body form">` +
     (p.rastreio ? `<dl class="dl"><dt>Código</dt><dd class="mono">${esc(p.rastreio)}</dd></dl>` : '<p class="muted">Nenhum envio registrado.</p>') +
     remessaHtml(fila, ctx.pode('pedidos') && ['confirmed', 'preparing'].includes(p.status)) +
     (p.status === 'confirmed' && ctx.pode('preparar') ? `<div class="notice">${icon('info', 18)}<div><b>Pagamento confirmado.</b> Inicie a preparação para separar os produtos.<div class="row"><button type="button" class="btn btn--primary btn--sm" data-preparar>${icon('box', 15)} Iniciar preparação</button></div></div></div>` : '') +
-    (podeEnviar ? `<form class="form" data-envio="enviar"><div class="form-grid"><label class="field"><span class="field-label">Transportadora</span><input name="transportadora" list="sc-transp" maxlength="80" required></label>` +
+    (podeEnviar ? `<form class="form" data-envio="enviar"><p class="muted"><small>Já postou por outra transportadora? Registre o código aqui, sem passar pela RastroCode.</small></p><div class="form-grid"><label class="field"><span class="field-label">Transportadora</span><input name="transportadora" list="sc-transp" maxlength="80" required></label>` +
       `<label class="field"><span class="field-label">Código de rastreio</span><input name="codigo" maxlength="64" required pattern="[A-Za-z0-9][A-Za-z0-9\\-]{2,63}" value="${esc(p.rastreio || '')}"></label></div>` +
       `<datalist id="sc-transp">${TRANSPORTADORAS.map((t) => `<option value="${esc(t)}">`).join('')}</datalist><div class="row"><button class="btn btn--primary">${icon('truck', 16)} ${p.status === 'shipped' ? 'Corrigir envio' : 'Registrar envio'}</button></div></form>` : '') +
     (ctx.pode('pedidos') && ['shipped', 'in_transit'].includes(p.status) ? `<div class="row">${p.status === 'shipped' ? '<button type="button" class="btn btn--secondary" data-envio-acao="em_transito">Marcar em trânsito</button>' : ''}<button type="button" class="btn btn--success" data-envio-acao="entregue">${icon('check', 16)} Marcar entregue</button></div>` : '') +
@@ -109,6 +114,8 @@ async function detalhe(p, ctx) {
     (PERFIS_APAGAR.includes(ctx.role) && ['awaiting_payment', 'cancelled', 'confirmed', 'preparing'].includes(p.status)
       ? `<div class="row"><span class="spacer"></span><button type="button" class="btn btn--ghost btn--sm" data-apagar-este>${icon('trash', 15)} Apagar este pedido (teste)</button></div>` : '');
   const pronto = (texto) => { d.fechar(); ctx.aviso(texto); ctx.recarregar(); };
+  const rastrocode = d.corpo.querySelector('[data-rastrocode]');
+  if (rastrocode) cartaoRastrocode(rastrocode, ctx, p, () => { d.fechar(); ctx.recarregar(); });
   ligarPostagem(d.corpo, ctx, p.numero, pronto);
   const este = d.corpo.querySelector('[data-apagar-este]');
   if (este) este.onclick = () => { d.fechar(); apagarPedidos(ctx, { numero: p.numero, aoApagar: () => ctx.recarregar() }); };

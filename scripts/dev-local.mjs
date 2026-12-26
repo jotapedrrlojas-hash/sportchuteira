@@ -23,6 +23,7 @@ import { createLojaCheckout } from '../server/loja-checkout.mjs';
 import { IMAGE_WIDTHS, imageKey } from '../server/imagens.mjs';
 import { integrationStatus, reportIntegrations } from '../server/integracoes.mjs';
 import { createRastrocodeClient } from '../server/rastrocode.mjs';
+import { rastrocodeFalso } from './rastrocode-falso.mjs';
 import { createRastrocodePainel } from '../server/rastrocode-painel.mjs';
 import { createPixAvulsoPainel } from '../server/pix-avulso-painel.mjs';
 import { cpfKey } from '../server/cpf-cripto.mjs';
@@ -170,6 +171,9 @@ if (withSamples) {
     const { rows: [o] } = await db.query(`INSERT INTO sports.orders (status, subtotal_cents, shipping_cents, created_at) VALUES ($1, 25990, 0, now() - interval '3 hours') RETURNING id, total_cents`, [status]);
     await db.query(`INSERT INTO sports.order_private_details (order_id, buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, neighborhood, city, state)
       VALUES ($1, 'Cliente exemplo', 'exemplo@local.test', '11900000000', '01010000', 'Rua Exemplo', '1', 'Centro', 'São Paulo', 'SP')`, [o.id]);
+    await db.query(`INSERT INTO sports.order_items (order_id, variant_id, sku_snapshot, product_snapshot, size_snapshot, color_snapshot, quantity, unit_price_cents)
+      SELECT $1, v.id, v.sku, p.name, v.size_label, v.color_label, 1, 25990 FROM sports.variants v JOIN sports.products p ON p.id = v.product_id
+      WHERE p.published_at IS NOT NULL ORDER BY p.slug LIMIT 1`, [o.id]);
     if (metodo) await db.query(`INSERT INTO sports.payments (order_id, provider, provider_charge_id, idempotency_key, amount_cents, status, expires_at, paid_at, method)
       VALUES ($1, 'mercadopago', $2, gen_random_uuid(), $3, $4, now() - interval '2 hours', CASE WHEN $5 THEN now() - interval '170 minutes' END, $6)`,
     [o.id, charge ?? 'local-diag-' + o.id, o.total_cents, pagamento, ['paid', 'refunded'].includes(pagamento), metodo]);
@@ -458,9 +462,10 @@ app.use(createWhatsappWebhook({ db, verifyToken: process.env.WHATSAPP_WEBHOOK_VE
 app.get('/local-whatsapp', (_req, res) => res.json(whatsFalso.estado.mensagens));
 
 // Aba Rastreio (RastroCode): sem RASTROCODE_API_KEY no ambiente, a tela mostra "Sem chave" e nada é enviado.
+// RASTROCODE_FALSO=201 (ou 422, 429, 500…) responde aqui mesmo, sem rede, para conferir as telas.
 app.use(createRastrocodePainel({
   db, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`], cpfKey: chaveCpfLocal,
-  client: createRastrocodeClient({ apiKey: process.env.RASTROCODE_API_KEY?.trim(), baseUrl: process.env.RASTROCODE_API_BASE_URL || 'https://app.rastrocode.site' }),
+  client: process.env.RASTROCODE_FALSO ? createRastrocodeClient({ apiKey: 'chave-falsa-so-local', fetchImpl: rastrocodeFalso(Number(process.env.RASTROCODE_FALSO)) }) : createRastrocodeClient({ apiKey: process.env.RASTROCODE_API_KEY?.trim(), baseUrl: process.env.RASTROCODE_API_BASE_URL || 'https://app.rastrocode.site' }),
   verifyToken: async (token) => sessaoLocal(token)?.sub ?? null,
 }));
 

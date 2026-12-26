@@ -77,7 +77,15 @@ Todas são aditivas (só criam funções/tabelas). Mesmo assim, confira que o ba
 
 ## 5. Entrega e rastreio
 - [ ] Para cada pedido pago: painel → Pedidos → "Iniciar preparação" → "Registrar envio" (transportadora + código). O cliente vê em `/rastrear-pedido`.
-- [ ] Rastrocode: só se quiser envio automático — revogar a chave antiga, gerar nova e obter a documentação do formato do pedido. O widget de rastreio deles **não** deve voltar (gera movimentações fictícias; ver `docs/AUDITORIA.md`).
+- [ ] RastroCode: pedir ao suporte deles a documentação que falta (o site responde 403 sem login). A loja usa hoje `POST /api/v1/orders` e `GET /api/v1/balance`. Perguntar:
+  1. Existe consulta de um pedido (por `transaction_id` ou `tracking_code`)? Endereço, campos e lista de `status` possíveis.
+  2. Existe consulta de eventos de rastreio (data, local, descrição)? São eventos **reais** da transportadora? O widget antigo gerava movimentações fictícias e **não** deve voltar (ver `docs/AUDITORIA.md`).
+  3. Existe webhook? Eventos, formato, como validar a assinatura, política de reenvio e IPs.
+  4. Repetir o mesmo `transaction_id` cria outro pedido ou devolve o existente? Qual código HTTP?
+  5. Formato dos erros, limite de requisições e se enviam `Retry-After`.
+  6. Com `awaiting_credit: true`, como obter o código depois de colocar crédito?
+  7. Dá para cancelar um envio pela API? Existe ambiente de testes?
+  8. Formato da resposta de saldo e custo por envio.
 
 ## 6. Domínios e e-mail
 - [ ] Registros SPF e DMARC (TXT) do domínio, antes de enviar e-mails.
