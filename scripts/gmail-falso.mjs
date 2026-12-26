@@ -4,10 +4,12 @@
  *
  * estado.proximo = 400 | 401 | 403 | 429 | 500 | 'queda'  → o próximo envio falha assim.
  * estado.refresh = 'invalid_grant'                        → a autorização venceu.
+ * estado.bloqueadas = { 'conta@x': 403 | 429 | 'invalid_grant' | 'queda' } → só aquela conta falha.
+ * Código de autorização 'conta:EMAIL' conecta outra conta Google e devolve o id_token dela; os outros códigos usam a conta padrão.
  * No ambiente local, destinatário com "falha" recebe 400 e com "incerto" fica sem resposta.
  */
 export function createGmailFalso() {
-  const estado = { mensagens: [], chamadas: [], proximo: null, refresh: null, escopo: 'https://www.googleapis.com/auth/gmail.send', revogados: [] };
+  const estado = { mensagens: [], chamadas: [], proximo: null, refresh: null, bloqueadas: {}, escopo: 'https://www.googleapis.com/auth/gmail.send', revogados: [] };
   const json = (status, corpo) => ({ ok: status < 300, status, json: async () => corpo });
   async function fetchImpl(url, opcoes = {}) {
     const u = new URL(url);
@@ -16,22 +18,31 @@ export function createGmailFalso() {
       const p = new URLSearchParams(opcoes.body);
       if (p.get('grant_type') === 'authorization_code') {
         if (p.get('code') === 'codigo-ruim') return json(400, { error: 'invalid_grant' });
+        const email = /^conta:(.+)$/.exec(p.get('code'))?.[1];
+        if (email) {
+          const corpo = { iss: 'https://accounts.google.com', aud: p.get('client_id'), sub: 'sub-' + email, email, email_verified: true };
+          return json(200, { access_token: 'acesso:' + email, refresh_token: 'refresh:' + email, expires_in: 3599, token_type: 'Bearer',
+            scope: 'openid https://www.googleapis.com/auth/userinfo.email ' + estado.escopo, id_token: `x.${Buffer.from(JSON.stringify(corpo)).toString('base64url')}.x` });
+        }
         return json(200, { access_token: 'acesso-falso', refresh_token: 'refresh-falso-123', expires_in: 3599, scope: estado.escopo, token_type: 'Bearer' });
       }
+      const outra = /^refresh:(.+)$/.exec(p.get('refresh_token'))?.[1];
+      if (outra) return estado.bloqueadas[outra] === 'invalid_grant' ? json(400, { error: 'invalid_grant' }) : json(200, { access_token: 'acesso:' + outra, expires_in: 3599, scope: estado.escopo, token_type: 'Bearer' });
       if (estado.refresh) return json(400, { error: estado.refresh });
       return p.get('refresh_token') === 'refresh-falso-123' ? json(200, { access_token: 'acesso-falso', expires_in: 3599, scope: estado.escopo, token_type: 'Bearer' }) : json(400, { error: 'invalid_grant' });
     }
     if (u.href === 'https://oauth2.googleapis.com/revoke') { estado.revogados.push(new URLSearchParams(opcoes.body).get('token')); return json(200, {}); }
     if (u.href === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') {
-      if (opcoes.headers?.Authorization !== 'Bearer acesso-falso') return json(401, {});
+      const conta = /^Bearer acesso(?:-falso|:(.+))$/.exec(opcoes.headers?.Authorization ?? '');
+      if (!conta) return json(401, {});
       const mime = Buffer.from(JSON.parse(opcoes.body).raw, 'base64url').toString('utf8');
       const para = /^To: (.*)$/m.exec(mime)?.[1].trim() ?? '';
-      const falha = estado.proximo ?? (para.includes('falha') ? 400 : para.includes('incerto') ? 'queda' : null);
+      const falha = estado.proximo ?? estado.bloqueadas[conta[1] ?? 'padrao'] ?? (para.includes('falha') ? 400 : para.includes('incerto') ? 'queda' : null);
       estado.proximo = null;
       if (falha === 'queda') throw new TypeError('fetch failed');
       if (falha) return json(falha, { error: { code: falha, errors: [{ reason: falha === 403 ? 'userRateLimitExceeded' : 'erro' }] } });
       const id = 'msg' + String(estado.mensagens.length + 1).padStart(6, '0');
-      estado.mensagens.push({ id, para, mime, ...lerMime(mime) });
+      estado.mensagens.push({ id, conta: conta[1] ?? 'padrao', para, mime, ...lerMime(mime) });
       return json(200, { id, threadId: id, labelIds: ['SENT'] });
     }
     throw new Error('Gmail falso: chamada inesperada para ' + u.host);

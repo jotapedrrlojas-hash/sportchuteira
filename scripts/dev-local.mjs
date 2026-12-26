@@ -448,11 +448,15 @@ app.use(createPainelRoutes({ db, express, cpfKey: chaveCpfLocal, pagamentos: () 
 const gmailFalso = createGmailFalso();
 const gmailLocal = createGmail({ clientId: 'local.apps.googleusercontent.com', clientSecret: randomUUID(), redirectUri: ORIGIN + '/api/gmail/callback', fetchImpl: gmailFalso.fetchImpl });
 gmailLocal.urlAutorizacao = (estado) => `${ORIGIN}/api/gmail/callback?code=codigo-local&state=${estado}`;
-app.use(createRecuperacaoEmail({ db, gmail: gmailLocal, origem: ORIGIN, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`], painelUrl: ORIGIN + '/admin#/recuperacao-email', liberado: true, pausaMs: 200,
+// Conta separada dos códigos de login (migração 077): outra conta falsa. LOCAL_LOGIN_BLOQUEADO=403 mostra o código saindo pela reserva.
+const gmailLoginLocal = createGmail({ clientId: 'local.apps.googleusercontent.com', clientSecret: randomUUID(), uso: 'login', redirectUri: ORIGIN + '/api/gmail/callback', fetchImpl: gmailFalso.fetchImpl });
+gmailLoginLocal.urlAutorizacao = (estado) => `${ORIGIN}/api/gmail/callback?code=conta:codigos.local@example.test&state=${estado}`;
+if (process.env.LOCAL_LOGIN_BLOQUEADO) gmailFalso.estado.bloqueadas['codigos.local@example.test'] = Number(process.env.LOCAL_LOGIN_BLOQUEADO) || process.env.LOCAL_LOGIN_BLOQUEADO;
+app.use(createRecuperacaoEmail({ db, gmail: gmailLocal, gmailLogin: gmailLoginLocal, origem: ORIGIN, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`], painelUrl: ORIGIN + '/admin#/recuperacao-email', liberado: true, pausaMs: 200,
   auth: { getUser: async (tk) => (sessaoLocal(tk) ? { data: { user: { id: adminId, email: ADMIN_EMAIL } } } : { error: new Error('sessão local inválida') }) } }));
 // Conta do cliente (migração 074): o Gmail falso já começa conectado. Entre com cliente@example.test e leia o código em /local-gmail.
 await db.query("INSERT INTO sports.gmail_conexao (token_cifrado, situacao, conectado_em) VALUES ($1, 'conectado', now())", [gmailLocal.cifrar('refresh-falso-123')]);
-const contaLocal = createContaCliente({ db, gmail: gmailLocal, origem: ORIGIN, cpfKey: chaveCpfLocal });
+const contaLocal = createContaCliente({ db, gmail: gmailLocal, gmailLogin: gmailLoginLocal, origem: ORIGIN, cpfKey: chaveCpfLocal });
 app.get('/local-gmail', (_req, res) => res.json(gmailFalso.estado.mensagens.map(({ para, assunto, de, listUnsubscribe, texto }) => ({ para, assunto, de, listUnsubscribe, texto }))));
 
 // Recuperação por WhatsApp (migração 070): Meta FALSA. Modelos aprovados de exemplo e envios só em memória, em /local-whatsapp.

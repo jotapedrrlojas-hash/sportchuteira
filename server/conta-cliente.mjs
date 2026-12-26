@@ -14,14 +14,14 @@
  *   O e-mail só é enviado a quem já comprou: ninguém usa a loja para disparar mensagens a terceiros.
  * - O código vale 10 minutos, 5 tentativas e um uso, só no navegador que pediu. No banco ficam apenas hashes.
  * - Toda consulta de pedido filtra pelo e-mail da sessão.
- * - Sem a migração, sem o Gmail conectado ou com LOGIN_CLIENTE=desligado, a entrada some e a loja segue como antes.
+ * - Sem a migração, sem um Gmail conectado ou com LOGIN_CLIENTE=desligado, a entrada some e a loja segue como antes.
  */
 import express from 'express';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { waitUntil } from '@vercel/functions';
 import { limitar } from './limite-banco.mjs';
 import { esc, brl, icon } from './store-markup.mjs';
-import { ErroGmail, montarMime, abrirConexaoGmail, marcarGmailExpirado } from './gmail.mjs';
+import { createRemetenteLogin, LIMITE_CODIGOS_DIA } from './remetente-login.mjs';
 import { primeiroNome } from './recuperacao-email.mjs';
 import { parseBuyer, UFS } from './loja-checkout.mjs';
 import { carregarRastreio, resultadoRastreio } from './rastreio-publico.mjs';
@@ -31,8 +31,6 @@ const MIN = 60_000;
 export const CODIGO_MINUTOS = 10;
 export const CODIGO_TENTATIVAS = 5;
 export const SESSAO_DIAS = 30;
-/** Teto próprio dos códigos em 24 h: separado dos 100 da recuperação por e-mail. O Gmail gratuito aceita cerca de 500 por dia. */
-export const LIMITE_CODIGOS_DIA = 200;
 const CODIGOS_POR_EMAIL_HORA = 5;
 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
@@ -77,13 +75,14 @@ export function montarEmailCodigo(codigo) {
 }
 
 /**
- * gmail: cliente de gmail.mjs (null = sem chaves). origem: APP_ORIGIN. cpfKey: só para mostrar o CPF mascarado.
+ * gmail / gmailLogin: clientes de gmail.mjs do marketing e do login (null = sem chaves); a escolha é de remetente-login.mjs. origem: APP_ORIGIN. cpfKey: só para mostrar o CPF mascarado.
  * segundoPlano: recebe a promessa do envio (waitUntil na Vercel).
  */
-export function createContaCliente({ db, gmail = null, origem, ligado = true, cpfKey = null, limiteDia = LIMITE_CODIGOS_DIA, limites = {},
+export function createContaCliente({ db, gmail = null, gmailLogin = null, limiteReserva, origem, ligado = true, cpfKey = null, limiteDia = LIMITE_CODIGOS_DIA, limites = {},
   segundoPlano = waitUntil, log = console.error }) {
   const lim = { pedirIp: 15, pedirEmail: CODIGOS_POR_EMAIL_HORA, entrarIp: 30, ...limites };
   const seguro = origem.startsWith('https:');
+  const remetente = createRemetenteLogin({ db, gmail, gmailLogin, limiteReserva, log });
   const SESSAO = (seguro ? '__Host-' : '') + 'sc_conta';
   const DESAFIO = (seguro ? '__Host-' : '') + 'sc_conta_codigo';
 
@@ -98,15 +97,14 @@ export function createContaCliente({ db, gmail = null, origem, ligado = true, cp
 
   // ---------- disponibilidade (conferida no máximo uma vez por minuto) ----------
   let estado = { em: 0, valor: null };
-  /** { tabelas, envio }: tabelas = migração 074; envio = Gmail conectado. */
+  /** { tabelas, envio }: tabelas = migração 074; envio = há uma conta conectada para mandar o código. */
   async function situacao() {
     if (!ligado) return { tabelas: false, envio: false };
     if (!estado.valor || Date.now() - estado.em > MIN) {
       const valor = (async () => {
-        const { rows: [t] } = await db.query("SELECT to_regclass('sports.conta_dados') IS NOT NULL AS conta, to_regclass('sports.gmail_conexao') IS NOT NULL AS gmail");
+        const { rows: [t] } = await db.query("SELECT to_regclass('sports.conta_dados') IS NOT NULL AS conta");
         if (!t.conta) return { tabelas: false, envio: false };
-        const { rows: [c] } = gmail && t.gmail ? await db.query('SELECT situacao FROM sports.gmail_conexao WHERE singleton') : { rows: [] };
-        return { tabelas: true, envio: c?.situacao === 'conectado' };
+        return { tabelas: true, envio: await remetente.disponivel() };
       })().catch((e) => { log('conta.situacao', codigoErro(e)); return { tabelas: false, envio: false }; });
       estado = { em: Date.now(), valor };
     }
@@ -140,18 +138,10 @@ export function createContaCliente({ db, gmail = null, origem, ligado = true, cp
            AND (SELECT count(*) FROM sports.conta_codigos x WHERE x.criado_em > now() - interval '24 hours') < $5
          RETURNING id`, [email, hash(desafio), hash(desafio + ':' + codigo), CODIGO_MINUTOS, limiteDia]);
       if (!c) return;
-      let cifrado = null;
-      try {
-        const g = await abrirConexaoGmail(db, gmail);
-        cifrado = g.cifrado;
-        await gmail.enviar(g.acesso, montarMime({ ...montarEmailCodigo(codigo), para: email, transacional: true }));
-      } catch (e) {
-        const g = e instanceof ErroGmail ? e : { codigo: 'ERRO_INTERNO', resultado: 'falhou' };
-        log('conta.codigo.envio', g.codigo);
-        if (cifrado) await marcarGmailExpirado(db, g.codigo, cifrado);
-        if (g.codigo === 'AUTORIZACAO_EXPIRADA') estado = { em: 0, valor: null };
+      try { await remetente.enviarCodigo(c.id, { ...montarEmailCodigo(codigo), para: email }); } catch (e) {
+        estado = { em: 0, valor: null }; // confere de novo se ainda há por onde enviar
         // Com certeza não saiu: devolve a vaga no limite do dia. "Incerto" continua valendo (o e-mail pode ter chegado).
-        if (g.resultado === 'falhou') await db.query('DELETE FROM sports.conta_codigos WHERE id = $1', [c.id]);
+        if (e.resultado !== 'incerto') await db.query('DELETE FROM sports.conta_codigos WHERE id = $1', [c.id]);
       }
     } catch (e) { log('conta.codigo', codigoErro(e)); }
   }

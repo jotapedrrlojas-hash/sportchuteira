@@ -11,6 +11,7 @@
  *     registrar_aceite { emails, canal, prova, declaro }  a equipe declara como as pessoas aceitaram (só gerência)
  *     remover_aceite { email }                        desfaz só o que foi registrado pela equipe
  *     conectar | desconectar                          conta do Gmail (só o dono)
+ *     conectar_login | desconectar_login | testar_login   conta separada dos códigos de "Entrar" (077, só o dono); marketing nunca sai por ela
  *   GET  /api/gmail/callback                          volta do Google depois da autorização
  *   GET/POST /descadastro/:token                      link do e-mail (página e "um clique" do Gmail)
  *
@@ -22,7 +23,8 @@ import { rateLimit } from 'express-rate-limit';
 import { limitar } from './limite-banco.mjs';
 import { esc } from './store-markup.mjs';
 import { site } from './store-config.mjs';
-import { GMAIL_REMETENTE, ErroGmail, montarMime, abrirConexaoGmail, marcarGmailExpirado } from './gmail.mjs';
+import { GMAIL_REMETENTE, CONEXOES, ErroGmail, montarMime, abrirConexaoGmail, marcarGmailExpirado, mesmaConta } from './gmail.mjs';
+import { createRemetenteLogin, esquemaConexoes, lerConexoes, LIMITE_CODIGOS_DIA, LIMITE_RESERVA_DIA } from './remetente-login.mjs';
 
 export const PERFIS_RECUPERACAO = ['superadmin', 'store_admin', 'gerente', 'marketing'];
 const PERFIS_CONEXAO = ['superadmin'];
@@ -56,6 +58,7 @@ const MENSAGENS = {
   SEM_TOKEN_DE_ATUALIZACAO: 'O Google não devolveu a autorização permanente. Remova o acesso em myaccount.google.com/permissions e conecte de novo.',
   SEM_RESPOSTA: 'O Gmail não respondeu a tempo: o e-mail pode ter saído. Confira em "Enviados" no Gmail; a loja não envia de novo.',
   LIMITE_DO_GMAIL: 'O Gmail atingiu o limite de envios. Espere até 24 horas.',
+  SEM_IDENTIDADE: 'O Google não informou qual conta autorizou, então nada foi conectado. Tente de novo.',
   SEM_PERMISSAO: 'O Gmail recusou: confira se a Gmail API está ativada no projeto do Google Cloud e conecte de novo.',
 };
 export const mensagemErro = (codigo) => MENSAGENS[codigo]
@@ -112,7 +115,7 @@ export function montarEmail({ assunto, mensagem, nome = '', aceiteEm = null, ace
 const codigoBanco = (error) => (/^[A-Z0-9_]{1,40}$/.test(error?.code ?? '') ? error.code : 'SEM_CODIGO');
 
 /** gmail: cliente de gmail.mjs (ou null, com faltam = variáveis ausentes). liberado: envio para clientes ligado. */
-export function createRecuperacaoEmail({ db, auth, gmail = null, faltam = [], origem, allowedOrigins = [], painelUrl = null, liberado = false,
+export function createRecuperacaoEmail({ db, auth, gmail = null, faltam = [], gmailLogin = null, faltamLogin = [], origem, allowedOrigins = [], painelUrl = null, liberado = false,
   limiteDia = LIMITE_DIA, pausaMs = 1100, porMinuto = 90, log = console.error }) {
   const router = express.Router();
   const base = '/api/painel/recuperacao-email';
@@ -152,7 +155,66 @@ export function createRecuperacaoEmail({ db, auth, gmail = null, faltam = [], or
 
   const conexao = async () => (await db.query('SELECT token_cifrado, situacao, conectado_em FROM sports.gmail_conexao WHERE singleton')).rows[0] ?? { situacao: 'desconectado' };
   const marcarExpirada = (codigo, cifrado) => marcarGmailExpirado(db, codigo, cifrado);
-  const abrirGmail = () => abrirConexaoGmail(db, gmail);
+  const abrirGmail = () => abrirConexaoGmail(db, gmail); // sempre a conexão do marketing
+
+  // ---------- duas conexões independentes: marketing (059) e códigos de login (077) ----------
+  const clientes = { marketing: gmail, login: gmailLogin };
+  const faltamDe = { marketing: faltam, login: faltamLogin };
+  const NOMES = { marketing: 'marketing', login: 'códigos de login' };
+  const remetenteLogin = createRemetenteLogin({ db, gmail, gmailLogin, log });
+  const temLogin = async () => (await esquemaConexoes(db)).login;
+  const contaDe = (c) => (c?.conta_id ? { id: c.conta_id, email: c.conta_email } : null);
+  const ativa = (c) => ['conectado', 'expirado'].includes(c?.situacao);
+  /** Contas que a conexão `uso` não pode usar. O remetente do marketing é fixo, mesmo antes de o Google confirmar a conta dele. */
+  function contasDaOutra(uso, conexoes) {
+    if (uso === 'marketing') return ativa(conexoes.login) ? [contaDe(conexoes.login)] : [];
+    return [{ email: GMAIL_REMETENTE }, ...(ativa(conexoes.marketing) ? [contaDe(conexoes.marketing)] : [])];
+  }
+  /** No mesmo cliente OAuth, revogar uma conta derruba também a outra conexão, se for a mesma conta: na dúvida, não revoga. */
+  function podeRevogar(uso, conta, conexoes) {
+    const outra = conexoes[uso === 'login' ? 'marketing' : 'login'];
+    if (!ativa(outra) || clientes.login?.clientId !== clientes.marketing?.clientId) return true;
+    return Boolean(conta && contaDe(outra) && !mesmaConta(conta, contaDe(outra)));
+  }
+  async function conectar(uso, req, res) {
+    if (!PERFIS_CONEXAO.includes(req.admin.role)) return responde(res, 403, 'Só o dono da conta conecta o Gmail.');
+    if (!clientes[uso]) return responde(res, 409, 'Cadastre na Vercel: ' + faltamDe[uso].join(' e ') + '.');
+    const { login, identidade } = await esquemaConexoes(db);
+    if (uso === 'login' && !login) return responde(res, 409, 'Rode a migração 077_remetente_login.sql no SQL Editor do Supabase antes de conectar.');
+    const estado = novoToken();
+    await db.query(`INSERT INTO sports.${CONEXOES[uso]} (singleton, estado_hash, estado_expira, estado_por) VALUES (true, $1, now() + interval '10 minutes', $2)
+      ON CONFLICT (singleton) DO UPDATE SET estado_hash = excluded.estado_hash, estado_expira = excluded.estado_expira, estado_por = excluded.estado_por`, [hash(estado), req.admin.id]);
+    responde(res, 200, '', { url: clientes[uso].urlAutorizacao(estado, { identidade: uso === 'login' || identidade }) });
+  }
+  async function desconectar(uso, req, res) {
+    if (!PERFIS_CONEXAO.includes(req.admin.role)) return responde(res, 403, 'Só o dono da conta desconecta o Gmail.');
+    const { login, identidade } = await esquemaConexoes(db);
+    if (uso === 'login' && !login) return responde(res, 409, 'A conta do login ainda não existe.');
+    const { rows: [c] } = await db.query(`SELECT token_cifrado FROM sports.${CONEXOES[uso]} WHERE singleton`);
+    const conexoes = await lerConexoes(db);
+    let revogado = false;
+    if (clientes[uso] && c?.token_cifrado && podeRevogar(uso, contaDe(conexoes[uso]), conexoes)) {
+      try { revogado = await clientes[uso].revogar(clientes[uso].decifrar(c.token_cifrado)); } catch { /* chave trocada: só apaga daqui */ }
+    }
+    await db.query(`UPDATE sports.${CONEXOES[uso]} SET token_cifrado = NULL, situacao = 'desconectado', conectado_em = NULL, estado_hash = NULL
+      ${uso === 'login' || identidade ? ', conta_id = NULL, conta_email = NULL' : ''}${uso === 'login' ? ', falha_codigo = NULL, falha_em = NULL' : ''} WHERE singleton`);
+    await auditar(req.admin.id, uso === 'login' ? 'desconectar_login' : 'desconectar', null);
+    responde(res, 200, revogado ? 'Gmail desconectado.' : 'Desconectado da loja. Confira também em myaccount.google.com/permissions.');
+  }
+  /** Situação da conta do login para o painel. Nada de token, "sub" ou código. */
+  async function estadoLogin(dono) {
+    const { migrado, login, marketing } = await lerConexoes(db);
+    const usados = { login: 0, marketing: 0, reserva: 0 };
+    if (migrado && (await db.query("SELECT to_regclass('sports.conta_codigos') IS NOT NULL AS ok")).rows[0].ok) {
+      const { rows } = await db.query("SELECT remetente, count(*)::int AS n FROM sports.conta_codigos WHERE remetente IS NOT NULL AND criado_em > now() - interval '24 hours' GROUP BY 1");
+      for (const x of rows) usados[x.remetente] = x.n;
+    }
+    return { situacao: !migrado ? 'sem_migracao' : !gmailLogin ? 'sem_chaves' : login?.situacao ?? 'desconectado', separado: ativa(login), faltam: faltamLogin,
+      email: login?.conta_email ?? null, conectado_em: login?.conectado_em ?? null, pode: dono, redirecionamento: dono ? `${origem}/api/gmail/callback` : null,
+      cliente_proprio: Boolean(gmailLogin && gmailLogin.clientId !== gmail?.clientId), reserva: Boolean(gmail && marketing?.situacao === 'conectado'),
+      marketing_confirmado: Boolean(contaDe(marketing)), falha: login?.falha_codigo ? { em: login.falha_em, texto: mensagemErro(login.falha_codigo) } : null,
+      usados, limite: LIMITE_CODIGOS_DIA, limite_reserva: LIMITE_RESERVA_DIA };
+  }
 
   /** Reserva no banco, envia e registra o resultado. Devolve { email, situacao, motivo?, codigo?, parar? }. */
   async function enviarUm({ tipo, campanha = null, email, assunto, mensagem, quem, sessao }) {
@@ -189,7 +251,7 @@ export function createRecuperacaoEmail({ db, auth, gmail = null, faltam = [], or
       const motivos = {};
       for (const x of contatos) for (const m of x.motivos) motivos[m] = (motivos[m] ?? 0) + 1;
       const dono = PERFIS_CONEXAO.includes(req.admin.role);
-      responde(res, 200, '', { remetente: GMAIL_REMETENTE, meu_email: req.admin.email, liberado, lote: LOTE, limite: { dia: limiteDia, usados: u.n },
+      responde(res, 200, '', { login: await estadoLogin(dono), remetente: GMAIL_REMETENTE, meu_email: req.admin.email, liberado, lote: LOTE, limite: { dia: limiteDia, usados: u.n },
         conexao: { faltam, situacao: gmail ? c.situacao : 'sem_chaves', conectado_em: c.conectado_em ?? null, pode: dono, redirecionamento: dono ? `${origem}/api/gmail/callback` : null },
         aceite: { pode: PERFIS_ACEITE.includes(req.admin.role), canais: CANAIS_ACEITE, lote: MAX_ACEITES, origem: ACEITE_MANUAL },
         padrao: PADRAO, total: contatos.length, elegiveis: contatos.filter((x) => !x.motivos.length).length, motivos, contatos: contatos.slice(0, 2000) });
@@ -277,22 +339,19 @@ export function createRecuperacaoEmail({ db, auth, gmail = null, faltam = [], or
       await auditar(req.admin.id, 'remover_aceite', null);
       responde(res, 200, 'Aceite removido. O contato não recebe mais e-mails por aqui.');
     },
-    async conectar(req, res) {
-      if (!PERFIS_CONEXAO.includes(req.admin.role)) return responde(res, 403, 'Só o dono da conta conecta o Gmail.');
-      if (!gmail) return responde(res, 409, 'Cadastre na Vercel: ' + faltam.join(' e ') + '.');
-      const estado = novoToken();
-      await db.query(`INSERT INTO sports.gmail_conexao (singleton, estado_hash, estado_expira, estado_por) VALUES (true, $1, now() + interval '10 minutes', $2)
-        ON CONFLICT (singleton) DO UPDATE SET estado_hash = excluded.estado_hash, estado_expira = excluded.estado_expira, estado_por = excluded.estado_por`, [hash(estado), req.admin.id]);
-      responde(res, 200, '', { url: gmail.urlAutorizacao(estado) });
-    },
-    async desconectar(req, res) {
-      if (!PERFIS_CONEXAO.includes(req.admin.role)) return responde(res, 403, 'Só o dono da conta desconecta o Gmail.');
-      const c = await conexao();
-      let revogado = false;
-      if (gmail && c.token_cifrado) { try { revogado = await gmail.revogar(gmail.decifrar(c.token_cifrado)); } catch { /* chave trocada: só apaga daqui */ } }
-      await db.query("UPDATE sports.gmail_conexao SET token_cifrado = NULL, situacao = 'desconectado', conectado_em = NULL, estado_hash = NULL WHERE singleton");
-      await auditar(req.admin.id, 'desconectar', null);
-      responde(res, 200, revogado ? 'Gmail desconectado.' : 'Desconectado da loja. Confira também em myaccount.google.com/permissions.');
+    conectar: (req, res) => conectar('marketing', req, res),
+    desconectar: (req, res) => desconectar('marketing', req, res),
+    conectar_login: (req, res) => conectar('login', req, res),
+    desconectar_login: (req, res) => desconectar('login', req, res),
+    async testar_login(req, res) {
+      if (!PERFIS_CONEXAO.includes(req.admin.role)) return responde(res, 403, 'Só o dono da conta testa o e-mail do login.');
+      if (!req.admin.email) return responde(res, 400, 'Sua conta do painel não tem e-mail.');
+      if (!(await temLogin())) return responde(res, 409, 'Rode a migração 077_remetente_login.sql no SQL Editor do Supabase.');
+      // Só para quem está logado, e só pela conta do login: aqui a reserva esconderia o problema.
+      const texto = 'Teste do e-mail que envia os códigos de "Entrar" da SportsChuteiras. Se ele chegou, a conta do login está funcionando.';
+      await remetenteLogin.testar({ para: req.admin.email, assunto: '[Teste] E-mail dos códigos de login', texto, html: `<p>${esc(texto)}</p>` });
+      await auditar(req.admin.id, 'testar_login', null);
+      responde(res, 200, 'Teste enviado para ' + req.admin.email + '. Confira o remetente.');
     },
   };
   router.post(base, async (req, res, next) => {
@@ -321,15 +380,31 @@ export function createRecuperacaoEmail({ db, auth, gmail = null, faltam = [], or
   router.get('/api/gmail/callback', callbackLimite, async (req, res) => {
     const { state, code, error } = req.query;
     try {
-      if (!gmail || typeof state !== 'string' || !TOKEN.test(state)) return pagina(res, 400, 'Link inválido', 'Abra o painel e clique em Conectar Gmail.');
-      const { rows: [c] } = await db.query(`UPDATE sports.gmail_conexao SET estado_hash = NULL WHERE singleton AND estado_hash = $1 AND estado_expira > now()
-        AND EXISTS (SELECT 1 FROM sports.admins a WHERE a.subject_id = estado_por AND a.active AND a.role = 'superadmin') RETURNING estado_por`, [hash(state)]);
-      if (!c) return pagina(res, 400, 'Link vencido', 'Volte ao painel e clique em Conectar Gmail de novo.');
+      if (typeof state !== 'string' || !TOKEN.test(state)) return pagina(res, 400, 'Link inválido', 'Abra o painel e clique em Conectar Gmail.');
+      // O "state" diz de qual conexão é a volta: o endereço de retorno é o mesmo para as duas.
+      const { login, identidade } = await esquemaConexoes(db);
+      let uso, c;
+      for (uso of login ? ['marketing', 'login'] : ['marketing']) {
+        ({ rows: [c] } = await db.query(`UPDATE sports.${CONEXOES[uso]} SET estado_hash = NULL WHERE singleton AND estado_hash = $1 AND estado_expira > now()
+          AND EXISTS (SELECT 1 FROM sports.admins a WHERE a.subject_id = estado_por AND a.active AND a.role = 'superadmin') RETURNING estado_por`, [hash(state)]));
+        if (c) break;
+      }
+      if (!c || !clientes[uso]) return pagina(res, 400, 'Link vencido', 'Volte ao painel e clique em Conectar Gmail de novo.');
       if (error || typeof code !== 'string' || !code || code.length > 2000) return pagina(res, 400, 'Gmail não conectado', 'A autorização foi cancelada. Nada mudou.');
-      const refresh = await gmail.trocarCodigo(code);
-      await db.query("UPDATE sports.gmail_conexao SET token_cifrado = $1, situacao = 'conectado', conectado_em = now(), conectado_por = $2 WHERE singleton", [gmail.cifrar(refresh), c.estado_por]);
-      await auditar(c.estado_por, 'conectar', null);
-      return pagina(res, 200, 'Gmail conectado', `Volte ao painel, envie um teste para você e confira se o remetente é ${GMAIL_REMETENTE}.`);
+      const conexoes = await lerConexoes(db);
+      const { refresh, conta } = await clientes[uso].trocarCodigo(code, { podeRevogar: (x) => podeRevogar(uso, x, conexoes) });
+      if (uso === 'login' && !conta) throw new ErroGmail('SEM_IDENTIDADE');
+      if (contasDaOutra(uso, conexoes).some((x) => mesmaConta(conta, x))) {
+        // Não revoga: a autorização pode ser a mesma que a outra conexão está usando.
+        return pagina(res, 409, 'Conta repetida', `${conta.email} é a conta de ${NOMES[uso === 'login' ? 'marketing' : 'login']}. Escolha outra conta Google para ${NOMES[uso]}: com a mesma, um bloqueio pararia os dois. Nada mudou.`);
+      }
+      const guardaConta = uso === 'login' || identidade;
+      await db.query(`UPDATE sports.${CONEXOES[uso]} SET token_cifrado = $1, situacao = 'conectado', conectado_em = now(), conectado_por = $2
+        ${guardaConta ? ', conta_id = $3, conta_email = $4' : ''}${uso === 'login' ? ', falha_codigo = NULL, falha_em = NULL' : ''} WHERE singleton`,
+      [clientes[uso].cifrar(refresh), c.estado_por, ...(guardaConta ? [conta?.id ?? null, conta?.email ?? null] : [])]);
+      await auditar(c.estado_por, uso === 'login' ? 'conectar_login' : 'conectar', null);
+      return pagina(res, 200, 'Gmail conectado', uso === 'login' ? `Os códigos de login agora saem de ${conta.email}. Volte ao painel e clique em Enviar teste.`
+        : `Volte ao painel, envie um teste para você e confira se o remetente é ${GMAIL_REMETENTE}.`);
     } catch (e) {
       log('recuperacao_email.callback', e instanceof ErroGmail ? e.codigo : codigoBanco(e));
       return pagina(res, 502, 'Gmail não conectado', e instanceof ErroGmail ? mensagemErro(e.codigo) : 'Não foi possível concluir agora. Tente de novo pelo painel.');
