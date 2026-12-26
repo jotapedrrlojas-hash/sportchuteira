@@ -196,14 +196,14 @@ test('envio: um destinatário por mensagem, com nome, UTM e descadastro próprio
   assert.ok(!rows.some((r) => [tokenDe(a), tokenDe(b)].includes(r.token_hash)), 'o banco guarda só o hash do link');
 });
 
-test('sem duplicar: mesma campanha, repetido no pedido, cliques simultâneos e campanha nova em menos de 30 dias', async () => {
+test('sem duplicar: mesma campanha, repetido no pedido, cliques simultâneos e o mesmo texto refeito em até 24 horas', async () => {
   await cadastrar('ana@exemplo.com');
   const { campanha } = await chamar('criar', TEXTO).then((r) => r.json);
   const rs = await Promise.all([1, 2, 3].map(() => chamar('enviar', { campanha, emails: ['ana@exemplo.com', 'Ana@exemplo.com '] })));
   assert.equal(rs.flatMap((r) => r.json.resultados).filter((r) => r.situacao === 'enviado').length, 1);
   assert.equal(falso.estado.mensagens.length, 1);
-  assert.equal((await enviar(['ana@exemplo.com'])).json.resultados[0].motivo, 'ja_recebeu');
-  await db.exec("UPDATE sports.email_envios SET criado_em = now() - interval '31 days'");
+  assert.equal((await enviar(['ana@exemplo.com'])).json.resultados[0].motivo, 'ja_recebeu', 'mesmo texto em seguida: retomada, não campanha nova');
+  await db.exec("UPDATE sports.email_envios SET criado_em = now() - interval '25 hours'");
   assert.equal((await enviar(['ana@exemplo.com'], { campanha })).json.resultados[0].motivo, 'ja_recebeu', 'a mesma campanha nunca repete');
   assert.equal((await enviar(['ana@exemplo.com'])).json.resultados[0].situacao, 'enviado');
   await assert.rejects(db.query(`INSERT INTO sports.email_envios (tipo, campanha_id, email, token_hash, criado_por) VALUES ('campanha', $1, 'ana@exemplo.com', repeat('a', 64), $2)`, [campanha, ids.gerente]), { code: '23505' });
@@ -310,19 +310,19 @@ test('falha definitiva fica registrada, não para a fila e pode ser refeita', as
   assert.equal((await enviar(['ana@exemplo.com'], { campanha })).json.resultados[0].situacao, 'enviado');
 });
 
-test('sem resposta ou erro 5xx do Gmail: fica "incerto" e nunca é reenviado', async () => {
+test('sem resposta ou erro 5xx do Gmail: fica "incerto" e a mesma campanha não é reenviada', async () => {
   for (const [email, falha] of [['ana@exemplo.com', 'queda'], ['bia@exemplo.com', 500]]) {
     await cadastrar(email);
     falso.estado.proximo = falha;
     const { json, campanha } = await enviar([email]);
     assert.equal(json.resultados[0].situacao, 'incerto');
     assert.equal((await enviar([email], { campanha })).json.resultados[0].motivo, 'ja_recebeu');
-    assert.equal((await enviar([email])).json.resultados[0].motivo, 'ja_recebeu');
+    assert.equal((await enviar([email])).json.resultados[0].motivo, 'ja_recebeu', 'refazer com o mesmo texto não duplica');
   }
   // Função interrompida no meio: a reserva "enviando" também bloqueia e aparece como "incerto".
   await db.exec("UPDATE sports.email_envios SET situacao = 'enviando', criado_em = now() - interval '10 minutes'");
   assert.ok((await chamar('historico')).json.envios.every((e) => e.situacao === 'incerto'));
-  assert.deepEqual(await motivos('ana@exemplo.com'), ['ja_recebeu']);
+  assert.equal((await enviar(['ana@exemplo.com'])).json.resultados[0].motivo, 'ja_recebeu');
   assert.equal(falso.estado.mensagens.length, 0);
 });
 
@@ -437,4 +437,89 @@ test('migração 059 pode rodar de novo, é reversível e, sem ela, loja e paine
   await cadastrar('z@exemplo.com'); // a loja continua cadastrando sem a 059
   await db.exec(up);
   assert.equal((await chamar('estado')).status, 200);
+  await db.exec(await readFile(new URL('../db/migrations/072_email_sem_bloqueio_30_dias.sql', import.meta.url), 'utf8')); // a 059 devolve o bloqueio
+});
+
+const OUTRO = { assunto: 'Chegou modelo novo', mensagem: 'Oi, {nome}!\n\nVeja o que chegou no catálogo.' };
+const enviarTexto = async (texto, emails, opcoes = {}) => enviar(emails, { ...opcoes, campanha: (await chamar('criar', texto, opcoes)).json.campanha });
+const retrato = async () => (await Promise.all(['email_envios', 'email_campanhas', 'email_aceites', 'email_descadastros', 'leads']
+  .map((t) => db.query(`SELECT to_jsonb(x) AS linha FROM sports.${t} x ORDER BY to_jsonb(x)::text`)))).map((r) => r.rows);
+
+test('campanhas diferentes: a mesma pessoa recebe as duas em menos de 30 dias; repetir cada uma continua bloqueado', async () => {
+  await cadastrar('ana@exemplo.com');
+  await cadastrar('bia@exemplo.com');
+  const um = await enviarTexto(TEXTO, ['ana@exemplo.com']);
+  const antes = (await db.query('SELECT * FROM sports.email_envios')).rows;
+  assert.deepEqual(await motivos('ana@exemplo.com'), []);
+  const { json } = await chamar('estado');
+  assert.deepEqual([json.elegiveis, json.motivos], [2, {}], 'continua contada entre quem pode receber');
+  assert.ok(json.contatos.find((c) => c.email === 'ana@exemplo.com').ultimo_envio);
+  assert.equal(json.contatos.find((c) => c.email === 'bia@exemplo.com').ultimo_envio, null);
+
+  const dois = await enviarTexto(OUTRO, ['ana@exemplo.com']);
+  assert.equal(dois.json.resultados[0].situacao, 'enviado');
+  assert.deepEqual(falso.estado.mensagens.map((x) => [x.para, x.assunto]), [['ana@exemplo.com', TEXTO.assunto], ['ana@exemplo.com', OUTRO.assunto]]);
+  for (const { campanha } of [um, dois]) assert.equal((await enviar(['ana@exemplo.com'], { campanha })).json.resultados[0].motivo, 'ja_recebeu');
+  // Outra pessoa da equipe mandando o mesmo texto logo depois também não repete.
+  assert.equal((await enviarTexto(OUTRO, ['ana@exemplo.com'], { quem: 'marketing' })).json.resultados[0].motivo, 'ja_recebeu');
+  assert.deepEqual((await db.query('SELECT * FROM sports.email_envios WHERE id = $1', [antes[0].id])).rows, antes, 'o envio anterior não muda');
+  assert.equal((await db.query('SELECT 1 FROM sports.email_envios')).rows.length, 2);
+  assert.equal(falso.estado.mensagens.length, 2);
+});
+
+test('campanhas diferentes não furam as outras travas: descadastro, compra, descarte, aceite e limite de 24 h', async () => {
+  for (const e of ['saiu', 'comprou', 'descartado', 'semaceite', 'livre']) await cadastrar(e + '@exemplo.com');
+  await enviarTexto(TEXTO, ['saiu', 'comprou', 'descartado', 'semaceite', 'livre'].map((e) => e + '@exemplo.com'));
+  assert.equal(falso.estado.mensagens.length, 5);
+  await fetch(`${base}/descadastro/${tokenDe(falso.estado.mensagens[0])}`, { method: 'POST' });
+  await db.exec(`UPDATE sports.leads SET status = 'cliente' WHERE email = 'comprou@exemplo.com'; UPDATE sports.leads SET status = 'descartado' WHERE email = 'descartado@exemplo.com';
+    DELETE FROM sports.email_aceites WHERE email = 'semaceite@exemplo.com'`);
+  for (const [e, motivo] of [['saiu', 'descadastrado'], ['comprou', 'ja_comprou'], ['descartado', 'descartado'], ['semaceite', 'sem_aceite']]) {
+    assert.equal((await enviarTexto(OUTRO, [e + '@exemplo.com'])).json.resultados[0].motivo, motivo);
+  }
+  assert.equal((await enviarTexto(OUTRO, ['livre@exemplo.com'], { url: limitado })).json.resultados[0].motivo, 'limite_dia');
+  assert.equal(falso.estado.mensagens.length, 5);
+});
+
+test('migração 072: antes dela o painel funciona com o bloqueio; aplica, repete, reverte e reaplica sem mexer nos dados', async () => {
+  const ler = async (nome) => (await readFile(new URL('../db/' + nome, import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+  const up = await ler('migrations/072_email_sem_bloqueio_30_dias.sql');
+  const down = await ler('reverter/072_email_sem_bloqueio_30_dias_down.sql');
+  const funcoes = async () => (await db.query(`SELECT p.oid::regprocedure::text AS nome, pg_get_functiondef(p.oid) AS codigo, p.prosecdef, p.proconfig, p.provolatile, p.proacl::text AS acl
+    FROM pg_proc p WHERE p.oid IN ('sports.email_contatos(text)'::regprocedure, 'sports.email_reservar(text, uuid, text, text, uuid, integer)'::regprocedure) ORDER BY 1`)).rows;
+  const semCodigo = (l) => l.map(({ codigo, ...resto }) => resto);
+  // Referência: as funções como a 059 cria.
+  await db.exec(await ler('migrations/059_recuperacao_email.sql'));
+  const da059 = await funcoes();
+  await cadastrar('ana@exemplo.com');
+  await cadastrar('saiu@exemplo.com');
+  await chamar('descadastrar', { email: 'saiu@exemplo.com' });
+  await enviarTexto(TEXTO, ['ana@exemplo.com']);
+  const dados = await retrato();
+
+  // Loja e painel novos com o banco ainda sem a 072.
+  const antiga = (await chamar('estado')).json;
+  assert.deepEqual([antiga.elegiveis, antiga.motivos], [0, { ja_recebeu: 1, descadastrado: 1 }]);
+  assert.equal((await enviarTexto(OUTRO, ['ana@exemplo.com'])).json.resultados[0].motivo, 'ja_recebeu');
+  await db.query('DELETE FROM sports.email_campanhas WHERE assunto = $1', [OUTRO.assunto]);
+
+  await db.exec(up);
+  const da072 = await funcoes();
+  await db.exec(up);
+  assert.deepEqual(await funcoes(), da072, 'rodar de novo não muda nada');
+  assert.deepEqual(semCodigo(da072), semCodigo(da059), 'assinatura, security definer, search_path e permissões iguais');
+  assert.ok(da072.every((f) => f.prosecdef && f.proconfig.length === 1 && f.proconfig[0].startsWith('search_path=')));
+  assert.deepEqual(await motivos('ana@exemplo.com'), []);
+
+  await db.exec(down);
+  assert.deepEqual(await funcoes(), da059, 'a reversão devolve exatamente as funções da 059');
+  assert.deepEqual(await motivos('ana@exemplo.com'), ['ja_recebeu']);
+  await db.exec(up);
+  assert.deepEqual(await funcoes(), da072);
+  assert.deepEqual(await retrato(), dados, 'campanhas, envios, aceites, descadastros e leads intactos');
+  assert.equal((await enviarTexto(OUTRO, ['ana@exemplo.com'])).json.resultados[0].situacao, 'enviado');
+  for (const papel of ['anon', 'authenticated']) {
+    await db.exec('set role ' + papel);
+    try { await assert.rejects(db.query('select * from sports.email_contatos()'), { code: '42501' }); } finally { await db.exec('reset role'); }
+  }
 });

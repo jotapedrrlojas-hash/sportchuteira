@@ -180,7 +180,7 @@ export function createRecuperacaoEmail({ db, auth, gmail = null, faltam = [], or
       fim = e instanceof ErroGmail ? { situacao: e.resultado, codigo: e.codigo, parar: e.parar } : { situacao: 'falhou', codigo: 'ERRO_INTERNO', parar: true };
       log('recuperacao_email.envio', fim.codigo);
     }
-    // Se este registro falhar, a linha continua "enviando" e, por segurança, o contato não recebe de novo.
+    // Se este registro falhar, a linha continua "enviando" e, por segurança, o contato não recebe de novo a mesma campanha.
     await db.query('UPDATE sports.email_envios SET situacao = $2, codigo = $3, gmail_id = $4, concluido_em = now() WHERE id = $1',
       [r.id, fim.situacao, fim.codigo ?? null, fim.gmailId ?? null]).catch((e) => { fim.parar = true; log('recuperacao_email.registro', codigoBanco(e)); });
     await marcarExpirada(fim.codigo, sessao.cifrado);
@@ -190,8 +190,10 @@ export function createRecuperacaoEmail({ db, auth, gmail = null, faltam = [], or
   const acoes = {
     async estado(req, res) {
       const c = await conexao();
-      const { rows: contatos } = await db.query(`SELECT email, nome, origem, criado_em, aceite_em, aceite_origem, aceite_pagina, aceite_texto, motivos
-        FROM sports.email_contatos() ORDER BY cardinality(motivos) = 0 DESC, aceite_em DESC NULLS LAST, criado_em DESC`);
+      const { rows: contatos } = await db.query(`SELECT c.email, nome, origem, criado_em, aceite_em, aceite_origem, aceite_pagina, aceite_texto, motivos, u.ultimo_envio
+        FROM sports.email_contatos() c LEFT JOIN (SELECT email, max(criado_em) AS ultimo_envio FROM sports.email_envios
+          WHERE tipo = 'campanha' AND situacao <> 'falhou' AND email IS NOT NULL GROUP BY email) u ON u.email = c.email
+        ORDER BY cardinality(motivos) = 0 DESC, aceite_em DESC NULLS LAST, criado_em DESC`);
       const { rows: [u] } = await db.query("SELECT count(*)::int AS n FROM sports.email_envios WHERE situacao <> 'falhou' AND criado_em > now() - interval '24 hours'");
       const motivos = {};
       for (const x of contatos) for (const m of x.motivos) motivos[m] = (motivos[m] ?? 0) + 1;
@@ -202,7 +204,7 @@ export function createRecuperacaoEmail({ db, auth, gmail = null, faltam = [], or
         padrao: PADRAO, total: contatos.length, elegiveis: contatos.filter((x) => !x.motivos.length).length, motivos, contatos: contatos.slice(0, 2000) });
     },
     async historico(_req, res) {
-      // "enviando" há mais de 5 min: a função caiu no meio; trata como incerto (não reenvia).
+      // "enviando" há mais de 5 min: a função caiu no meio; trata como incerto (a mesma campanha não reenvia).
       const { rows } = await db.query(`SELECT e.id, e.tipo, e.email, e.codigo, e.criado_em, c.assunto, e.campanha_id,
           CASE WHEN e.situacao = 'enviando' AND e.criado_em < now() - interval '5 minutes' THEN 'incerto' ELSE e.situacao END AS situacao,
           EXISTS (SELECT 1 FROM sports.email_descadastros d WHERE d.email = e.email) AS descadastrado
