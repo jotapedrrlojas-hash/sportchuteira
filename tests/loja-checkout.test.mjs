@@ -111,7 +111,7 @@ async function setup({ withParadise = true, withOmega = false, withVizzion = fal
     gateways.vizzionpay = { client: vizzionClient, webhookToken: vizzionToken };
     app.use(createVizzionPayWebhook({ client: vizzionClient, token: vizzionToken, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id) }));
   }
-  const card = mp ? createMercadoPagoCardClient({ accessToken: 'TEST-1', publicKey: 'TEST-pk', collectorId: '777', threeDs: mp.threeDs === true, fetchImpl: mp.fetchImpl, now: () => clock })
+  const card = mp ? createMercadoPagoCardClient({ accessToken: 'TEST-1', publicKey: 'TEST-pk', collectorId: '777', threeDs: mp.threeDs === true, pro: mp.pro === true, fetchImpl: mp.fetchImpl, now: () => clock })
     : stripe ? createStripeCardClient({ stripe, publishableKey: 'pk_test_123', origin, now: () => clock }) : null;
   if (mp) app.use(createMercadoPagoWebhook({ client: card, secret: null, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
   if (card) app.use(createStripeWebhook({ stripe, secret: 'whsec_test', client: card, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
@@ -994,6 +994,135 @@ function fakeMercadoPago() {
     Object.assign(o.transactions.payments[0], { status, status_detail: detail }); };
   return { orders, created, fetchImpl, payPix, finish, set: (r) => { result = r; }, drop: () => { dropResponse = true; } };
 }
+/** Checkout Pro simulado: order "manual" nasce created com checkout_url (só sem shipment, como a API real) e muda por change(). */
+function fakePro() {
+  const orders = new Map(), created = [], cancelled = [];
+  let next = 1, down = false;
+  const fetchImpl = async (url, options) => {
+    const u = new URL(url), res = (status, json) => ({ ok: status < 300, status, json: async () => json });
+    if (down) return res(503, {});
+    if (u.pathname === '/v1/orders' && options.method === 'POST') {
+      const body = JSON.parse(options.body), id = 'ORDTST' + String(next++).padStart(10, '0');
+      created.push(body);
+      orders.set(id, { id, processing_mode: body.processing_mode, user_id: '777', external_reference: body.external_reference, total_amount: body.total_amount, currency: 'BRL',
+        status: 'created', last_updated_date: '2026-12-06T13:04:00.000Z', ...(body.shipment ? {} : { checkout_url: 'https://www.mercadopago.com.br/checkout/v1/redirect?order_id=' + id + '&pref_id=1' }) });
+      return res(201, orders.get(id));
+    }
+    if (u.pathname === '/v1/orders') return res(200, { data: [...orders.values()].filter((o) => o.external_reference === u.searchParams.get('external_reference')) });
+    const m = /^\/v1\/orders\/(ORD\w+)(\/cancel)?$/.exec(u.pathname);
+    if (m?.[2]) { cancelled.push(m[1]); return res(409, { errors: [{ code: 'cannot_cancel_order' }] }); }
+    return m && orders.has(m[1]) ? res(200, orders.get(m[1])) : res(404, {});
+  };
+  const change = (id, status, detail, type = 'credit_card') => Object.assign(orders.get(id), { status, status_detail: detail, last_updated_date: '2026-12-06T13:04:50.000Z',
+    transactions: { payments: [{ status_detail: detail, payment_method: { id: 'master', type } }] } });
+  return { pro: true, orders, created, cancelled, fetchImpl, change, setDown: (v) => { down = v; } };
+}
+
+async function proOrder(t, opts = {}) {
+  const mp = fakePro(), avisos = [];
+  const s = await setup({ mp, notify: (e) => avisos.push(e), ...opts });
+  t.after(s.close);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca', quantidade: '3' } });
+  const form = await s.request('/finalizar');
+  if (opts.down) mp.setDown(true);
+  const location = (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(form.html), pagamento: 'cartao' } })).res.headers.get('location');
+  const path = location.split('?')[0], id = path.split('/').pop();
+  const pay = async () => (await s.db.query('SELECT p.provider_charge_id AS charge, p.status, p.expires_at, o.status AS pedido FROM sports.payments p JOIN sports.orders o ON o.id = p.order_id WHERE o.id = $1', [id])).rows;
+  const webhook = (charge) => s.request('/webhooks/mercadopago?type=order&data.id=' + charge, { method: 'POST', json: {} });
+  const abrir = (headers = { origin }) => s.request(path + '/cartao/abrir', { method: 'POST', headers });
+  return { s, mp, avisos, form, location, path, id, pay, webhook, abrir };
+}
+
+test('Checkout Pro: goes to Mercado Pago with the exact total, card only, and confirms once on return', async (t) => {
+  const { s, mp, form, location, path, id, pay, webhook } = await proOrder(t);
+  assert.match(form.html, /Você paga na página segura do Mercado Pago/);
+  assert.equal(location, path + '?abrir=1');
+  const [b] = mp.created;
+  assert.deepEqual([mp.created.length, b.processing_mode, b.total_amount, b.external_reference, 'shipment' in b], [1, 'manual', '447.00', id, false]);
+  assert.equal(b.items.reduce((n, i) => n + Math.round(i.unit_price * 100) * i.quantity, 0), 44700);
+  for (const tipo of ['bank_transfer', 'ticket', 'account_money']) assert.ok(b.config.payment_method.not_allowed_types.includes(tipo));
+  assert.deepEqual([b.config.online.success_url, b.config.online.auto_return], [origin + path, 'all']);
+  assert.ok(b.payer.email && b.payer.address.zip_code);
+  const [antes] = await pay();
+  assert.deepEqual([antes.charge, antes.status], ['ORDTST0000000001', 'pending']);
+
+  const auto = await s.request(location);
+  assert.match(auto.html, /data-mp-pro data-abrir href="https:\/\/www\.mercadopago\.com\.br\/checkout\/v1\/redirect\?order_id=ORDTST0000000001&amp;pref_id=1"/);
+  assert.doesNotMatch(auto.html, /sdk\.mercadopago\.com|mp-card|em análise/);
+  assert.doesNotMatch((await s.request(path)).html, /data-abrir/, 'voltar não reabre sozinho');
+
+  // Outro navegador: nada do pedido aparece.
+  const fora = await s.request(path + '?external_reference=' + id + '&status=approved', { cookies: false });
+  assert.match(fora.html, /Você voltou do Mercado Pago/);
+  assert.doesNotMatch(fora.html, /447|Chuteira Teste|Pedido nº/);
+  assert.equal((await s.request(path, { cookies: false })).res.status, 404);
+
+  // status=approved na URL não confirma nada; só a order relida na API.
+  assert.match((await s.request(path + '?status=approved')).html, /data-mp-pro/);
+  assert.equal((await pay())[0].pedido, 'awaiting_payment');
+  mp.change('ORDTST0000000001', 'processed', 'accredited');
+  assert.equal((await s.request(path)).res.status, 200);
+  await webhook('ORDTST0000000001'); await webhook('ORDTST0000000001');
+  const fim = await pay();
+  assert.deepEqual([fim.length, fim[0].status, fim[0].pedido], [1, 'paid', 'confirmed']);
+});
+
+test('Checkout Pro: analysis keeps the order waiting and never invites a second payment', async (t) => {
+  const { s, mp, path, pay, webhook, abrir } = await proOrder(t);
+  mp.change('ORDTST0000000001', 'processing', 'pending_review_manual');
+  await webhook('ORDTST0000000001');
+  s.setClock?.(new Date('2026-12-06T18:00:00.000Z'));
+  const page = await s.request(path);
+  assert.match(page.html, /em análise/);
+  assert.doesNotMatch(page.html, /data-mp-pro|cartao\/abrir/);
+  await abrir();
+  assert.equal(mp.created.length, 1);
+  mp.change('ORDTST0000000001', 'processed', 'accredited');
+  await webhook('ORDTST0000000001');
+  assert.equal((await pay())[0].pedido, 'confirmed');
+});
+
+test('Checkout Pro: a refusal explains why and opens a new link; an old link paid later alerts the panel', async (t) => {
+  const { s, mp, avisos, path, pay, webhook, abrir } = await proOrder(t);
+  mp.change('ORDTST0000000001', 'failed', 'insufficient_amount');
+  await webhook('ORDTST0000000001');
+  const page = await s.request(path);
+  assert.match(page.html, /limite suficiente[^<]*Nada foi cobrado/);
+  assert.match(page.html, /cartao\/abrir/);
+  assert.equal((await abrir({ origin: 'https://evil.example' })).res.status, 403);
+  assert.equal((await abrir()).res.headers.get('location'), path + '?abrir=1');
+  assert.deepEqual(mp.cancelled, ['ORDTST0000000001'], 'o link antigo é encerrado antes');
+  await abrir();
+  assert.equal(mp.created.length, 2, 'com um link aberto, não cria outro');
+  assert.equal((await pay())[0].charge, 'ORDTST0000000002');
+  mp.change('ORDTST0000000001', 'processed', 'accredited');
+  await webhook('ORDTST0000000001'); await webhook('ORDTST0000000001');
+  assert.equal(avisos.filter((a) => a.tipo === 'revisao').length, 1);
+  assert.equal((await pay())[0].pedido, 'awaiting_payment');
+});
+
+test('Checkout Pro: refused link paid before the retry confirms the order without a new charge', async (t) => {
+  const { mp, pay, webhook, abrir } = await proOrder(t);
+  mp.change('ORDTST0000000001', 'failed', 'high_risk');
+  await webhook('ORDTST0000000001');
+  mp.change('ORDTST0000000001', 'processed', 'accredited');
+  await abrir();
+  assert.equal(mp.created.length, 1);
+  assert.deepEqual([(await pay())[0].charge, (await pay())[0].pedido], ['ORDTST0000000001', 'confirmed']);
+});
+
+test('Checkout Pro: Mercado Pago down at checkout keeps the order and lets the customer try again', async (t) => {
+  const { s, mp, location, path, pay, abrir } = await proOrder(t, { down: true });
+  assert.equal(location, path);
+  assert.match((await s.request(path)).html, /cartao\/abrir/);
+  assert.equal((await abrir()).res.headers.get('location'), path + '?erro=cartao');
+  mp.setDown(false);
+  assert.equal((await abrir()).res.headers.get('location'), path + '?abrir=1');
+  mp.setDown(true);
+  assert.match((await s.request(path)).html, /não pague de novo/);
+  assert.equal((await pay())[0].charge, 'ORDTST0000000001');
+});
+
 const brick = (extra = {}) => ({ token: 'a'.repeat(32), issuer_id: '24', payment_method_id: 'master', transaction_amount: 1, installments: 3,
   payer: { email: 'outro@example.test', identification: { type: 'CPF', number: '12345678909' } }, ...extra });
 

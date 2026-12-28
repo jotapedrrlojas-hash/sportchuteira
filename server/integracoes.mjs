@@ -30,7 +30,7 @@ export function integrationStatus({ env = process.env, checkout = {}, stripe = {
   const mpLigado = !checkout.error && mercadopago.publicKey && !mercadopago.error;
   const cartao = mpLigado
     ? item('cartao', 'Cartão de crédito (Mercado Pago)', 'Pagamentos', mercadopago.webhookSecret ? 'ligado' : 'atencao',
-      mercadopago.webhookSecret ? 'Ligado, com confirmação automática (webhook assinado).'
+      mercadopago.webhookSecret ? `Ligado (${mercadopago.pro ? 'Checkout Pro: o cliente paga na página do Mercado Pago' : 'formulário na loja'}), com confirmação automática (webhook assinado).`
         : 'Ligado, sem MERCADOPAGO_WEBHOOK_SECRET: os avisos são aceitos sem assinatura (o pagamento é sempre relido na API do Mercado Pago).')
     : checkout.error ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'desligado', 'Depende do checkout Pix estar ligado.')
     : stripe.error ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'desligado', 'Desligado: ' + stripe.error + '.')

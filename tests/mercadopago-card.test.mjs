@@ -15,6 +15,10 @@ test('settings: needs both keys in the right format and takes the collector id f
   const ok = mercadoPagoSettings({ APP_ORIGIN: 'https://x.test/', MERCADOPAGO_PUBLIC_KEY: pk, MERCADOPAGO_ACCESS_TOKEN: at });
   assert.equal(ok.error, undefined);
   assert.equal(ok.collectorId, '555000');
+  assert.equal(ok.pro, true, 'Checkout Pro é o padrão');
+  const modo = (v) => mercadoPagoSettings({ APP_ORIGIN: 'https://x.test', MERCADOPAGO_PUBLIC_KEY: pk, MERCADOPAGO_ACCESS_TOKEN: at, MERCADOPAGO_CARTAO: v });
+  assert.equal(modo('site').pro, false);
+  assert.match(modo('outro').error, /MERCADOPAGO_CARTAO/);
   assert.equal(ok.origin, 'https://x.test');
 });
 
