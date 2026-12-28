@@ -38,7 +38,8 @@ import { createGmailFalso } from './gmail-falso.mjs';
 import { createWhatsappFalso } from './whatsapp-falso.mjs';
 import { mpRelatoriosExemplo } from './mp-relatorios-exemplo.mjs';
 import { mercadoPagoSettings, createMercadoPagoCardClient } from '../server/mercadopago-card.mjs';
-import { createInstallments, maxInstallments } from '../server/parcelas.mjs';
+import { pagBankSettings, createPagBankCardClient, createPagBankWebhook } from '../server/pagbank-card.mjs';
+import { cardInstallments } from '../server/parcelas.mjs';
 import { vapidConfig, generateVapidKeys, createWebPush } from '../server/web-push.mjs';
 import { createNotificacoesPainel } from '../server/notificacoes-painel.mjs';
 import { createResumoIA } from '../server/resumo-ia.mjs';
@@ -499,14 +500,20 @@ let loja;
 const mpLocal = mercadoPagoSettings({ ...process.env, APP_ORIGIN: ORIGIN });
 const cardLocal = mpLocal.error ? null : createMercadoPagoCardClient(mpLocal);
 if (cardLocal) console.log('Cartão e Pix de teste: Mercado Pago (credenciais do .env).');
+// Cartão pelo PagBank no ambiente de teste: CARTAO_PROVEDOR=pagbank PAGBANK_AMBIENTE=sandbox (e PAGBANK_TOKEN_SANDBOX no .env).
+const pbLocal = pagBankSettings({ ...process.env, APP_ORIGIN: ORIGIN });
+const pbCardLocal = !pbLocal.error && pbLocal.ambiente === 'sandbox' ? createPagBankCardClient(pbLocal) : null;
+if (pbCardLocal) { app.use(createPagBankWebhook({ token: pbLocal.token, onNotice: (id) => loja.applyPagBankNotice(id) })); console.log('Cartão de teste: PagBank (sandbox).'); }
 // Gerar Pix no painel: mesmo cliente de teste do Mercado Pago (sem as chaves, a tela mostra "Sem chave").
 app.use(createPixAvulsoPainel({ db, client: cardLocal, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`],
   verifyToken: async (token) => sessaoLocal(token)?.sub ?? null, log: (...a) => console.error(...a) }));
+const parcelasLocais = cardInstallments({ ...process.env, APP_ORIGIN: ORIGIN });
 app.use(createStorefront({
+  installments: parcelasLocais,
   db, productMediaBaseUrl: 'https://fotos.local.invalid/produtos/', videoBaseUrl: ORIGIN + '/local-media/', notify, conta: contaLocal,
-  checkout: (opts) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, ...opts, cpfKey: chaveCpfLocal, card: cardLocal, notify,
+  checkout: (opts) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, ...opts, cpfKey: chaveCpfLocal, card: pbCardLocal ?? cardLocal, mercadoPago: cardLocal, notify,
     onPaid: (orderId) => notify({ tipo: 'venda', orderId }),
-    installments: cardLocal ? createInstallments({ publicKey: mpLocal.publicKey, max: maxInstallments() }) : null })),
+    installments: pbCardLocal || cardLocal ? parcelasLocais : null })),
 }));
 
 // Status das integrações (tela Integrações do painel): ambiente local, sem gateway nem chaves.

@@ -10,7 +10,8 @@ import { createOmegaPayWebhook } from './omegapay.mjs';
 import { createVizzionPayWebhook } from './vizzionpay.mjs';
 import { stripeSettings, createStripeCardClient, createStripeWebhook } from './stripe-checkout.mjs';
 import { mercadoPagoSettings, createMercadoPagoCardClient, createMercadoPagoWebhook } from './mercadopago-card.mjs';
-import { createInstallments, maxInstallments } from './parcelas.mjs';
+import { pagBankSettings, createPagBankCardClient, createPagBankWebhook } from './pagbank-card.mjs';
+import { cardInstallments } from './parcelas.mjs';
 import { createPixAvulsoPainel, aplicarPixAvulso, PREFIXO_AVULSO } from './pix-avulso-painel.mjs';
 import { integrationStatus, reportIntegrations } from './integracoes.mjs';
 import { createRastrocodeClient } from './rastrocode.mjs';
@@ -187,13 +188,14 @@ export async function createServerApp(env = process.env) {
     // Com as chaves do Mercado Pago, o cartão passa a ser pelo Mercado Pago (a Stripe fica de lado).
     const mp = mercadoPagoSettings(env);
     const stripe = mp.error ? stripeSettings(env) : { error: 'cartão pelo Mercado Pago' };
+    let mpCard = null;
     let card = stripe.error ? null : createStripeCardClient({ stripe: stripe.stripe, publishableKey: stripe.publishableKey, origin: stripe.origin });
     if (!mp.error) {
-      card = createMercadoPagoCardClient(mp);
+      card = mpCard = createMercadoPagoCardClient(mp);
       if (!mp.webhookSecret) console.error('Mercado Pago sem MERCADOPAGO_WEBHOOK_SECRET: avisos aceitos sem assinatura (o pagamento é sempre relido na API).');
       // Mesmo webhook para pedidos da loja e Pix avulso do painel (referência "avulso-…").
       if (mp.threeDs) console.log('Cartão: confirmação com o banco (3DS) ligada para compras de risco.');
-      app.use(createMercadoPagoWebhook({ client: card, secret: mp.webhookSecret, onVerifiedCharge: (charge, eventId) =>
+      app.use(createMercadoPagoWebhook({ client: mpCard, secret: mp.webhookSecret, onVerifiedCharge: (charge, eventId) =>
         String(charge.orderId).startsWith(PREFIXO_AVULSO)
           ? aplicarPixAvulso(db, charge, { log: console.error }).then((r) => {
             if (r?.situacao === 'paid') notify({ tipo: 'pix_avulso', id: String(charge.orderId).slice(PREFIXO_AVULSO.length), cents: charge.amountCents });
@@ -206,10 +208,20 @@ export async function createServerApp(env = process.env) {
     else if (!stripe.webhookSecret) console.error('Stripe sem STRIPE_WEBHOOK_SECRET: pagamentos só serão confirmados quando o cliente abrir a página do pedido.');
     else app.use(createStripeWebhook({ stripe: stripe.stripe, secret: stripe.webhookSecret, client: card,
       onVerifiedCharge: (charge, eventId) => loja.applyVerifiedCharge(charge, eventId) }));
-    checkout = (opts) => (loja = lojaPagamentos = createLojaCheckout({ db, ...settings, ...opts, card, cpfKey, notify, conversions,
+    // Cartão pelo PagBank (CARTAO_PROVEDOR=pagbank): o Mercado Pago continua no Pix. Configuração incompleta: o cartão fica como estava.
+    const pagbank = pagBankSettings(env);
+    // Com o token cadastrado, o cliente e o aviso ficam de pé mesmo ao voltar para o Mercado Pago: pedidos já abertos no PagBank confirmam.
+    const pbConta = pagBankSettings(env, { exigirProvedor: false });
+    const pbClient = pbConta.error ? null : createPagBankCardClient(pbConta);
+    if (pbClient) app.use(createPagBankWebhook({ token: pbConta.token, onNotice: (orderId) => loja.applyPagBankNotice(orderId) }));
+    if (!pagbank.error) {
+      card = pbClient;
+      console.log('Cartão ligado: PagBank', `(${pagbank.ambiente})`);
+    } else if (!pagbank.desligado) console.error('Cartão (PagBank) desligado:', pagbank.error);
+    checkout = (opts) => (loja = lojaPagamentos = createLojaCheckout({ db, ...settings, ...opts, card, mercadoPago: mpCard, pagBank: pbClient, cpfKey, notify, conversions,
       // Venda paga: aviso no painel (push, em segundo plano) e confirmação ao cliente pelo WhatsApp.
       onPaid: (orderId) => { notify({ tipo: 'venda', orderId }); return avisoPago(orderId); },
-      installments: mp.error ? null : createInstallments({ publicKey: mp.publicKey, max: maxInstallments(env) }) }));
+      installments: mp.error && pagbank.error ? null : cardInstallments(env) }));
     const hooks = { vizzionpay: createVizzionPayWebhook, paradise: createParadiseWebhook, omegapay: createOmegaPayWebhook };
     for (const [name, g] of Object.entries(settings.gateways)) {
       app.use(hooks[name]({ client: g.client, token: g.webhookToken,
@@ -219,7 +231,7 @@ export async function createServerApp(env = process.env) {
     console.log('Checkout Pix ligado:', [...(!mp.error && settings.pixMercadoPago !== 'desligado' ? ['mercadopago (' + settings.pixMercadoPago + ')'] : []), ...Object.keys(settings.gateways)].join(' + '));
   }
   // Status das integrações para o painel (só ligado/desligado e IDs públicos; nenhuma credencial).
-  reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), mercadopago: settings.error ? {} : mercadoPagoSettings(env), schemaOk, cpf: chaveCpf, whatsapp: whats, metaCapi }))
+  reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), mercadopago: settings.error ? {} : mercadoPagoSettings(env), pagbank: settings.error ? null : pagBankSettings(env), schemaOk, cpf: chaveCpf, whatsapp: whats, metaCapi }))
     .catch(() => console.error('Não foi possível registrar o status das integrações.'));
   // Aba "Rastreio (RastroCode)" do painel: a chave fica só aqui; o painel chama com o token da sessão.
   let rastrocodeClient = null;
