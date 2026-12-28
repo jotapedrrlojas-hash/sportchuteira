@@ -22,7 +22,7 @@ import { decideVerifiedPixEvent } from './pix-state.mjs';
 import { createParadiseClient } from './paradise.mjs';
 import { createOmegaPayClient } from './omegapay.mjs';
 import { createVizzionPayClient } from './vizzionpay.mjs';
-import { encryptCpf } from './cpf-cripto.mjs';
+import { encryptCpf, decryptCpf } from './cpf-cripto.mjs';
 import { MP_PLACEHOLDER, rejectionMessage, mercadoPagoSettings } from './mercadopago-card.mjs';
 import { installmentText } from './parcelas.mjs';
 
@@ -623,9 +623,9 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       'SELECT buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, complement, neighborhood, city, state FROM sports.order_private_details WHERE order_id = $1', [orderId]);
     const buyer = { name: b?.buyer_name, email: b?.buyer_email, phone: b?.buyer_phone,
       address: b ? { zipcode: b.postal_code, street: b.street, number: b.street_number, complement: b.complement, neighborhood: b.neighborhood, city: b.city, state: b.state } : null };
-    // Cadastro (primeiro pedido com este e-mail; numa primeira compra não há cadastro anterior, então a data não vai) e última compra paga: só dados que a loja tem. Uma falha aqui nunca impede o pagamento.
+    // Data do cadastro na loja (na primeira compra, ele é criado neste mesmo checkout) e última compra paga: só dados que a loja tem. Uma falha aqui nunca impede o pagamento.
     const { rows: [h] } = await db.query(
-      `SELECT (SELECT min(created_at) FROM sports.customers WHERE email = $1 AND created_at < (SELECT created_at FROM sports.orders WHERE id = $2)) AS desde,
+      `SELECT (SELECT min(created_at) FROM sports.customers WHERE email = $1) AS desde,
               (SELECT max(p.paid_at) FROM sports.payments p JOIN sports.order_private_details d ON d.order_id = p.order_id
                WHERE p.status = 'paid' AND lower(btrim(d.buyer_email)) = $1 AND p.order_id <> $2) AS ultima`,
       [String(b?.buyer_email ?? '').trim().toLowerCase(), orderId]).catch((e) => { log('checkout.cartao.historico', e?.code ?? 'SEM_CODIGO'); return { rows: [] }; });
@@ -633,11 +633,21 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     return buyer;
   }
 
+  /** Device ID do navegador, se vier num formato plausível. O log guarda só se ele veio, nunca o valor. */
+  const lerDevice = (valor) => {
+    const id = /^[A-Za-z0-9._-]{8,512}$/.test(String(valor ?? '')) ? String(valor) : null;
+    log('checkout.cartao.device_id', id ? 'presente' : 'ausente');
+    return id;
+  };
+  // security.js (oficial) cria window.MP_DEVICE_SESSION_ID; o ui.js copia para o campo ao enviar. Bloqueado ou lento, o pagamento segue sem ele.
+  const campoDevice = '<input type="hidden" name="mp_device" data-mp-device-campo>' +
+    '<script data-mp-device async src="https://www.mercadopago.com/v2/security.js" view="checkout"></script>';
+
   /**
    * Checkout Pro: cria a order no Mercado Pago com o total gravado e a liga à cobrança que ainda espera o cartão.
    * A trava na cobrança impede dois links de pagamento ao mesmo tempo. true = há um link para o cliente.
    */
-  async function abrirPro(orderId, cpf = null) {
+  async function abrirPro(orderId, { cpf = null, deviceId = null } = {}) {
     // Depois de uma recusa: encerra o link anterior antes de abrir outro. Se ele tiver sido pago nesse meio-tempo, vale o pagamento.
     const { rows: [antes] } = await db.query(
       `SELECT replace(e.event_id, 'recusa:', '') AS id FROM sports.payment_events e JOIN sports.payments p ON p.id = e.payment_id
@@ -649,6 +659,11 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         return true;
       }
     }
+    // Nova tentativa: o CPF não vem do formulário; usa o que o cliente informou no pedido (gravado cifrado).
+    if (!cpf && cpfKey) {
+      const { rows: [d] } = await db.query('SELECT cpf_ciphertext AS c FROM sports.order_private_details WHERE order_id = $1', [orderId]);
+      try { if (d?.c) cpf = decryptCpf(d.c, cpfKey); } catch { log('checkout.cartao.cpf', 'ilegivel', orderId); }
+    }
     const buyer = await cardBuyer(orderId);
     return inTransaction(db, async (tx) => {
       const { rows: [o] } = await tx.query('SELECT id, order_number::text, status, total_cents, shipping_cents FROM sports.orders WHERE id = $1 FOR UPDATE', [orderId]);
@@ -658,7 +673,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       if (!mpWaiting(pay)) return true;
       const { rows: items } = await tx.query(
         'SELECT sku_snapshot AS sku, product_snapshot AS name, size_snapshot AS size, quantity, unit_price_cents FROM sports.order_items WHERE order_id = $1 ORDER BY product_snapshot', [orderId]);
-      const c = await card.createCheckout({ order: o, items, buyer, cpf, returnUrl: `${origin}/pedido/${o.id}`, maxInstallments: installments?.max ?? 12 });
+      const c = await card.createCheckout({ order: o, items, buyer, cpf, returnUrl: `${origin}/pedido/${o.id}`, maxInstallments: installments?.max ?? 12, deviceId });
       if (c.orderId !== o.id || c.currency !== 'BRL' || c.amountCents !== o.total_cents) throw new CheckoutPixError('AMOUNT_MISMATCH');
       if (!c.checkoutUrl) throw new CheckoutPixError('MP_PRO_SEM_LINK');
       await tx.query('UPDATE sports.payments SET provider_charge_id = $2, expires_at = $3 WHERE id = $1', [pay.id, c.chargeId, prazoPro()]);
@@ -996,7 +1011,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         `<input type="hidden" name="tentativa" value="${esc(attempt)}"><input type="hidden" name="validade" value="${esc(validity)}">` +
         // Enter num campo envia o pedido (primeiro botão do formulário), não o "Aplicar" do cupom.
         (temCupom ? `<button class="sr-only" tabindex="-1" aria-hidden="true">${card ? 'Finalizar pedido' : 'Gerar Pix'}</button>` : '') +
-        grupos +
+        grupos + (cardPro && !previaToken ? campoDevice : '') +
         '</form>' + summary(items, subtotal, chosen, coupon?.discount ? coupon : null, temProva, benefits, !previaToken, !previaToken) + '</div></section>',
     }, errors.length ? 422 : 200);
   }
@@ -1319,7 +1334,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         // Cartão: a sessão da Stripe é criada aqui, com o total final do pedido (itens, promoções, cupom e frete).
         const cobranca = byCard ? await ensureCard(order, buyer.email) : await ensurePix(order, buyer);
         if (cobranca && !cobranca.reused) avisar({ tipo: 'pagamento', orderId: order.order_id, metodo: byCard ? 'cartao' : 'pix' });
-        if (byCard && cardPro) abrir = await abrirPro(order.order_id, buyer.cpf);
+        if (byCard && cardPro) abrir = await abrirPro(order.order_id, { cpf: buyer.cpf, deviceId: lerDevice(req.body.mp_device) });
       } catch (error) {
         log(byCard ? 'checkout.cartao.erro' : 'checkout.pix.erro', error?.code ?? error?.type ?? 'SEM_CODIGO', error?.detail || '', order.order_id);
         // O pedido existe; a página dele mostra a situação e permite refazer o pedido.
@@ -1547,7 +1562,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           (q?.last && !q.last.interestFree && q.last.n > 1 ? ` (total ${esc(brl(q.last.totalCents))}, com juros do cartão)` : '') + '.</span></p>' +
           (checkoutUrl
             ? `<p><a class="button button--primary button--lg" data-mp-pro${req.query.abrir === '1' ? ' data-abrir' : ''} href="${esc(checkoutUrl)}">${rotulo}</a></p>`
-            : `<form method="post" action="/pedido/${esc(o.id)}/cartao/abrir"><button class="button button--primary button--lg">${rotulo}</button></form>`) +
+            : `<form method="post" action="/pedido/${esc(o.id)}/cartao/abrir">${campoDevice}<button class="button button--primary button--lg">${rotulo}</button></form>`) +
           '<p>Você paga na página do Mercado Pago e volta para cá no final. Não é preciso ter conta.</p>' +
           `<p class="card-secure">${icon('lock', 14)} Os dados do cartão são digitados no Mercado Pago e não passam pela loja. Válido até ${esc(new Date(o.pay.expires_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}.</p>` +
           (checkoutUrl ? `<p><a class="link-button" href="/pedido/${esc(o.id)}">Já paguei: verificar pagamento</a></p>` : '') + '</div>';
@@ -1654,7 +1669,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       const o = cardPro ? await loadOrder(req, req.params.id) : null;
       if (!o) return res.redirect(303, '/carrinho');
       let resultado = '';
-      try { if (await abrirPro(o.id)) resultado = '?abrir=1'; }
+      try { if (await abrirPro(o.id, { deviceId: lerDevice(req.body?.mp_device) })) resultado = '?abrir=1'; }
       catch (error) { log('checkout.cartao.erro', error?.code ?? 'SEM_CODIGO', error?.detail || '', o.id); resultado = '?erro=cartao'; }
       res.redirect(303, '/pedido/' + o.id + resultado);
     } catch (error) { next(error); }
@@ -1689,8 +1704,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       const form = cardForm(req.body);
       if (!form) return reply(400, { erro: 'Confira os dados do cartão e o CPF do titular.' });
       // Device ID gerado pelo SDK do Mercado Pago no navegador (melhora a aprovação no antifraude). Opcional. Formato real: "armor.<hex>.<hex>", 231 caracteres.
-      const deviceId = /^[A-Za-z0-9._-]{8,512}$/.test(String(req.body.deviceId ?? '')) ? String(req.body.deviceId) : null;
-      log('checkout.cartao.device_id', deviceId ? 'presente' : 'ausente'); // só o indicador, nunca o valor
+      const deviceId = lerDevice(req.body.deviceId);
       const o = await loadOrder(req, req.params.id);
       if (!o || o.status !== 'awaiting_payment' || !mpWaiting(o.pay) || o.pay.status !== 'pending' || new Date(o.pay.expires_at) <= now()) {
         return reply(409, { erro: 'Este pedido não está mais aguardando pagamento com cartão. Atualize a página.' });

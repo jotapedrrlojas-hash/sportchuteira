@@ -996,14 +996,14 @@ function fakeMercadoPago() {
 }
 /** Checkout Pro simulado: order "manual" nasce created com checkout_url (só sem shipment, como a API real) e muda por change(). */
 function fakePro() {
-  const orders = new Map(), created = [], cancelled = [];
+  const orders = new Map(), created = [], cancelled = [], devices = [];
   let next = 1, down = false;
   const fetchImpl = async (url, options) => {
     const u = new URL(url), res = (status, json) => ({ ok: status < 300, status, json: async () => json });
     if (down) return res(503, {});
     if (u.pathname === '/v1/orders' && options.method === 'POST') {
       const body = JSON.parse(options.body), id = 'ORDTST' + String(next++).padStart(10, '0');
-      created.push(body);
+      created.push(body); devices.push(options.headers['X-meli-session-id'] ?? null);
       orders.set(id, { id, processing_mode: body.processing_mode, user_id: '777', external_reference: body.external_reference, total_amount: body.total_amount, currency: 'BRL',
         status: 'created', last_updated_date: '2026-12-06T13:04:00.000Z', ...(body.shipment ? {} : { checkout_url: 'https://www.mercadopago.com.br/checkout/v1/redirect?order_id=' + id + '&pref_id=1' }) });
       return res(201, orders.get(id));
@@ -1015,7 +1015,7 @@ function fakePro() {
   };
   const change = (id, status, detail, type = 'credit_card') => Object.assign(orders.get(id), { status, status_detail: detail, last_updated_date: '2026-12-06T13:04:50.000Z',
     transactions: { payments: [{ status_detail: detail, payment_method: { id: 'master', type } }] } });
-  return { pro: true, orders, created, cancelled, fetchImpl, change, setDown: (v) => { down = v; } };
+  return { pro: true, orders, created, cancelled, devices, fetchImpl, change, setDown: (v) => { down = v; } };
 }
 
 async function proOrder(t, opts = {}) {
@@ -1025,11 +1025,11 @@ async function proOrder(t, opts = {}) {
   await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca', quantidade: '3' } });
   const form = await s.request('/finalizar');
   if (opts.down) mp.setDown(true);
-  const location = (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(form.html), pagamento: 'cartao' } })).res.headers.get('location');
+  const location = (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(form.html), pagamento: 'cartao', ...opts.extra } })).res.headers.get('location');
   const path = location.split('?')[0], id = path.split('/').pop();
   const pay = async () => (await s.db.query('SELECT p.provider_charge_id AS charge, p.status, p.expires_at, o.status AS pedido FROM sports.payments p JOIN sports.orders o ON o.id = p.order_id WHERE o.id = $1', [id])).rows;
   const webhook = (charge) => s.request('/webhooks/mercadopago?type=order&data.id=' + charge, { method: 'POST', json: {} });
-  const abrir = (headers = { origin }) => s.request(path + '/cartao/abrir', { method: 'POST', headers });
+  const abrir = (headers = { origin }, form) => s.request(path + '/cartao/abrir', { method: 'POST', headers, form });
   return { s, mp, avisos, form, location, path, id, pay, webhook, abrir };
 }
 
@@ -1065,6 +1065,29 @@ test('Checkout Pro: goes to Mercado Pago with the exact total, card only, and co
   await webhook('ORDTST0000000001'); await webhook('ORDTST0000000001');
   const fim = await pay();
   assert.deepEqual([fim.length, fim[0].status, fim[0].pedido], [1, 'paid', 'confirmed']);
+});
+
+test('Checkout Pro: sends the Device ID and delivery data to the antifraud, never logs it, and works without it', async (t) => {
+  const device = 'armor.' + 'a1'.repeat(40);
+  const { s, mp, form, path, webhook, abrir } = await proOrder(t, { extra: { mp_device: device }, cpfKey: chaveCpf({ CPF_ENCRYPTION_KEY: 'k'.repeat(48) }) });
+  assert.match(form.html, /name="mp_device" data-mp-device-campo/);
+  const nonce = /<script nonce="([^"]+)" async src="https:\/\/www\.mercadopago\.com\/v2\/security\.js"/.exec(form.html)?.[1];
+  const csp = form.res.headers.get('content-security-policy');
+  assert.ok(nonce && csp.includes(`'nonce-${nonce}'`));
+  assert.doesNotMatch(csp, /style-src[^;]*unsafe-inline/);
+  assert.deepEqual(mp.devices, [device]);
+  const info = mp.created[0].additional_info;
+  assert.deepEqual([info['shipment.express'], info['shipment.local_pickup']], [false, false]);
+  assert.ok(!JSON.stringify(s.logs).includes(device));
+  // Depois da recusa, o botão manda o Device ID de novo; formato estranho é descartado e o pagamento segue.
+  mp.change('ORDTST0000000001', 'failed', 'high_risk');
+  await webhook('ORDTST0000000001');
+  assert.match((await s.request(path)).html, /cartao\/abrir"><input type="hidden" name="mp_device"/);
+  assert.equal((await abrir({ origin }, { mp_device: 'x\r\nInjetado: 1' })).res.headers.get('location'), path + '?abrir=1');
+  assert.deepEqual(mp.devices, [device, null]);
+  assert.ok(info['payer.registration_date']);
+  assert.ok(mp.created[0].payer.identification?.number);
+  assert.deepEqual(mp.created[1].payer.identification, mp.created[0].payer.identification, 'a nova tentativa leva o mesmo CPF');
 });
 
 test('Checkout Pro: analysis keeps the order waiting and never invites a second payment', async (t) => {
@@ -1186,8 +1209,9 @@ test('card (Mercado Pago): Brick token pays exactly the order total; a refusal a
   assert.equal(body.external_reference, orderId);
   assert.ok(body.items.every((i) => i.external_code.length <= 30), 'Mercado Pago aceita external_code de até 30 caracteres');
   assert.equal(body.payer.email, 'c@example.test');
-  // Visitante na primeira compra: não há cadastro anterior, então a data não vai (a tentativa recusada não conta como compra).
-  assert.deepEqual(body.additional_info, { 'payer.is_first_purchase_online': true });
+  // Primeira compra: o cadastro é o criado neste checkout (a tentativa recusada não conta como compra).
+  const { rows: [novo] } = await s.db.query("SELECT created_at FROM sports.customers WHERE email = 'c@example.test'");
+  assert.deepEqual(body.additional_info, { 'payer.registration_date': new Date(novo.created_at).toISOString(), 'payer.is_first_purchase_online': true });
   assert.equal(body.config, undefined, '3DS desligado: a order não muda');
   assert.equal(body.capture_mode, undefined);
   assert.ok(!JSON.stringify(s.logs).includes(deviceId) && s.logs.some((l) => l.join(' ') === 'checkout.cartao.device_id presente'), 'só a presença vai para o log');

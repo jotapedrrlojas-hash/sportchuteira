@@ -1103,6 +1103,12 @@
     if (/^\d{8}$/.test(saved) && !input.value) { input.value = maskCep(saved); quote(false); }
   });
 
+  // Checkout Pro: leva o Device ID do Mercado Pago (security.js) junto com o formulário, para o antifraude. Sem ele, segue igual.
+  document.addEventListener('submit', function (e) {
+    var campo = e.target.querySelector && e.target.querySelector('[data-mp-device-campo]');
+    if (campo && typeof window.MP_DEVICE_SESSION_ID === 'string') campo.value = window.MP_DEVICE_SESSION_ID;
+  }, true);
+
   // Checkout Pro: logo depois de finalizar, segue para o Mercado Pago. O endereço sem ?abrir fica no histórico: "voltar" não reabre sozinho.
   var pro = $$('[data-mp-pro][data-abrir]')[0];
   if (pro) {

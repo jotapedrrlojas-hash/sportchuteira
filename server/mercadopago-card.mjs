@@ -200,7 +200,7 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
       // https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/payment-management/improve-payment-approval/industry-data
       ...(address ? { shipment: { address } } : {}),
       // Histórico real do cliente na loja (a API só aceita estas chaves com ponto, não objetos aninhados).
-      // Cadastro desconhecido (visitante na primeira compra): a data não vai.
+      // Cadastro desconhecido: a data não vai.
       ...(buyer.historyKnown ? { additional_info: {
         ...(buyer.since ? { 'payer.registration_date': new Date(buyer.since).toISOString() } : {}),
         'payer.is_first_purchase_online': !buyer.lastPurchase,
@@ -213,6 +213,9 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
     try { return await send(); }
     catch (error) { if (!error.retryable) throw error; return send(); }
   };
+  // Device ID (impressão digital do dispositivo): enviado ao antifraude do Mercado Pago para reduzir recusas de pagamentos legítimos.
+  // https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/payment-management/improve-payment-approval/recommendations
+  const deviceHeader = (id) => (id ? { 'X-meli-session-id': id } : undefined);
   const isPlaceholder = (id) => String(id ?? '').startsWith(MP_PLACEHOLDER);
   return {
     provider: 'mercadopago', label: 'Mercado Pago', publicKey, pro,
@@ -220,7 +223,7 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
      * Checkout Pro: cria a order e devolve o snapshot com checkoutUrl (página do Mercado Pago onde o cliente paga).
      * Só cartão de crédito: Pix continua na loja. Uma recusa pode ser refeita lá mesmo, na mesma order.
      */
-    async createCheckout({ order, items = [], buyer = {}, cpf = null, returnUrl, maxInstallments = 12, expiresInMinutes = 30 }) {
+    async createCheckout({ order, items = [], buyer = {}, cpf = null, returnUrl, maxInstallments = 12, expiresInMinutes = 30, deviceId = null }) {
       const produtos = orderItems({ items, shippingCents: order.shipping_cents ?? 0, totalCents: order.total_cents });
       // Sem "shipment": com ele a API responde 201 mas não devolve o checkout_url (testado em 25/12/2026). O endereço vai em payer.
       const { shipment: _entrega, ...comprador } = buyerData(buyer, null);
@@ -229,14 +232,17 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
         type: 'online', processing_mode: 'manual', capture_mode: 'automatic_async',
         total_amount: toAmount(order.total_cents), external_reference: order.id,
         description: `Pedido ${order.order_number} SportsChuteiras`, expiration_time: isoDuration(expiresInMinutes),
-        ...comprador, payer: { ...comprador.payer, ...(doc.length === 11 ? { identification: { type: 'CPF', number: doc } } : {}) },
+        ...comprador,
+        // Entrega (dados de indústria, vestuário): frete pago = expresso, a mesma regra do envio (migração 014). A loja não tem retirada.
+        additional_info: { ...comprador.additional_info, 'shipment.express': (order.shipping_cents ?? 0) > 0, 'shipment.local_pickup': false },
+        payer: { ...comprador.payer, ...(doc.length === 11 ? { identification: { type: 'CPF', number: doc } } : {}) },
         ...(produtos.length ? { items: produtos } : {}),
         config: {
           statement_descriptor: 'SPORTSCHUTEIRAS',
           online: { success_url: returnUrl, pending_url: returnUrl, failure_url: returnUrl, auto_return: 'all', retries: { allowed: true } },
           payment_method: { not_allowed_types: ['ticket', 'bank_transfer', 'atm', 'digital_currency', 'account_money', 'debit_card'], max_installments: maxInstallments },
         },
-      }, randomUUID()), now()));
+      }, randomUUID(), deviceHeader(deviceId)), now()));
     },
     /**
      * Cria a order com o token do cartão. O valor é sempre o total do pedido (o do navegador é ignorado).
@@ -258,9 +264,7 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
           id: form.payment_method_id, type: form.payment_type_id || 'credit_card', token: form.token, installments: form.installments,
           statement_descriptor: 'SPORTSCHUTEIRAS' } }] },
       };
-      // Device ID (impressão digital do dispositivo): enviado ao antifraude do Mercado Pago para reduzir recusas de pagamentos legítimos.
-      const headers = deviceId ? { 'X-meli-session-id': deviceId } : undefined;
-      return own(paymentSnapshot(await postOrder(body, idempotencyKey, headers), now()));
+      return own(paymentSnapshot(await postOrder(body, idempotencyKey, deviceHeader(deviceId)), now()));
     },
     async findPayment(id) {
       if (!ORDER_ID.test(String(id))) return null;
