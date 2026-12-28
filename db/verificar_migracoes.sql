@@ -68,6 +68,7 @@ from (values
   ('075_exportar_conta_cliente', to_regprocedure('sports.conta_exportar(text)') is not null),
   ('076_whatsapp_video_teste', to_regclass('sports.whatsapp_midias') is not null and exists (select 1 from information_schema.columns where table_schema = 'sports' and table_name = 'whatsapp_envios' and column_name = 'aprovado_em')),
   ('077_remetente_login', to_regclass('sports.gmail_conexao_login') is not null),
-  ('078_cartao_pagbank', coalesce(pg_get_functiondef(to_regprocedure('sports.payment_method(sports.payments)')) like '%pagbank%', false))
+  ('078_cartao_pagbank', coalesce(pg_get_functiondef(to_regprocedure('sports.payment_method(sports.payments)')) like '%pagbank%', false)),
+  ('079_cartao_infinitepay', exists (select 1 from information_schema.columns where table_schema = 'sports' and table_name = 'payments' and column_name = 'checkout_ref'))
 ) as m(migracao, aplicada)
 order by migracao;

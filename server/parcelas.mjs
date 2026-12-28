@@ -3,6 +3,7 @@
 // nunca anunciamos "sem juros" sem a taxa da parcela ser 0. Sem resposta, a loja mostra só o texto genérico.
 // Com o cartão pelo PagBank (CARTAO_PROVEDOR=pagbank), os valores vêm da API de taxas dele, com o token no servidor.
 import { pagBankSettings, createPagBankCardClient, PAGBANK_MAX_PARCELAS } from './pagbank-card.mjs';
+import { infinitePaySettings } from './infinitepay-card.mjs';
 
 const API = 'https://api.mercadopago.com/v1/payment_methods/installments';
 
@@ -10,7 +11,7 @@ const API = 'https://api.mercadopago.com/v1/payment_methods/installments';
 export function maxInstallments(env = process.env) {
   const n = Number.parseInt(env.CARTAO_MAX_PARCELAS ?? '', 10);
   const max = Number.isInteger(n) && n >= 1 && n <= 18 ? n : 12;
-  return pagBankSettings(env).error ? max : Math.min(max, PAGBANK_MAX_PARCELAS);
+  return pagBankSettings(env).error && infinitePaySettings(env).error ? max : Math.min(max, PAGBANK_MAX_PARCELAS);
 }
 
 /**
@@ -53,9 +54,10 @@ export function createInstallments({ publicKey, plans = null, max = 12, fetchImp
   };
 }
 
-/** Parcelas de quem processa o cartão na loja (PagBank ou Mercado Pago). */
+/** Parcelas de quem processa o cartão na loja. A InfinitePay não tem consulta de taxas: fica só o texto genérico, sem valor de parcela. */
 export function cardInstallments(env = process.env) {
   const pb = pagBankSettings(env), max = maxInstallments(env);
+  if (!infinitePaySettings(env).error) return createInstallments({ max });
   if (pb.error) return createInstallments({ publicKey: env.MERCADOPAGO_PUBLIC_KEY?.trim(), max });
   const client = createPagBankCardClient(pb);
   return createInstallments({ plans: (cents) => client.installmentPlans(cents, max), max });

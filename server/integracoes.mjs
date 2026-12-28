@@ -16,7 +16,7 @@ const item = (id, nome, grupo, estado, detalhe, extra = {}) => ({ id, nome, grup
  * @param o.stripe    resultado de stripeSettings(env) ({ publishableKey, webhookSecret } ou { error })
  * @param o.schemaOk  banco com as migrações do checkout
  */
-export function integrationStatus({ env = process.env, checkout = {}, stripe = {}, mercadopago = {}, pagbank = null, schemaOk = true, cpf = null, whatsapp = null, metaCapi = null } = {}) {
+export function integrationStatus({ env = process.env, checkout = {}, stripe = {}, mercadopago = {}, pagbank = null, infinitepay = null, schemaOk = true, cpf = null, whatsapp = null, metaCapi = null } = {}) {
   // Mesma ordem de preferência do checkout (server/loja-checkout.mjs): o primeiro é o principal.
   const nomes = { mercadopago: 'Mercado Pago', vizzionpay: 'VizzionPay', omegapay: 'OmegaPay (até R$ 200)', paradise: 'Paradise' };
   const outros = ['vizzionpay', 'omegapay', 'paradise'].filter((g) => checkout.gateways?.[g]);
@@ -29,13 +29,16 @@ export function integrationStatus({ env = process.env, checkout = {}, stripe = {
   const mode = stripe.publishableKey?.startsWith('pk_live_') ? 'produção' : 'teste';
   const mpLigado = !checkout.error && mercadopago.publicKey && !mercadopago.error;
   const pbFalha = pagbank?.error && !pagbank.desligado ? ` Troca para o PagBank não aplicada: ${pagbank.error}.` : '';
-  const cartao = pagbank && !pagbank.error
+  const ipFalha = infinitepay?.error && !infinitepay.desligado ? ` Troca para a InfinitePay não aplicada: ${infinitepay.error}.` : '';
+  const cartao = infinitepay && !infinitepay.error
+    ? item('cartao', 'Cartão de crédito (InfinitePay)', 'Pagamentos', 'ligado', 'Ligado: o cliente paga na página da InfinitePay, com confirmação automática. Estorno: faça no app da InfinitePay e registre no pedido.')
+    : pagbank && !pagbank.error
     ? item('cartao', 'Cartão de crédito (PagBank)', 'Pagamentos', pagbank.ambiente === 'producao' ? 'ligado' : 'atencao',
       pagbank.ambiente === 'producao' ? 'Ligado: o cliente paga na página do PagBank, com confirmação automática (webhook).' : 'Ligado no ambiente de TESTE do PagBank: nenhuma venda real.')
     : mpLigado
-    ? item('cartao', 'Cartão de crédito (Mercado Pago)', 'Pagamentos', mercadopago.webhookSecret && !pbFalha ? 'ligado' : 'atencao',
+    ? item('cartao', 'Cartão de crédito (Mercado Pago)', 'Pagamentos', mercadopago.webhookSecret && !pbFalha && !ipFalha ? 'ligado' : 'atencao',
       (mercadopago.webhookSecret ? `Ligado (${mercadopago.pro ? 'Checkout Pro: o cliente paga na página do Mercado Pago' : 'formulário na loja'}), com confirmação automática (webhook assinado).`
-        : 'Ligado, sem MERCADOPAGO_WEBHOOK_SECRET: os avisos são aceitos sem assinatura (o pagamento é sempre relido na API do Mercado Pago).') + pbFalha)
+        : 'Ligado, sem MERCADOPAGO_WEBHOOK_SECRET: os avisos são aceitos sem assinatura (o pagamento é sempre relido na API do Mercado Pago).') + pbFalha + ipFalha)
     : checkout.error ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'desligado', 'Depende do checkout Pix estar ligado.')
     : stripe.error ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'desligado', 'Desligado: ' + stripe.error + '.')
     : !stripe.webhookSecret ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'atencao', `Ligado em modo ${mode}, sem STRIPE_WEBHOOK_SECRET: o pagamento só é confirmado quando o cliente abre a página do pedido.`, { modo: mode })

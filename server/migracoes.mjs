@@ -78,6 +78,7 @@ export const MIGRACOES = [
   ['076_whatsapp_video_teste', 'WhatsApp: vídeo no modelo e teste aprovado', "to_regclass('sports.whatsapp_midias') is not null and exists (select 1 from information_schema.columns where table_schema = 'sports' and table_name = 'whatsapp_envios' and column_name = 'aprovado_em')"],
   ['077_remetente_login', 'Conta do cliente: e-mail dos códigos separado do marketing', "to_regclass('sports.gmail_conexao_login') is not null"],
   ['078_cartao_pagbank', 'Cartão pelo PagBank identificado no painel', "coalesce(pg_get_functiondef(to_regprocedure('sports.payment_method(sports.payments)')) like '%pagbank%', false)"],
+  ['079_cartao_infinitepay', 'Cartão pela InfinitePay (link e códigos da venda)', "exists (select 1 from information_schema.columns where table_schema = 'sports' and table_name = 'payments' and column_name = 'checkout_ref')"],
 ];
 
 const NOME = /^\d{3}_[a-z0-9_]+$/;

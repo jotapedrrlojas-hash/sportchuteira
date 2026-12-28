@@ -160,7 +160,7 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
   // ------------------------------------------------------------------ eventos comerciais
   async function pedido(orderId) {
     const { rows: [o] } = await db.query(`SELECT o.order_number::text AS numero, o.total_cents,
-        (SELECT CASE WHEN p.pix_code IS NOT NULL THEN 'Pix' WHEN p.provider IN ('stripe', 'pagbank') OR p.provider_charge_id LIKE 'mp-pendente:%' THEN 'cartão'
+        (SELECT CASE WHEN p.pix_code IS NOT NULL THEN 'Pix' WHEN p.provider IN ('stripe', 'pagbank', 'infinitepay') OR p.provider_charge_id LIKE 'mp-pendente:%' THEN 'cartão'
                      WHEN p.provider IN ('vizzionpay', 'omegapay', 'paradise') THEN 'Pix' ELSE NULL END
            FROM sports.payments p WHERE p.order_id = o.id ORDER BY p.created_at DESC LIMIT 1) AS metodo
       FROM sports.orders o WHERE o.id = $1`, [orderId]);
