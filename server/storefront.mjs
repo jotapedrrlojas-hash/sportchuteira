@@ -968,20 +968,22 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
     // O SDK do Mercado Pago injeta um script inline que identifica o aparelho para o antifraude (Device ID). Ele muda a cada
     // carga, então não dá para liberar por hash: usa um nonce novo por resposta (opção deviceProfileCspNonce do SDK e atributo
     // nonce do security.js).
-    const mpNonce = mpPage ? randomBytes(16).toString('base64') : null;
+    // Checkout Pro: as páginas que abrem o pagamento carregam só o security.js (Device ID), sem o formulário.
+    const mpDevice = mpPage || body.includes('data-mp-device ');
+    const mpNonce = mpDevice ? randomBytes(16).toString('base64') : null;
     if (mpNonce) body = body.replace('data-mp-key=', `data-mp-nonce="${mpNonce}" data-mp-key=`).replace('data-mp-device ', `nonce="${mpNonce}" `);
     const MP = 'https://*.mercadopago.com https://*.mercadolibre.com https://*.mercadolivre.com https://*.mlstatic.com';
     // Diretivas conforme docs.stripe.com/security/guide (Stripe.js + Link); *.js.stripe.com abre iframes
     // em outras origens (carteiras como Apple Pay/Google Pay e desempenho).
     const pixels = analyticsOrigins();
-    const scriptSrc = ["'self'", hashes, trackerOrigin, pixels.script, stripePage && 'https://js.stripe.com https://*.js.stripe.com', mpPage && `'nonce-${mpNonce}' https://sdk.mercadopago.com ` + MP].filter(Boolean).join(' ');
+    const scriptSrc = ["'self'", hashes, trackerOrigin, pixels.script, stripePage && 'https://js.stripe.com https://*.js.stripe.com', mpDevice && `'nonce-${mpNonce}' https://sdk.mercadopago.com ` + MP].filter(Boolean).join(' ');
     // Atenção (auditoria 06/12/2026): o widget da Rastrocode GERA a linha do tempo no navegador
     // (horários pseudoaleatórios e eventos calculados por prazo), não mostra movimentações reais.
     // Não liberar contornos para ele funcionar; ver docs/AUDITORIA.md.
-    const connectSrc = ["'self'", pixels.connect, trackerOrigin, stripePage && 'https://api.stripe.com https://merchant-ui-api.stripe.com https://link.com https://*.link.com', mpPage && MP].filter(Boolean).join(' ');
+    const connectSrc = ["'self'", pixels.connect, trackerOrigin, stripePage && 'https://api.stripe.com https://merchant-ui-api.stripe.com https://link.com https://*.link.com', mpDevice && MP].filter(Boolean).join(' ');
     // Tela do 3DS: abre em www.mercadopago.com.br (os outros endereços do Mercado Pago são .com).
     const mp3ds = body.includes('data-mp-3ds') && 'https://*.mercadopago.com https://*.mercadopago.com.br';
-    const frameSrc = [trackerOrigin, mp3ds, stripePage && 'https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://link.com https://*.link.com', mpPage && MP].filter(Boolean).join(' ');
+    const frameSrc = [trackerOrigin, mp3ds, stripePage && 'https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://link.com https://*.link.com', mpDevice && MP].filter(Boolean).join(' ');
     res.status(status).set({
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'same-origin',
@@ -989,7 +991,7 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
       // O widget da Rastrocode injeta estilos inline; só a página de rastreio abre
       // style-src para 'unsafe-inline'. Scripts continuam restritos à própria origem.
       'Content-Security-Policy': `default-src 'none'; style-src 'self'${trackerPage || mpPage ? " 'unsafe-inline'" : ''}; script-src ${scriptSrc}; img-src 'self'` + (body.includes('src="data:image/png;base64,') ? ' data:' : '') +
-        (base ? ' ' + base.origin : '') + (trackerOrigin ? ' ' + trackerOrigin : '') + (pixels.img ? ' ' + pixels.img : '') + (stripePage ? ' https://*.stripe.com https://*.link.com' : '') + (mpPage ? ' data: ' + MP : '') +
+        (base ? ' ' + base.origin : '') + (trackerOrigin ? ' ' + trackerOrigin : '') + (pixels.img ? ' ' + pixels.img : '') + (stripePage ? ' https://*.stripe.com https://*.link.com' : '') + (mpDevice ? ' data: ' + MP : '') +
         (mpPage ? '; font-src data: ' + MP : '') +
         (connectSrc ? '; connect-src ' + connectSrc : '') +
         (body.includes('<video') && videoBase ? '; media-src ' + videoBase.origin : '') +
