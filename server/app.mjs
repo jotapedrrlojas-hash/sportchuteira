@@ -200,7 +200,7 @@ export async function createServerApp(env = process.env) {
             return r;
           })
           : loja.applyVerifiedCharge(charge, eventId) }));
-      console.log('Cartão ligado: Mercado Pago');
+      console.log('Cartão ligado: Mercado Pago', mp.pro ? '(Checkout Pro)' : '(formulário na loja)');
     } else if (env.MERCADOPAGO_PUBLIC_KEY || env.MERCADOPAGO_ACCESS_TOKEN) console.error('Cartão (Mercado Pago) desligado:', mp.error);
     if (mp.error && stripe.error) console.error('Cartão (Stripe) desligado:', stripe.error);
     else if (!stripe.webhookSecret) console.error('Stripe sem STRIPE_WEBHOOK_SECRET: pagamentos só serão confirmados quando o cliente abrir a página do pedido.');

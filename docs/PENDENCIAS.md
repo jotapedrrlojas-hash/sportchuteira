@@ -44,6 +44,7 @@ Todas são aditivas (só criam funções/tabelas). Mesmo assim, confira que o ba
 - [ ] Conta do cliente (26/12/2026): rodar `074_conta_cliente.sql` (reversão em `db/reverter/074_conta_cliente_down.sql`) com o Gmail conectado. Detalhes em `docs/CONTA-CLIENTE.md`.
 - [ ] Exportação LGPD com a conta (26/12/2026): rodar `075_exportar_conta_cliente.sql` depois da 048 (só troca funções; reversão em `db/reverter/075_exportar_conta_cliente_down.sql`). Sem ela, o painel exporta como antes e avisa que faltou a conta.
 - [ ] E-mail do login separado do marketing (26/12/2026): rodar `077_remetente_login.sql` (reversão em `db/reverter/077_remetente_login_down.sql`), criar o app do Google com a outra conta, cadastrar `GMAIL_LOGIN_OAUTH_CLIENT_ID` e `GMAIL_LOGIN_OAUTH_CLIENT_SECRET` na Vercel e conectar no painel. Passo a passo em `docs/CONTA-CLIENTE.md`.
+- [ ] Cartão no Checkout Pro (28/12/2026): logo depois de publicar, pagar um pedido de valor baixo com um cartão real e conferir se ele vira pago sozinho no painel. Para voltar ao formulário da loja: `MERCADOPAGO_CARTAO=site` na Vercel e Redeploy.
 - [ ] Fase 13 (opcional): modelo de WhatsApp aprovado pela Meta para lembrete automático de carrinho.
   - O lucro do Dashboard e dos Relatórios usa os custos e taxas de Tráfego pago → Custos e alertas: sem eles, o lucro aparece maior.
   - Carrinho abandonado **antes** de criar o pedido exige guardar o contato na finalização com consentimento (decisão sua sobre o texto do aviso). Hoje a tela "Pedidos não pagos" cobre quem criou o pedido e não pagou.

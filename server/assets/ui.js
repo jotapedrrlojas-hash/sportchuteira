@@ -1103,6 +1103,13 @@
     if (/^\d{8}$/.test(saved) && !input.value) { input.value = maskCep(saved); quote(false); }
   });
 
+  // Checkout Pro: logo depois de finalizar, segue para o Mercado Pago. O endereço sem ?abrir fica no histórico: "voltar" não reabre sozinho.
+  var pro = $$('[data-mp-pro][data-abrir]')[0];
+  if (pro) {
+    history.replaceState(null, '', location.pathname);
+    location.href = pro.href;
+  }
+
   // Pix copia e cola: copia o código com um toque (sem JavaScript o campo continua selecionável).
   $$('[data-copy-pix]').forEach(function (btn) {
     var field = document.getElementById(btn.getAttribute('aria-controls'));

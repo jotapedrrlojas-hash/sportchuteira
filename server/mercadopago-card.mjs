@@ -6,6 +6,9 @@
 // Docs: https://www.mercadopago.com.br/developers/pt/docs/checkout-bricks/card-payment-brick/introduction
 //       https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/overview
 //       https://www.mercadopago.com.br/developers/pt/docs/your-integrations/notifications/webhooks
+// Checkout Pro (padrão, MERCADOPAGO_CARTAO=pro): a loja cria a order com processing_mode "manual" e leva o cliente ao checkout_url;
+// o cartão é digitado na página do Mercado Pago. MERCADOPAGO_CARTAO=site volta ao formulário dentro da loja.
+//       https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-orders/create-order
 // Pix: mesma API (payment_method pix/bank_transfer); a order nasce action_required/waiting_transfer com o código
 // copia e cola em transactions.payments[0].payment_method.qr_code e vira processed/accredited quando o Pix cai.
 //       https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/payment-integration/websites/pix
@@ -32,7 +35,9 @@ export function mercadoPagoSettings(env) {
   // 3DS: o Mercado Pago só pede confirmação ao banco nas compras que ele considera de risco. MERCADOPAGO_3DS=desligado volta ao fluxo sem 3DS.
   const tresDs = env.MERCADOPAGO_3DS?.trim().toLowerCase() || 'ligado';
   if (!['ligado', 'desligado'].includes(tresDs)) return { error: 'MERCADOPAGO_3DS inválida (use ligado ou desligado)' };
-  return { publicKey, accessToken, webhookSecret, collectorId: token[2], origin: new URL(env.APP_ORIGIN).origin, threeDs: tresDs === 'ligado' };
+  const cartao = env.MERCADOPAGO_CARTAO?.trim().toLowerCase() || 'pro';
+  if (!['pro', 'site'].includes(cartao)) return { error: 'MERCADOPAGO_CARTAO inválida (use pro ou site)' };
+  return { pro: cartao === 'pro', publicKey, accessToken, webhookSecret, collectorId: token[2], origin: new URL(env.APP_ORIGIN).origin, threeDs: tresDs === 'ligado' };
 }
 
 const toCents = (s) => (typeof s === 'string' && /^\d{1,9}\.\d{2}$/.test(s) ? Number(s.replace('.', '')) : NaN);
@@ -78,13 +83,17 @@ const ORDER_ID = /^ORD[A-Z0-9]{8,60}$/;
 const STATUS = { processed: 'paid', created: 'pending', processing: 'pending', in_review: 'pending', action_required: 'pending',
   failed: 'refused', canceled: 'cancelled', cancelled: 'cancelled', expired: 'expired', refunded: 'refunded', charged_back: 'refunded' };
 
-/** Endereço da tela de confirmação do banco (3DS). Só aceita páginas https do próprio Mercado Pago. */
-function challengeUrl(o, pay) {
-  if (o.status !== 'action_required' || (pay.status_detail ?? o.status_detail) !== 'pending_challenge') return null;
+/** Página https do próprio Mercado Pago, ou null. */
+function mpUrl(value) {
   try {
-    const u = new URL(pay.payment_method?.transaction_security?.url);
+    const u = new URL(value);
     return u.protocol === 'https:' && /^([a-z0-9-]+\.)*mercadopago\.com(\.br)?$/.test(u.hostname) && !u.username ? u.href : null;
   } catch { return null; }
+}
+/** Endereço da tela de confirmação do banco (3DS). */
+function challengeUrl(o, pay) {
+  if (o.status !== 'action_required' || (pay.status_detail ?? o.status_detail) !== 'pending_challenge') return null;
+  return mpUrl(pay.payment_method?.transaction_security?.url);
 }
 
 /** Converte a order (lida na API do Mercado Pago) no formato verificado usado pelo pedido. */
@@ -96,7 +105,11 @@ export function paymentSnapshot(o, observedAt = new Date()) {
   const paidAt = status === 'paid' || status === 'refunded'
     ? new Date(Math.min(observedAt.getTime(), Number.isFinite(updated) ? updated : observedAt.getTime())).toISOString() : null;
   const type = pay.payment_method?.type;
-  const method = ['credit_card', 'debit_card', 'prepaid_card'].includes(type) ? 'card' : pay.payment_method?.id === 'pix' ? 'pix' : String(type ?? 'desconhecido');
+  // Checkout Pro: só o fluxo de cartão da loja cria orders "manual". Vale como cartão mesmo sem pagamento ainda (order recém-criada).
+  const pro = o.processing_mode === 'manual';
+  // O cliente ainda precisa agir na página do Mercado Pago (não pagou, ou o banco pediu confirmação lá).
+  const aguardando = pro && ['created', 'action_required'].includes(o.status);
+  const method = pro || ['credit_card', 'debit_card', 'prepaid_card'].includes(type) ? 'card' : pay.payment_method?.id === 'pix' ? 'pix' : String(type ?? 'desconhecido');
   return {
     provider: 'mercadopago', merchantId: 'mercadopago', method, chargeId: String(o.id),
     orderId: o.external_reference || null, collectorId: o.user_id != null ? String(o.user_id) : null,
@@ -104,8 +117,9 @@ export function paymentSnapshot(o, observedAt = new Date()) {
     status, paidAt, providerStatus: `${o.status}.${pay.status_detail ?? o.status_detail ?? ''}`.slice(0, 80),
     refundedAmountCents: status === 'refunded' ? toCents(o.total_amount) : 0, statusDetail: pay.status_detail ?? o.status_detail ?? '',
     // Aguardando o cliente confirmar com o banco (3DS): prazo de 40 minutos do Mercado Pago.
-    challenge: method === 'card' && o.status === 'action_required' && (pay.status_detail ?? o.status_detail) === 'pending_challenge',
-    challengeUrl: challengeUrl(o, pay),
+    pro, aguardando, checkoutUrl: aguardando ? mpUrl(o.checkout_url) : null,
+    challenge: !pro && method === 'card' && o.status === 'action_required' && (pay.status_detail ?? o.status_detail) === 'pending_challenge',
+    challengeUrl: pro ? null : challengeUrl(o, pay),
   };
 }
 
@@ -139,7 +153,7 @@ export function rejectionMessage(detail) {
  * Cliente usado pelo checkout da loja. Usa a Checkout API via Orders (POST /v1/orders), o modelo das aplicações
  * "Checkout Transparente" novas; nelas o antigo POST /v1/payments responde 401 "Unauthorized use of live credentials".
  */
-export function createMercadoPagoCardClient({ accessToken, publicKey, collectorId, threeDs = false, fetchImpl = fetch, now = () => new Date() }) {
+export function createMercadoPagoCardClient({ accessToken, publicKey, collectorId, threeDs = false, pro = false, fetchImpl = fetch, now = () => new Date() }) {
   async function call(path, { method = 'GET', body, idempotencyKey, headers } = {}) {
     let res;
     try {
@@ -169,19 +183,68 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
     if (snap.collectorId && snap.collectorId !== collectorId) throw Object.assign(new Error('order de outra conta'), { code: 'MP_COLLECTOR' });
     return snap;
   };
+  /** Pagador, entrega e histórico: dados reais do pedido, que ajudam o antifraude. */
+  const buyerData = (buyer, identification) => {
+    const [first, ...rest] = String(buyer.name ?? '').trim().split(/\s+/);
+    const phone = String(buyer.phone ?? '').replace(/\D/g, '');
+    const address = mpAddress(buyer.address);
+    return {
+      payer: {
+        email: buyer.email,
+        ...(first ? { first_name: first.slice(0, 60), ...(rest.length ? { last_name: rest.join(' ').slice(0, 60) } : {}) } : {}),
+        ...(identification ? { identification } : {}),
+        ...(phone.length >= 10 ? { phone: { area_code: phone.slice(0, 2), number: phone.slice(2) } } : {}),
+        ...(address ? { address } : {}),
+      },
+      // Dados recomendados pelo Mercado Pago para lojas de vestuário (melhoram a análise antifraude): entrega e produtos.
+      // https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/payment-management/improve-payment-approval/industry-data
+      ...(address ? { shipment: { address } } : {}),
+      // Histórico real do cliente na loja (a API só aceita estas chaves com ponto, não objetos aninhados).
+      // Cadastro desconhecido (visitante na primeira compra): a data não vai.
+      ...(buyer.historyKnown ? { additional_info: {
+        ...(buyer.since ? { 'payer.registration_date': new Date(buyer.since).toISOString() } : {}),
+        'payer.is_first_purchase_online': !buyer.lastPurchase,
+        ...(buyer.lastPurchase ? { 'payer.last_purchase': new Date(buyer.lastPurchase).toISOString() } : {}) } } : {}),
+    };
+  };
+  /** Cria a order. Resposta perdida: reenvia uma vez com a MESMA chave de idempotência (o Mercado Pago devolve a mesma order). */
+  const postOrder = async (body, idempotencyKey, headers) => {
+    const send = () => call('/v1/orders', { method: 'POST', body, idempotencyKey, headers });
+    try { return await send(); }
+    catch (error) { if (!error.retryable) throw error; return send(); }
+  };
   const isPlaceholder = (id) => String(id ?? '').startsWith(MP_PLACEHOLDER);
   return {
-    provider: 'mercadopago', label: 'Mercado Pago', publicKey,
+    provider: 'mercadopago', label: 'Mercado Pago', publicKey, pro,
+    /**
+     * Checkout Pro: cria a order e devolve o snapshot com checkoutUrl (página do Mercado Pago onde o cliente paga).
+     * Só cartão de crédito: Pix continua na loja. Uma recusa pode ser refeita lá mesmo, na mesma order.
+     */
+    async createCheckout({ order, items = [], buyer = {}, cpf = null, returnUrl, maxInstallments = 12, expiresInMinutes = 30 }) {
+      const produtos = orderItems({ items, shippingCents: order.shipping_cents ?? 0, totalCents: order.total_cents });
+      // Sem "shipment": com ele a API responde 201 mas não devolve o checkout_url (testado em 25/12/2026). O endereço vai em payer.
+      const { shipment: _entrega, ...comprador } = buyerData(buyer, null);
+      const doc = String(cpf ?? '').replace(/\D/g, '');
+      return own(paymentSnapshot(await postOrder({
+        type: 'online', processing_mode: 'manual', capture_mode: 'automatic_async',
+        total_amount: toAmount(order.total_cents), external_reference: order.id,
+        description: `Pedido ${order.order_number} SportsChuteiras`, expiration_time: isoDuration(expiresInMinutes),
+        ...comprador, payer: { ...comprador.payer, ...(doc.length === 11 ? { identification: { type: 'CPF', number: doc } } : {}) },
+        ...(produtos.length ? { items: produtos } : {}),
+        config: {
+          statement_descriptor: 'SPORTSCHUTEIRAS',
+          online: { success_url: returnUrl, pending_url: returnUrl, failure_url: returnUrl, auto_return: 'all', retries: { allowed: true } },
+          payment_method: { not_allowed_types: ['ticket', 'bank_transfer', 'atm', 'digital_currency', 'account_money', 'debit_card'], max_installments: maxInstallments },
+        },
+      }, randomUUID()), now()));
+    },
     /**
      * Cria a order com o token do cartão. O valor é sempre o total do pedido (o do navegador é ignorado).
      * form: { token, payment_method_id, payment_type_id, issuer_id, installments, payer: { identification: { type, number } } }
      * Se a resposta se perder, reenvia com a MESMA chave de idempotência: o Mercado Pago devolve a mesma order.
      */
     async createPayment({ order, items = [], buyer = {}, form, idempotencyKey, deviceId = null }) {
-      const [first, ...rest] = String(buyer.name ?? '').trim().split(/\s+/);
-      const phone = String(buyer.phone ?? '').replace(/\D/g, '');
       const amount = toAmount(order.total_cents);
-      const address = mpAddress(buyer.address);
       const produtos = orderItems({ items, shippingCents: order.shipping_cents ?? 0, totalCents: order.total_cents });
       const body = {
         type: 'online', processing_mode: 'automatic',
@@ -189,22 +252,7 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
         ...(threeDs ? { capture_mode: 'automatic_async', config: { online: { transaction_security: { validation: 'on_fraud_risk', liability_shift: 'required' } } } } : {}),
         total_amount: amount, external_reference: order.id,
         description: `Pedido ${order.order_number} SportsChuteiras`,
-        payer: {
-          email: buyer.email,
-          ...(first ? { first_name: first.slice(0, 60), ...(rest.length ? { last_name: rest.join(' ').slice(0, 60) } : {}) } : {}),
-          ...(form.payer?.identification ? { identification: form.payer.identification } : {}),
-          ...(phone.length >= 10 ? { phone: { area_code: phone.slice(0, 2), number: phone.slice(2) } } : {}),
-          ...(address ? { address } : {}),
-        },
-        // Dados recomendados pelo Mercado Pago para lojas de vestuário (melhoram a análise antifraude): entrega e produtos.
-        // https://www.mercadopago.com.br/developers/pt/docs/checkout-api-orders/payment-management/improve-payment-approval/industry-data
-        ...(address ? { shipment: { address } } : {}),
-        // Histórico real do cliente na loja (a API só aceita estas chaves com ponto, não objetos aninhados).
-        // Cadastro desconhecido (visitante na primeira compra): a data não vai.
-        ...(buyer.historyKnown ? { additional_info: {
-          ...(buyer.since ? { 'payer.registration_date': new Date(buyer.since).toISOString() } : {}),
-          'payer.is_first_purchase_online': !buyer.lastPurchase,
-          ...(buyer.lastPurchase ? { 'payer.last_purchase': new Date(buyer.lastPurchase).toISOString() } : {}) } } : {}),
+        ...buyerData(buyer, form.payer?.identification),
         ...(produtos.length ? { items: produtos } : {}),
         transactions: { payments: [{ amount, payment_method: {
           id: form.payment_method_id, type: form.payment_type_id || 'credit_card', token: form.token, installments: form.installments,
@@ -212,14 +260,7 @@ export function createMercadoPagoCardClient({ accessToken, publicKey, collectorI
       };
       // Device ID (impressão digital do dispositivo): enviado ao antifraude do Mercado Pago para reduzir recusas de pagamentos legítimos.
       const headers = deviceId ? { 'X-meli-session-id': deviceId } : undefined;
-      let json;
-      try {
-        json = await call('/v1/orders', { method: 'POST', body, idempotencyKey, headers });
-      } catch (error) {
-        if (!error.retryable) throw error;
-        json = await call('/v1/orders', { method: 'POST', body, idempotencyKey, headers });
-      }
-      return own(paymentSnapshot(json, now()));
+      return own(paymentSnapshot(await postOrder(body, idempotencyKey, headers), now()));
     },
     async findPayment(id) {
       if (!ORDER_ID.test(String(id))) return null;
