@@ -10,6 +10,7 @@ import { createVizzionPayClient, createVizzionPayWebhook } from '../server/vizzi
 import Stripe from 'stripe';
 import { createStripeCardClient, createStripeWebhook } from '../server/stripe-checkout.mjs';
 import { createMercadoPagoCardClient, createMercadoPagoWebhook } from '../server/mercadopago-card.mjs';
+import { createPagBankCardClient, createPagBankWebhook } from '../server/pagbank-card.mjs';
 import { createLojaCheckout, checkoutSchemaReady, checkoutSettings, validCpf, parseBuyer, parseCart, parseGiftSizes } from '../server/loja-checkout.mjs';
 import { cpfKey as chaveCpf, decryptCpf } from '../server/cpf-cripto.mjs';
 import { createPainelRoutes } from '../server/painel-api.mjs';
@@ -73,7 +74,7 @@ const viaCep = async (url) => url.endsWith('/01001000/json/')
   ? { ok: true, json: async () => ({ cep: '01001-000', logradouro: 'Praça da Sé', bairro: 'Sé', localidade: 'São Paulo', uf: 'SP' }) }
   : { ok: true, json: async () => ({ erro: 'true' }) };
 
-async function setup({ withParadise = true, withOmega = false, withVizzion = false, stripe = null, mp = null, pixMercadoPago = 'principal', cpfKey = null, onPaid = null, notify = null, conversions = null } = {}) {
+async function setup({ withParadise = true, withOmega = false, withVizzion = false, stripe = null, mp = null, pagbank = null, pixMercadoPago = 'principal', cpfKey = null, onPaid = null, notify = null, conversions = null } = {}) {
   const db = new PGlite();
   for (const n of ['001_base.sql', '002_catalogo.sql', '003_estoque_ilimitado.sql']) {
     await db.exec(await readFile(new URL('../db/migrations/' + n, import.meta.url), 'utf8'));
@@ -111,13 +112,15 @@ async function setup({ withParadise = true, withOmega = false, withVizzion = fal
     gateways.vizzionpay = { client: vizzionClient, webhookToken: vizzionToken };
     app.use(createVizzionPayWebhook({ client: vizzionClient, token: vizzionToken, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id) }));
   }
-  const card = mp ? createMercadoPagoCardClient({ accessToken: 'TEST-1', publicKey: 'TEST-pk', collectorId: '777', threeDs: mp.threeDs === true, pro: mp.pro === true, fetchImpl: mp.fetchImpl, now: () => clock })
+  const mpCard = mp ? createMercadoPagoCardClient({ accessToken: 'TEST-1', publicKey: 'TEST-pk', collectorId: '777', threeDs: mp.threeDs === true, pro: mp.pro === true, fetchImpl: mp.fetchImpl, now: () => clock })
     : stripe ? createStripeCardClient({ stripe, publishableKey: 'pk_test_123', origin, now: () => clock }) : null;
-  if (mp) app.use(createMercadoPagoWebhook({ client: card, secret: null, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
+  const card = pagbank ? createPagBankCardClient({ token: 'T'.repeat(40), origin, fetchImpl: pagbank.fetchImpl, now: () => clock }) : mpCard;
+  if (pagbank) app.use(createPagBankWebhook({ token: 'T'.repeat(40), onNotice: (id) => loja.applyPagBankNotice(id), log: (...a) => logs.push(a), info: () => {} }));
+  if (mp) app.use(createMercadoPagoWebhook({ client: mpCard, secret: null, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
   if (card) app.use(createStripeWebhook({ stripe, secret: 'whsec_test', client: card, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
   const capi = conversions ? conversions(db) : null;
   app.use(createStorefront({ db, conversions: capi, checkout: ({ render }) => (loja = createLojaCheckout({
-    db, gateways, origin, render, card, pixMercadoPago, fetchImpl: viaCep, now: () => clock, log: (...a) => logs.push(a), cpfKey, onPaid, notify, conversions: capi })) }));
+    db, gateways, origin, render, card, mercadoPago: mp ? mpCard : null, pixMercadoPago, fetchImpl: viaCep, now: () => clock, log: (...a) => logs.push(a), cpfKey, onPaid, notify, conversions: capi })) }));
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const jar = new Map();
@@ -1017,6 +1020,131 @@ function fakePro() {
     transactions: { payments: [{ status_detail: detail, payment_method: { id: 'master', type } }] } });
   return { pro: true, orders, created, cancelled, devices, fetchImpl, change, setDown: (v) => { down = v; } };
 }
+
+/** PagBank simulado, no formato das respostas reais do ambiente de teste (28/12/2026). */
+function fakePagBank() {
+  const checkouts = new Map(), orders = new Map(), created = [], closed = [];
+  let next = 1, down = false;
+  const novoId = (p) => p + '_00000000-0000-4000-8000-' + String(next++).padStart(12, '0');
+  const fetchImpl = async (url, options) => {
+    const u = new URL(url), res = (status, json) => ({ ok: status < 300, status, json: async () => json });
+    if (down) return res(503, null);
+    if (u.pathname === '/checkouts' && options.method === 'POST') {
+      const body = JSON.parse(options.body), id = novoId('CHEC');
+      created.push(body);
+      const { reference_id, expiration_date, items, shipping, discount_amount } = body;
+      checkouts.set(id, { id, reference_id, expiration_date, items, shipping, discount_amount, status: 'ACTIVE', links: [{ rel: 'PAY', href: 'https://pagamento.pagbank.com.br/pagamento?code=' + id }] });
+      return res(201, checkouts.get(id));
+    }
+    const c = /^\/checkouts\/(CHEC_[\w-]+)(\/inactivate)?$/.exec(u.pathname);
+    if (c?.[2]) { closed.push(c[1]); checkouts.get(c[1]).status = 'INACTIVE'; return res(200, {}); }
+    if (c) return checkouts.has(c[1]) ? res(200, checkouts.get(c[1])) : res(404, null);
+    const o = /^\/orders\/(ORDE_[\w-]+)$/.exec(u.pathname);
+    return o && orders.has(o[1]) ? res(200, orders.get(o[1])) : res(404, null);
+  };
+  /** O cliente envia o cartão na página: nasce uma order com a cobrança (juros do parcelamento somados ao valor). */
+  const pay = (id, status = 'PAID', { interest = 0, value = 44700, message = 'SUCESSO', refunded = 0 } = {}) => {
+    const k = checkouts.get(id), ord = novoId('ORDE');
+    orders.set(ord, { id: ord, reference_id: k.reference_id, charges: [{ id: novoId('CHAR'), status, created_at: '2026-12-06T10:04:00.000-03:00', ...(['PAID', 'CANCELED'].includes(status) ? { paid_at: '2026-12-06T10:04:50.000-03:00' } : {}),
+      amount: { value: value + interest, currency: 'BRL', summary: { refunded }, ...(interest ? { fees: { buyer: { interest: { total: interest, installments: 3 } } } } : {}) }, payment_response: { message } }] });
+    (k.orders ??= []).push({ id: ord });
+    return ord;
+  };
+  return { checkouts, orders, created, closed, fetchImpl, pay, setDown: (v) => { down = v; } };
+}
+
+async function pagBankOrder(t, opts = {}) {
+  const pb = fakePagBank(), avisos = [];
+  const s = await setup({ pagbank: pb, notify: (e) => avisos.push(e), ...opts });
+  t.after(s.close);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca', quantidade: '3' } });
+  const form = await s.request('/finalizar');
+  if (opts.down) pb.setDown(true);
+  const location = (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(form.html), pagamento: opts.metodo ?? 'cartao' } })).res.headers.get('location');
+  const path = location.split('?')[0], id = path.split('/').pop();
+  const pay = async () => (await s.db.query('SELECT p.provider, p.provider_charge_id AS charge, p.status, o.status AS pedido FROM sports.payments p JOIN sports.orders o ON o.id = p.order_id WHERE o.id = $1', [id])).rows;
+  const aviso = (assinatura, corpo = JSON.stringify({ id: 'ORDE_x', reference_id: id, charges: [{ status: 'PAID' }] })) => fetch(s.base + '/webhooks/pagbank', { method: 'POST', body: corpo,
+    headers: { 'content-type': 'application/json', ...(assinatura === null ? {} : { 'x-authenticity-token': assinatura ?? createHash('sha256').update('T'.repeat(40) + '-' + corpo).digest('hex') }) } });
+  return { s, pb, avisos, form, location, path, id, pay, aviso };
+}
+
+test('PagBank: hosted page with the exact total; the buyer interest does not block the confirmation; page is closed after paid', async (t) => {
+  const { s, pb, avisos, form, location, path, id, pay } = await pagBankOrder(t);
+  assert.match(form.html, /Você paga na página segura do PagBank/);
+  assert.doesNotMatch(form.html, /security\.js|data-mp-device/, 'nada do Mercado Pago no cartão');
+  assert.equal(location, path + '?abrir=1');
+  const [b] = pb.created;
+  assert.equal(b.items.reduce((n, i) => n + i.unit_amount * i.quantity, 0) + (b.shipping?.amount ?? 0) - (b.discount_amount ?? 0), 44700);
+  assert.deepEqual([b.reference_id, b.payment_methods, b.redirect_url], [id, [{ type: 'CREDIT_CARD' }], origin + path + '?retorno=pagbank']);
+  assert.deepEqual(b.payment_notification_urls, [origin + '/webhooks/pagbank']);
+  const [antes] = await pay();
+  assert.deepEqual([antes.provider, antes.status], ['pagbank', 'pending']);
+  assert.match((await s.request(location)).html, /data-abrir href="https:\/\/pagamento\.pagbank\.com\.br\/pagamento\?code=CHEC_/);
+  pb.pay(antes.charge, 'PAID', { interest: 3156 });
+  assert.match((await s.request(path + '?retorno=pagbank')).html, /confirmado/i);
+  assert.deepEqual((await pay()).map((p) => [p.status, p.pedido]), [['paid', 'confirmed']]);
+  assert.deepEqual(pb.closed, [antes.charge]);
+  assert.equal(avisos.filter((a) => a.tipo === 'revisao').length, 0);
+});
+
+test('PagBank: webhook confirms by re-reading the API; a wrong signature or an invented notice changes nothing', async (t) => {
+  const { pb, pay, aviso, avisos } = await pagBankOrder(t);
+  const [{ charge }] = await pay();
+  assert.equal((await aviso()).status, 200);
+  assert.equal((await pay())[0].status, 'pending', 'o aviso diz PAID, mas a API não');
+  pb.pay(charge);
+  assert.equal((await aviso('0'.repeat(64))).status, 401);
+  assert.equal((await pay())[0].status, 'pending');
+  assert.equal((await aviso()).status, 200);
+  assert.deepEqual((await pay()).map((p) => [p.status, p.pedido]), [['paid', 'confirmed']]);
+  pb.pay(charge);
+  await aviso(); await aviso(null);
+  assert.equal(avisos.filter((a) => a.tipo === 'revisao').length, 1, 'segundo pagamento no mesmo pedido avisa uma vez');
+  pb.setDown(true);
+  assert.equal((await aviso()).status, 500, 'API fora do ar: o PagBank reenvia');
+});
+
+test('PagBank: a refused card keeps the same page open for another try; analysis never invites a second payment', async (t) => {
+  const { s, pb, path, pay } = await pagBankOrder(t);
+  assert.equal((await s.request('/finalizar')).res.headers.get('location'), path, 'voltar da página de pagamento leva ao pedido, não ao carrinho vazio');
+  const [{ charge }] = await pay();
+  pb.pay(charge, 'DECLINED', { message: 'SALDO INSUFICIENTE' });
+  const recusado = (await s.request(path)).html;
+  assert.match(recusado, /não tem limite suficiente/);
+  assert.match(recusado, /href="https:\/\/pagamento\.pagbank\.com\.br/);
+  pb.pay(charge, 'IN_ANALYSIS');
+  const analise = (await s.request(path)).html;
+  assert.match(analise, /em análise<\/b> no PagBank/);
+  assert.doesNotMatch(analise, /pagamento\.pagbank\.com\.br/);
+  assert.deepEqual((await pay()).map((p) => [p.charge, p.status]), [[charge, 'pending']]);
+});
+
+test('PagBank: a different amount is never confirmed and the panel is alerted', async (t) => {
+  const { s, pb, path, pay, avisos } = await pagBankOrder(t);
+  pb.pay((await pay())[0].charge, 'PAID', { value: 10000 });
+  await s.request(path);
+  assert.deepEqual((await pay()).map((p) => [p.status, p.pedido]), [['pending', 'awaiting_payment']]);
+  assert.equal(avisos.filter((a) => a.tipo === 'revisao').length, 1);
+});
+
+test('PagBank: down at checkout keeps the order; the customer opens the page later', async (t) => {
+  const { s, pb, path, pay } = await pagBankOrder(t, { down: true });
+  assert.match((await s.request(path)).html, /PagBank/);
+  pb.setDown(false);
+  assert.equal((await s.request(path + '/cartao/abrir', { method: 'POST', headers: { origin } })).res.headers.get('location'), path + '?abrir=1');
+  assert.match((await pay())[0].charge, /^CHEC_/);
+});
+
+test('PagBank no cartão: o Pix continua no Mercado Pago', async (t) => {
+  const mp = fakeMercadoPago();
+  const { s, pb, path, pay, form } = await pagBankOrder(t, { mp, metodo: 'pix', withParadise: false });
+  assert.match(form.html, /Pix processado com segurança pelo Mercado Pago e cartão pelo PagBank/);
+  const [p] = await pay();
+  assert.deepEqual([p.provider, p.status, pb.created.length], ['mercadopago', 'pending', 0]);
+  mp.payPix(p.charge);
+  await s.request(path);
+  assert.deepEqual((await pay()).map((x) => [x.status, x.pedido]), [['paid', 'confirmed']]);
+});
 
 async function proOrder(t, opts = {}) {
   const mp = fakePro(), avisos = [];

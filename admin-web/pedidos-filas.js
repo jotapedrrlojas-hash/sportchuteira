@@ -36,7 +36,7 @@ export const badgeFila = (k) => (NOME_FILA[k] ? badge(NOME_FILA[k][0], NOME_FILA
 const SITUACAO_CONSULTA = { confirmado: 'Pago e confirmado', revisao: 'Pago no gateway, em revisão', pendente: 'Pendente', expirado: 'Expirado', recusado: 'Recusado',
   cancelado: 'Cancelado', estornado: 'Estornado', nao_encontrado: 'Não encontrado no gateway' };
 const SITUACAO_COBRANCA = { pending: ['Pendente', 'warning'], paid: ['Paga', 'success'], expired: ['Expirada', 'neutral'], refused: ['Recusada', 'danger'], cancelled: ['Cancelada', 'neutral'], refunded: ['Estornada', 'danger'] };
-const GATEWAYS = { mercadopago: 'Mercado Pago', stripe: 'Stripe', paradise: 'Paradise', omegapay: 'OmegaPay', vizzionpay: 'VizzionPay', manual: 'Manual' };
+const GATEWAYS = { mercadopago: 'Mercado Pago', pagbank: 'PagBank', stripe: 'Stripe', paradise: 'Paradise', omegapay: 'OmegaPay', vizzionpay: 'VizzionPay', manual: 'Manual' };
 const FORMAS = { pix: 'Pix', cartao: 'Cartão', dinheiro: 'Dinheiro', transferencia: 'Transferência', link: 'Link' };
 
 /** Texto curto da última consulta (lista de pedidos). */

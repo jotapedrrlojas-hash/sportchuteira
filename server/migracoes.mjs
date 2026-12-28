@@ -77,6 +77,7 @@ export const MIGRACOES = [
   ['075_exportar_conta_cliente', 'LGPD: exportar também os dados da conta do cliente', "to_regprocedure('sports.conta_exportar(text)') is not null"],
   ['076_whatsapp_video_teste', 'WhatsApp: vídeo no modelo e teste aprovado', "to_regclass('sports.whatsapp_midias') is not null and exists (select 1 from information_schema.columns where table_schema = 'sports' and table_name = 'whatsapp_envios' and column_name = 'aprovado_em')"],
   ['077_remetente_login', 'Conta do cliente: e-mail dos códigos separado do marketing', "to_regclass('sports.gmail_conexao_login') is not null"],
+  ['078_cartao_pagbank', 'Cartão pelo PagBank identificado no painel', "coalesce(pg_get_functiondef(to_regprocedure('sports.payment_method(sports.payments)')) like '%pagbank%', false)"],
 ];
 
 const NOME = /^\d{3}_[a-z0-9_]+$/;

@@ -7,7 +7,7 @@ import { limitar } from './limite-banco.mjs';
 import { catalogRepository, maxPage, pageSize, parseCatalogQuery, slugPattern, COLOR_FILTERS } from './catalog-data.mjs';
 import { experienceRepository, lowStockText } from './experiencia.mjs';
 import { paymentBadges } from './pagamento-icones.mjs';
-import { createInstallments, maxInstallments, installmentText } from './parcelas.mjs';
+import { cardInstallments, maxInstallments, installmentText } from './parcelas.mjs';
 import {
   brl, esc, icon, imageFor, mediaBase, pageLayout, productCard, emptyState, favicon, guideBody, stars, discountPercent, savings,
   categoryGuide, categoryLink, categoryStory, route, categorySample, inlineScriptHashes, trustGrid, benefitsBar, topBar, shortcutGuide,
@@ -850,7 +850,7 @@ function compare(items, base, ui, ratings) {
 const cartReminder = (count) => `<div class="cart-reminder"><div class="wrap"><p>${icon('bag', 18)} <span>Você tem <b>${count} ${count === 1 ? 'item' : 'itens'}</b> no carrinho.</span></p><a class="button button--buy" href="/carrinho">Finalizar compra ${icon('arrow')}</a></div></div>`;
 
 export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null, checkout = null, notify = null, conversions = null, conta = null,
-  installments = createInstallments({ publicKey: process.env.MERCADOPAGO_PUBLIC_KEY?.trim(), max: maxInstallments() }) }) {
+  installments = cardInstallments() }) {
   const router = express.Router();
   const repo = catalogRepository(db);
   const vitrine = vitrineRepository(db);
