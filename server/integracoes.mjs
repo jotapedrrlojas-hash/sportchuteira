@@ -4,6 +4,7 @@
  * ligado/desligado, modo (teste/produção), motivo em texto e IDs públicos. Nenhuma chave ou token sai daqui.
  */
 import { site, rastrocode, analytics, consentMode, shippingOptions } from './store-config.mjs';
+import { asaasSettings } from './asaas-card.mjs';
 import { tiktokAdsConfig } from './tiktok-ads.mjs';
 import { tiktokEventsConfig } from './tiktok-eventos.mjs';
 import { pushoverConfig } from './pushover.mjs';
@@ -16,7 +17,7 @@ const item = (id, nome, grupo, estado, detalhe, extra = {}) => ({ id, nome, grup
  * @param o.stripe    resultado de stripeSettings(env) ({ publishableKey, webhookSecret } ou { error })
  * @param o.schemaOk  banco com as migrações do checkout
  */
-export function integrationStatus({ env = process.env, checkout = {}, stripe = {}, mercadopago = {}, pagbank = null, infinitepay = null, schemaOk = true, cpf = null, whatsapp = null, metaCapi = null } = {}) {
+export function integrationStatus({ env = process.env, checkout = {}, stripe = {}, mercadopago = {}, pagbank = null, infinitepay = null, asaas = null, schemaOk = true, cpf = null, whatsapp = null, metaCapi = null } = {}) {
   // Mesma ordem de preferência do checkout (server/loja-checkout.mjs): o primeiro é o principal.
   const nomes = { mercadopago: 'Mercado Pago', vizzionpay: 'VizzionPay', omegapay: 'OmegaPay (até R$ 200)', paradise: 'Paradise' };
   const outros = ['vizzionpay', 'omegapay', 'paradise'].filter((g) => checkout.gateways?.[g]);
@@ -30,26 +31,35 @@ export function integrationStatus({ env = process.env, checkout = {}, stripe = {
   const mpLigado = !checkout.error && mercadopago.publicKey && !mercadopago.error;
   const pbFalha = pagbank?.error && !pagbank.desligado ? ` Troca para o PagBank não aplicada: ${pagbank.error}.` : '';
   const ipFalha = infinitepay?.error && !infinitepay.desligado ? ` Troca para a InfinitePay não aplicada: ${infinitepay.error}.` : '';
-  const cartao = infinitepay && !infinitepay.error
+  const asFalha = asaas?.error && !asaas.desligado ? ` Troca para o Asaas não aplicada: ${asaas.error}.` : '';
+  const cartao = asaas && !asaas.error
+    ? item('cartao', 'Cartão de crédito (Asaas)', 'Pagamentos', asaas.ambiente === 'producao' ? 'ligado' : 'atencao',
+      asaas.ambiente === 'producao' ? 'Ligado: o cliente paga na página do Asaas, à vista ou em até 6x, com confirmação automática (webhook autenticado).' : 'Ligado no Sandbox do Asaas (teste): nenhuma venda real.')
+    : infinitepay && !infinitepay.error
     ? item('cartao', 'Cartão de crédito (InfinitePay)', 'Pagamentos', 'ligado', 'Ligado: o cliente paga na página da InfinitePay, com confirmação automática. Estorno: faça no app da InfinitePay e registre no pedido.')
     : pagbank && !pagbank.error
     ? item('cartao', 'Cartão de crédito (PagBank)', 'Pagamentos', pagbank.ambiente === 'producao' ? 'ligado' : 'atencao',
       pagbank.ambiente === 'producao' ? 'Ligado: o cliente paga na página do PagBank, com confirmação automática (webhook).' : 'Ligado no ambiente de TESTE do PagBank: nenhuma venda real.')
     : mpLigado
-    ? item('cartao', 'Cartão de crédito (Mercado Pago)', 'Pagamentos', mercadopago.webhookSecret && !pbFalha && !ipFalha ? 'ligado' : 'atencao',
+    ? item('cartao', 'Cartão de crédito (Mercado Pago)', 'Pagamentos', mercadopago.webhookSecret && !pbFalha && !ipFalha && !asFalha ? 'ligado' : 'atencao',
       (mercadopago.webhookSecret ? `Ligado (${mercadopago.pro ? 'Checkout Pro: o cliente paga na página do Mercado Pago' : 'formulário na loja'}), com confirmação automática (webhook assinado).`
-        : 'Ligado, sem MERCADOPAGO_WEBHOOK_SECRET: os avisos são aceitos sem assinatura (o pagamento é sempre relido na API do Mercado Pago).') + pbFalha + ipFalha)
+        : 'Ligado, sem MERCADOPAGO_WEBHOOK_SECRET: os avisos são aceitos sem assinatura (o pagamento é sempre relido na API do Mercado Pago).') + pbFalha + ipFalha + asFalha)
     : checkout.error ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'desligado', 'Depende do checkout Pix estar ligado.')
     : stripe.error ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'desligado', 'Desligado: ' + stripe.error + '.')
     : !stripe.webhookSecret ? item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'atencao', `Ligado em modo ${mode}, sem STRIPE_WEBHOOK_SECRET: o pagamento só é confirmado quando o cliente abre a página do pedido.`, { modo: mode })
     : item('cartao', 'Cartão de crédito (Stripe)', 'Pagamentos', 'ligado', `Ligado em modo ${mode}, com confirmação automática (webhook).`, { modo: mode });
+  // Preparação do Asaas: mostra o que falta por nome de variável, nunca o valor. Só aparece com alguma variável cadastrada.
+  const asPronto = asaasSettings(env, { exigirProvedor: false });
+  const asaasItem = asaas?.error && !asPronto.semDados
+    ? [item('asaas', 'Asaas (cartão)', 'Pagamentos', asPronto.error ? 'atencao' : 'desligado', asPronto.error ? `Configuração incompleta: ${asPronto.error}.`
+      : `Chave e token do webhook cadastrados (${asPronto.ambiente === 'producao' ? 'produção' : 'Sandbox'}). O cartão continua no provedor atual até CARTAO_PROVEDOR=asaas.`)] : [];
   const pixel = (id, nome, valor, ajuda) => valor
     ? item(id, nome, 'Anúncios e medição', 'ligado', 'ID definido na variável de ambiente do servidor.', { valor, origem: 'env' })
     : item(id, nome, 'Anúncios e medição', 'desligado', ajuda, { origem: '' });
   return {
     versao: 1,
     itens: [
-      pix, cartao,
+      pix, cartao, ...asaasItem,
       item('frete', 'Frete', 'Entrega', 'ligado', shippingOptions.map((o) => `${o.name}: ${o.cents ? 'R$ ' + (o.cents / 100).toFixed(2).replace('.', ',') : 'grátis'}, ${o.prazo}`).join(' · ') + '. Tabela fixa da loja.'),
       rastrocode.apiKey ? item('rastreio', 'Rastreamento (Rastrocode)', 'Entrega', 'ligado', 'Chave configurada no servidor. Envie os pedidos pagos em Vendas → Rastreio (RastroCode); o código de rastreio é registrado no pedido.')
         : item('rastreio', 'Rastreamento (Rastrocode)', 'Entrega', 'desligado', 'Falta RASTROCODE_API_KEY no servidor.'),

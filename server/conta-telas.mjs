@@ -27,7 +27,7 @@ export function situacaoPagamento(pedido, pag) {
   const vencido = pag?.status === 'pending' && pag.expires_at && new Date(pag.expires_at) <= new Date();
   const texto = pago ? 'Pago' : pedido.status === 'refunded' ? 'Reembolsado' : pedido.status === 'cancelled' && pag?.status !== 'refunded' ? 'Cancelado'
     : vencido ? PAGAMENTO.expired : PAGAMENTO[pag?.status] ?? PAGAMENTO.pending;
-  const forma = FORMA[pag?.method] ?? (pag?.pix_code ? 'Pix' : pag?.provider === 'stripe' ? 'Cartão' : '');
+  const forma = FORMA[pag?.method] ?? (pag?.pix_code ? 'Pix' : ['stripe', 'asaas'].includes(pag?.provider) ? 'Cartão' : '');
   return { texto, forma, aberto: pedido.status === 'awaiting_payment' && pag?.status === 'pending' && !vencido };
 }
 

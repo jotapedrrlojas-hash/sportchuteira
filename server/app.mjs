@@ -11,6 +11,7 @@ import { createVizzionPayWebhook } from './vizzionpay.mjs';
 import { stripeSettings, createStripeCardClient, createStripeWebhook } from './stripe-checkout.mjs';
 import { mercadoPagoSettings, createMercadoPagoCardClient, createMercadoPagoWebhook } from './mercadopago-card.mjs';
 import { pagBankSettings, createPagBankCardClient, createPagBankWebhook } from './pagbank-card.mjs';
+import { asaasSettings, createAsaasCardClient, createAsaasWebhook } from './asaas-card.mjs';
 import { infinitePaySettings, infinitePaySchemaReady, createInfinitePayCardClient, createInfinitePayWebhook } from './infinitepay-card.mjs';
 import { cardInstallments } from './parcelas.mjs';
 import { createPixAvulsoPainel, aplicarPixAvulso, PREFIXO_AVULSO } from './pix-avulso-painel.mjs';
@@ -227,10 +228,19 @@ export async function createServerApp(env = process.env) {
     if (ipClient) app.use(createInfinitePayWebhook({ onNotice: (ref) => loja.applyInfinitePayNotice(ref) }));
     if (!infinitepay.error) { card = ipClient; console.log('Cartão ligado: InfinitePay'); }
     else if (!infinitepay.desligado) console.error('Cartão (InfinitePay) desligado:', infinitepay.error);
-    checkout = (opts) => (loja = lojaPagamentos = createLojaCheckout({ db, ...settings, ...opts, card, mercadoPago: mpCard, pagBank: pbClient, infinitePay: ipClient, cpfKey, notify, conversions,
+    // Cartão pelo Asaas (CARTAO_PROVEDOR=asaas): mesma regra. Configuração incompleta: o cartão fica no provedor anterior.
+    const asaas = asaasSettings(env);
+    const asConta = asaasSettings(env, { exigirProvedor: false });
+    const asClient = asConta.error ? null : createAsaasCardClient(asConta);
+    if (asClient) app.use(createAsaasWebhook({ token: asConta.webhookToken, client: asClient, onNotice: (checkoutId, tipo) => loja.applyAsaasNotice(checkoutId, tipo) }));
+    if (!asaas.error) {
+      card = asClient;
+      console.log('Cartão ligado: Asaas', `(${asaas.ambiente})`);
+    } else if (!asaas.desligado) console.error('Cartão (Asaas) desligado:', asaas.error);
+    checkout = (opts) => (loja = lojaPagamentos = createLojaCheckout({ db, ...settings, ...opts, card, mercadoPago: mpCard, pagBank: pbClient, infinitePay: ipClient, asaas: asClient, cpfKey, notify, conversions,
       // Venda paga: aviso no painel (push, em segundo plano) e confirmação ao cliente pelo WhatsApp.
       onPaid: (orderId) => { notify({ tipo: 'venda', orderId }); return avisoPago(orderId); },
-      installments: mp.error && pagbank.error && infinitepay.error ? null : cardInstallments(env) }));
+      installments: mp.error && pagbank.error && infinitepay.error && asaas.error ? null : cardInstallments(env) }));
     const hooks = { vizzionpay: createVizzionPayWebhook, paradise: createParadiseWebhook, omegapay: createOmegaPayWebhook };
     for (const [name, g] of Object.entries(settings.gateways)) {
       app.use(hooks[name]({ client: g.client, token: g.webhookToken,
@@ -240,7 +250,7 @@ export async function createServerApp(env = process.env) {
     console.log('Checkout Pix ligado:', [...(!mp.error && settings.pixMercadoPago !== 'desligado' ? ['mercadopago (' + settings.pixMercadoPago + ')'] : []), ...Object.keys(settings.gateways)].join(' + '));
   }
   // Status das integrações para o painel (só ligado/desligado e IDs públicos; nenhuma credencial).
-  reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), mercadopago: settings.error ? {} : mercadoPagoSettings(env), pagbank: settings.error ? null : pagBankSettings(env), infinitepay, schemaOk, cpf: chaveCpf, whatsapp: whats, metaCapi }))
+  reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), mercadopago: settings.error ? {} : mercadoPagoSettings(env), pagbank: settings.error ? null : pagBankSettings(env), infinitepay, asaas: settings.error ? null : asaasSettings(env), schemaOk, cpf: chaveCpf, whatsapp: whats, metaCapi }))
     .catch(() => console.error('Não foi possível registrar o status das integrações.'));
   // Aba "Rastreio (RastroCode)" do painel: a chave fica só aqui; o painel chama com o token da sessão.
   let rastrocodeClient = null;
