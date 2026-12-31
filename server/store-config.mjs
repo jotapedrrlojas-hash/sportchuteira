@@ -6,6 +6,7 @@
  */
 
 import { pagBankSettings } from './pagbank-card.mjs';
+import { asaasSettings } from './asaas-card.mjs';
 
 const clean = (value, max = 200) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 const digits = (value) => clean(value, 20).replace(/\D/g, '');
@@ -55,15 +56,17 @@ export let hasAnalytics = Boolean(analytics.metaPixel || analytics.tiktokPixel |
 export const analyticsSource = () => Object.fromEntries(Object.keys(envAnalytics).map((k) => [k, envAnalytics[k] ? 'env' : analytics[k] ? 'painel' : '']));
 /** Cartão pelo PagBank (CARTAO_PROVEDOR=pagbank com token válido; server/pagbank-card.mjs). */
 const pagbankLigado = !pagBankSettings(process.env).error;
+/** Cartão pelo Asaas (CARTAO_PROVEDOR=asaas com as três variáveis válidas; server/asaas-card.mjs). */
+const asaasLigado = !asaasSettings(process.env).error;
 /** Cartão (Stripe) ligado: as duas chaves no formato certo e do mesmo modo (mesma regra de server/stripe-checkout.mjs). */
 export const cardPayments = (() => {
   const sk = /^(?:sk|rk)_(test|live)_/.exec(env('STRIPE_SECRET_KEY')), pk = /^pk_(test|live)_/.exec(env('STRIPE_PUBLISHABLE_KEY'));
   // Mercado Pago (server/mercadopago-card.mjs): chave pública + access token.
   const mp = /^(APP_USR|TEST)-/.test(env('MERCADOPAGO_PUBLIC_KEY')) && /^(APP_USR|TEST)-/.test(env('MERCADOPAGO_ACCESS_TOKEN'));
-  return Boolean((sk && pk && sk[1] === pk[1]) || mp || pagbankLigado);
+  return Boolean((sk && pk && sk[1] === pk[1]) || mp || pagbankLigado || asaasLigado);
 })();
 /** Quem processa o cartão na loja (mesma prioridade de server/app.mjs: com as chaves do Mercado Pago, ele; senão, Stripe). */
-export const cardProviderName = !cardPayments ? null : pagbankLigado ? 'PagBank'
+export const cardProviderName = !cardPayments ? null : asaasLigado ? 'Asaas' : pagbankLigado ? 'PagBank'
   : /^(APP_USR|TEST)-/.test(env('MERCADOPAGO_PUBLIC_KEY')) && /^(APP_USR|TEST)-/.test(env('MERCADOPAGO_ACCESS_TOKEN')) ? 'Mercado Pago' : 'Stripe';
 /**
  * Bandeiras de cartão exibidas na loja (ícones). Só mostre o que o gateway realmente aceita.
@@ -76,6 +79,8 @@ export const cardBrands = !cardPayments ? [] : (() => {
   if (list.length) return [...new Set(list)];
   // Mercado Pago (conta da loja, consultado em 12/12/2026): crédito Visa, Mastercard, Elo e American Express.
   const mp = /^(APP_USR|TEST)-/.test(env('MERCADOPAGO_PUBLIC_KEY')) && /^(APP_USR|TEST)-/.test(env('MERCADOPAGO_ACCESS_TOKEN'));
+  // Asaas: só as duas com parcelamento descrito na documentação; para mostrar outras, confirme na conta e use BANDEIRAS_CARTAO.
+  if (asaasLigado) return ['visa', 'mastercard'];
   // PagBank: bandeiras mostradas na página de pagamento dele (28/12/2026).
   if (pagbankLigado) return ['visa', 'mastercard', 'elo', 'amex', 'hipercard'];
   return mp ? ['visa', 'mastercard', 'elo', 'amex'] : ['visa', 'mastercard'];

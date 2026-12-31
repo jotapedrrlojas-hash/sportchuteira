@@ -11,6 +11,8 @@ import Stripe from 'stripe';
 import { createStripeCardClient, createStripeWebhook } from '../server/stripe-checkout.mjs';
 import { createMercadoPagoCardClient, createMercadoPagoWebhook } from '../server/mercadopago-card.mjs';
 import { createPagBankCardClient, createPagBankWebhook } from '../server/pagbank-card.mjs';
+import { createAsaasCardClient, createAsaasWebhook } from '../server/asaas-card.mjs';
+import { createInstallments } from '../server/parcelas.mjs';
 import { createLojaCheckout, checkoutSchemaReady, checkoutSettings, validCpf, parseBuyer, parseCart, parseGiftSizes } from '../server/loja-checkout.mjs';
 import { cpfKey as chaveCpf, decryptCpf } from '../server/cpf-cripto.mjs';
 import { createPainelRoutes } from '../server/painel-api.mjs';
@@ -74,7 +76,7 @@ const viaCep = async (url) => url.endsWith('/01001000/json/')
   ? { ok: true, json: async () => ({ cep: '01001-000', logradouro: 'Praça da Sé', bairro: 'Sé', localidade: 'São Paulo', uf: 'SP' }) }
   : { ok: true, json: async () => ({ erro: 'true' }) };
 
-async function setup({ withParadise = true, withOmega = false, withVizzion = false, stripe = null, mp = null, pagbank = null, pixMercadoPago = 'principal', cpfKey = null, onPaid = null, notify = null, conversions = null } = {}) {
+async function setup({ withParadise = true, withOmega = false, withVizzion = false, stripe = null, mp = null, pagbank = null, asaas = null, pixMercadoPago = 'principal', cpfKey = null, onPaid = null, notify = null, conversions = null } = {}) {
   const db = new PGlite();
   for (const n of ['001_base.sql', '002_catalogo.sql', '003_estoque_ilimitado.sql']) {
     await db.exec(await readFile(new URL('../db/migrations/' + n, import.meta.url), 'utf8'));
@@ -114,13 +116,15 @@ async function setup({ withParadise = true, withOmega = false, withVizzion = fal
   }
   const mpCard = mp ? createMercadoPagoCardClient({ accessToken: 'TEST-1', publicKey: 'TEST-pk', collectorId: '777', threeDs: mp.threeDs === true, pro: mp.pro === true, fetchImpl: mp.fetchImpl, now: () => clock })
     : stripe ? createStripeCardClient({ stripe, publishableKey: 'pk_test_123', origin, now: () => clock }) : null;
-  const card = pagbank ? createPagBankCardClient({ token: 'T'.repeat(40), origin, fetchImpl: pagbank.fetchImpl, now: () => clock }) : mpCard;
+  const asCard = asaas ? createAsaasCardClient({ apiKey: '$aact_hmlg_' + 'k'.repeat(40), ambiente: 'sandbox', fetchImpl: asaas.fetchImpl, now: () => clock }) : null;
+  if (asCard) app.use(createAsaasWebhook({ token: asaasToken, client: asCard, onNotice: (id, tipo) => loja.applyAsaasNotice(id, tipo), log: (...a) => logs.push(a), info: () => {} }));
+  const card = asCard ?? (pagbank ? createPagBankCardClient({ token: 'T'.repeat(40), origin, fetchImpl: pagbank.fetchImpl, now: () => clock }) : mpCard);
   if (pagbank) app.use(createPagBankWebhook({ token: 'T'.repeat(40), onNotice: (id) => loja.applyPagBankNotice(id), log: (...a) => logs.push(a), info: () => {} }));
   if (mp) app.use(createMercadoPagoWebhook({ client: mpCard, secret: null, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
   if (card) app.use(createStripeWebhook({ stripe, secret: 'whsec_test', client: card, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
   const capi = conversions ? conversions(db) : null;
   app.use(createStorefront({ db, conversions: capi, checkout: ({ render }) => (loja = createLojaCheckout({
-    db, gateways, origin, render, card, mercadoPago: mp ? mpCard : null, pixMercadoPago, fetchImpl: viaCep, now: () => clock, log: (...a) => logs.push(a), cpfKey, onPaid, notify, conversions: capi })) }));
+    db, gateways, origin, render, card, mercadoPago: mp ? mpCard : null, pixMercadoPago, fetchImpl: viaCep, now: () => clock, log: (...a) => logs.push(a), cpfKey, onPaid, notify, conversions: capi, ...(asaas ? { installments: createInstallments({ max: 6 }) } : {}) })) }));
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const jar = new Map();
@@ -1141,6 +1145,247 @@ test('PagBank no cartão: o Pix continua no Mercado Pago', async (t) => {
   assert.match(form.html, /Pix processado com segurança pelo Mercado Pago e cartão pelo PagBank/);
   const [p] = await pay();
   assert.deepEqual([p.provider, p.status, pb.created.length], ['mercadopago', 'pending', 0]);
+  mp.payPix(p.charge);
+  await s.request(path);
+  assert.deepEqual((await pay()).map((x) => [x.status, x.pedido]), [['paid', 'confirmed']]);
+});
+
+const asaasToken = 'whsec-' + 'w'.repeat(40);
+
+/** Asaas simulado, no formato da documentação oficial (31/12/2026): cada parcela é uma cobrança e não há consulta do checkout. */
+function fakeAsaas() {
+  const checkouts = new Map(), payments = new Map(), installments = new Map(), created = [], cancelled = [];
+  let next = 1, down = false, recusarDados = false;
+  const uuid = () => '00000000-0000-4000-9000-' + String(next++).padStart(12, '0');
+  const fetchImpl = async (url, options) => {
+    const u = new URL(url), res = (status, json) => ({ ok: status < 300, status, json: async () => json });
+    if (down) throw new TypeError('fetch failed');
+    assert.equal(u.origin + '/v3', 'https://api-sandbox.asaas.com/v3');
+    assert.match(options.headers.access_token, /^\$aact_hmlg_/);
+    const path = u.pathname.replace('/v3', '');
+    if (path === '/checkouts' && options.method === 'POST') {
+      const body = JSON.parse(options.body), id = uuid();
+      created.push(body);
+      if (recusarDados && body.customerData) return res(400, { errors: [{ code: 'invalid_object', description: 'CPF 529.982.247-25 inválido' }] });
+      checkouts.set(id, { status: 'ACTIVE', ...body });
+      return res(200, { id, link: 'https://sandbox.asaas.com/checkoutSession/show/' + id, status: 'ACTIVE', externalReference: body.externalReference, items: body.items });
+    }
+    const c = /^\/checkouts\/([\w-]+)\/cancel$/.exec(path);
+    if (c) { cancelled.push(c[1]); if (checkouts.get(c[1]).status !== 'ACTIVE') return res(400, { errors: [{ code: 'invalid_action' }] }); checkouts.get(c[1]).status = 'CANCELED'; return res(200, { id: c[1], status: 'CANCELED' }); }
+    if (path === '/payments') return res(200, { data: [...payments.values()].filter((p) => p.checkoutSession === u.searchParams.get('checkoutSession')), hasMore: false });
+    const p = /^\/payments\/([\w-]+)$/.exec(path), i = /^\/installments\/([\w-]+)$/.exec(path);
+    if (p) return payments.has(p[1]) ? res(200, payments.get(p[1])) : res(404, {});
+    return i && installments.has(i[1]) ? res(200, installments.get(i[1])) : res(404, {});
+  };
+  /** O cliente paga na página: nasce uma cobrança, ou uma por parcela (a última absorve o arredondamento). */
+  const pay = (checkout, { parcelas = 1, status = 'CONFIRMED', total = 44700, billingType = 'CREDIT_CARD', reference = checkouts.get(checkout).externalReference } = {}) => {
+    const inst = parcelas > 1 ? uuid() : null, base = Math.floor(total / parcelas), ids = [];
+    if (inst) installments.set(inst, { id: inst, value: total / 100, installmentCount: parcelas, billingType, checkoutSession: checkout });
+    for (let n = 1; n <= parcelas; n++) {
+      const id = 'pay_' + String(next++).padStart(12, '0');
+      payments.set(id, { object: 'payment', id, checkoutSession: checkout, installment: inst, installmentNumber: inst ? n : null, value: (n === parcelas ? total - base * (parcelas - 1) : base) / 100,
+        billingType, status, externalReference: reference, dateCreated: '2026-12-06', clientPaymentDate: '2026-12-06', deleted: false });
+      ids.push(id);
+    }
+    return ids;
+  };
+  const change = (ids, patch) => ids.forEach((id) => Object.assign(payments.get(id), patch));
+  return { checkouts, payments, installments, created, cancelled, fetchImpl, pay, change, setDown: (v) => { down = v; }, setRecusarDados: (v) => { recusarDados = v; } };
+}
+
+async function asaasOrder(t, opts = {}) {
+  const as = fakeAsaas(), avisos = [], pagos = [], compras = [];
+  if (opts.recusarDados) as.setRecusarDados(true);
+  const s = await setup({ asaas: as, notify: (e) => avisos.push(e), onPaid: (id) => pagos.push(id),
+    conversions: () => ({ purchase: async (id) => { compras.push(id); }, pageEvent: async () => ({}), rememberOrder: async () => {}, send: async () => {} }), ...opts });
+  t.after(s.close);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca', quantidade: '3' } });
+  const form = await s.request('/finalizar');
+  if (opts.down) as.setDown(true);
+  const location = (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(form.html), pagamento: opts.metodo ?? 'cartao' } })).res.headers.get('location');
+  const path = location.split('?')[0], id = path.split('/').pop();
+  const pay = async () => (await s.db.query('SELECT p.provider, p.provider_charge_id AS charge, p.status, p.amount_cents AS valor, o.status AS pedido FROM sports.payments p JOIN sports.orders o ON o.id = p.order_id WHERE o.id = $1', [id])).rows;
+  const eventos = async () => (await s.db.query("SELECT event_type FROM sports.payment_events WHERE provider = 'asaas' ORDER BY received_at")).rows.map((e) => e.event_type);
+  let n = 0;
+  const aviso = async (event, corpo, token = asaasToken) => fetch(s.base + '/webhooks/asaas', { method: 'POST',
+    body: typeof corpo === 'string' ? corpo : JSON.stringify({ id: 'evt_' + ++n, event, account: { id: 'conta' }, ...corpo }),
+    headers: { 'content-type': 'application/json', ...(token ? { 'asaas-access-token': token } : {}) } });
+  const cobranca = (payId) => ({ payment: as.payments.get(payId) });
+  const situacao = async () => { const [p] = await pay(); return [p.status, p.pedido]; };
+  return { s, as, avisos, pagos, compras, form, location, path, id, pay, eventos, aviso, cobranca, situacao };
+}
+
+test('Asaas: página hospedada só com cartão, até 6x e o total exato; à vista confirma uma vez, com um evento de compra', async (t) => {
+  const { s, as, avisos, pagos, compras, form, location, path, id, pay, aviso, cobranca, situacao } = await asaasOrder(t);
+  assert.match(form.html, /Você paga na página segura do Asaas/);
+  assert.doesNotMatch(form.html, /security\.js|data-mp-device/);
+  assert.equal(location, path + '?abrir=1');
+  const [b] = as.created;
+  assert.deepEqual([b.billingTypes, b.chargeTypes, b.installment, b.externalReference], [['CREDIT_CARD'], ['DETACHED', 'INSTALLMENT'], { maxInstallmentCount: 6 }, id]);
+  assert.equal(b.items.reduce((x, i) => x + Math.round(i.value * 100) * i.quantity, 0), 44700);
+  assert.ok(b.items.every((i) => i.name.length <= 30));
+  assert.ok(b.customerData.name && b.customerData.email && b.customerData.cpfCnpj && b.customerData.phone);
+  assert.deepEqual(Object.values(b.callback), ['asaas', 'asaas-cancelado', 'asaas-expirado'].map((r) => `${origin}${path}?retorno=${r}`));
+  const [antes] = await pay();
+  assert.deepEqual([antes.provider, antes.status], ['asaas', 'pending']);
+  const pagina = (await s.request(location)).html;
+  assert.match(pagina, new RegExp('data-abrir href="https://sandbox\\.asaas\\.com/checkoutSession/show\\?id=' + antes.charge));
+  assert.match(pagina, /em até <b>6x<\/b>/);
+  assert.doesNotMatch(pagina, /sem juros/, 'nunca promete sem juros antes da homologação');
+  const [p] = as.pay(antes.charge);
+  assert.equal((await aviso('PAYMENT_CONFIRMED', cobranca(p))).status, 200);
+  assert.deepEqual(await situacao(), ['paid', 'confirmed']);
+  // Aviso repetido, recebimento 32 dias depois e volta do cliente: nada conta de novo.
+  await aviso('PAYMENT_CONFIRMED', cobranca(p));
+  as.change([p], { status: 'RECEIVED' });
+  await aviso('PAYMENT_RECEIVED', cobranca(p));
+  await aviso('CHECKOUT_PAID', { checkout: { id: antes.charge, status: 'PAID' } });
+  assert.match((await s.request(path + '?retorno=asaas')).html, /confirmado/i);
+  assert.deepEqual([pagos, compras, avisos.filter((a) => a.tipo === 'revisao')], [[id], [id], []]);
+});
+
+test('Asaas: 6x é UMA venda com o total do pedido; só confirma com todas as parcelas aprovadas', async (t) => {
+  const { as, pagos, compras, id, pay, aviso, cobranca, situacao } = await asaasOrder(t);
+  const [{ charge }] = await pay();
+  const ids = as.pay(charge, { parcelas: 6, total: 44700, status: 'PENDING' });
+  as.change(ids.slice(0, 5), { status: 'CONFIRMED' });
+  await aviso('PAYMENT_CONFIRMED', cobranca(ids[0]));
+  assert.deepEqual(await situacao(), ['pending', 'awaiting_payment']);
+  as.change(ids, { status: 'CONFIRMED' });
+  for (const x of ids) assert.equal((await aviso('PAYMENT_CONFIRMED', cobranca(x))).status, 200);
+  const linhas = await pay();
+  assert.deepEqual(linhas.map((p) => [p.status, p.valor, p.pedido]), [['paid', 44700, 'confirmed']]);
+  assert.deepEqual([pagos, compras], [[id], [id]]);
+});
+
+test('Asaas: parcelado com juros, valor menor, método ou pedido diferente nunca confirma e avisa o painel', async (t) => {
+  for (const [nome, opcoes] of [['juros', { parcelas: 6, total: 47000 }], ['menor', { total: 100 }], ['pix', { billingType: 'PIX' }], ['outro pedido', { reference: '11111111-1111-4111-8111-111111111111' }]]) {
+    const { as, avisos, compras, pay, aviso, cobranca, situacao } = await asaasOrder(t);
+    const ids = as.pay((await pay())[0].charge, opcoes);
+    await aviso('PAYMENT_CONFIRMED', cobranca(ids[0]));
+    await aviso('PAYMENT_CONFIRMED', cobranca(ids[0]));
+    assert.deepEqual([await situacao(), avisos.filter((a) => a.tipo === 'revisao').length, compras.length], [['pending', 'awaiting_payment'], 1, 0], nome);
+  }
+});
+
+test('Asaas: aviso sem token, com token errado, inventado, inválido ou de outra cobrança não muda nada; fora do ar pede reenvio', async (t) => {
+  const { as, pay, aviso, cobranca, situacao, avisos } = await asaasOrder(t);
+  const [{ charge }] = await pay();
+  const falso = { payment: { id: 'pay_falso000001', checkoutSession: charge, status: 'CONFIRMED', value: 447 } };
+  assert.equal((await aviso('PAYMENT_CONFIRMED', falso)).status, 200);
+  assert.deepEqual(await situacao(), ['pending', 'awaiting_payment'], 'o aviso diz pago, mas a API não');
+  const [p] = as.pay(charge);
+  assert.equal((await aviso('PAYMENT_CONFIRMED', cobranca(p), null)).status, 401);
+  assert.equal((await aviso('PAYMENT_CONFIRMED', cobranca(p), 'x'.repeat(46))).status, 401);
+  assert.equal((await aviso('', '{quebrado')).status, 200);
+  assert.equal((await aviso('EVENTO_NOVO', cobranca(p))).status, 200);
+  assert.equal((await aviso('PAYMENT_CONFIRMED', { payment: { id: 'pay_deoutrosistema' } })).status, 200);
+  assert.deepEqual(await situacao(), ['pending', 'awaiting_payment']);
+  as.setDown(true);
+  assert.equal((await aviso('PAYMENT_CONFIRMED', cobranca(p))).status, 500);
+  as.setDown(false);
+  // Aviso sem checkoutSession: o vínculo é lido na API.
+  assert.equal((await aviso('PAYMENT_CONFIRMED', { payment: { id: p } })).status, 200);
+  assert.deepEqual(await situacao(), ['paid', 'confirmed']);
+  assert.equal(avisos.filter((a) => a.tipo === 'revisao').length, 0);
+});
+
+test('Asaas: recusa mostra o motivo e mantém a página; vencida sem pagamento, fica recusada', async (t) => {
+  const { s, path, pay, aviso, situacao, eventos } = await asaasOrder(t);
+  const [{ charge }] = await pay();
+  await aviso('PAYMENT_CREDIT_CARD_CAPTURE_REFUSED', { payment: { id: 'pay_recusada00001', checkoutSession: charge } });
+  const html = (await s.request(path)).html;
+  assert.match(html, /não foi aprovado/);
+  assert.match(html, /checkoutSession\/show/);
+  s.setClock(new Date('2026-12-06T13:45:00.000Z'));
+  await s.request(path);
+  assert.equal((await situacao())[0], 'refused');
+  assert.ok((await eventos()).includes('refused'));
+});
+
+test('Asaas: voltar sem pagar nunca confirma; cancelar libera um novo link e fecha o anterior; expirar encerra', async (t) => {
+  const { s, as, path, pay, aviso, situacao, compras, avisos } = await asaasOrder(t);
+  const [{ charge }] = await pay();
+  const volta = (await s.request(path + '?retorno=asaas')).html;
+  assert.match(volta, /não pague de novo/);
+  assert.doesNotMatch(volta, /checkoutSession/);
+  assert.deepEqual(await situacao(), ['pending', 'awaiting_payment']);
+  const cancelou = (await s.request(path + '?retorno=asaas-cancelado')).html;
+  assert.match(cancelou, /\/cartao\/abrir/);
+  assert.doesNotMatch(cancelou, /não foi aprovado/);
+  assert.ok(as.cancelled.includes(charge));
+  await aviso('CHECKOUT_CANCELED', { checkout: { id: charge, status: 'CANCELED' } });
+  assert.equal((await s.request(path + '/cartao/abrir', { method: 'POST', headers: { origin } })).res.headers.get('location'), path + '?abrir=1');
+  const [{ charge: novo }] = await pay();
+  assert.notEqual(novo, charge);
+  // Se mesmo assim o link antigo aparecer pago, o painel é avisado e nada some.
+  const [velho] = as.pay(charge);
+  await aviso('PAYMENT_CONFIRMED', { payment: as.payments.get(velho) });
+  assert.equal(avisos.filter((a) => a.tipo === 'revisao').length, 1);
+  await aviso('CHECKOUT_EXPIRED', { checkout: { id: novo, status: 'EXPIRED' } });
+  assert.equal((await situacao())[0], 'expired');
+  assert.equal(compras.length, 0);
+});
+
+test('Asaas: análise de risco não convida a pagar de novo; reprovada permite outro cartão', async (t) => {
+  const { s, as, path, pay, aviso, cobranca } = await asaasOrder(t);
+  const [{ charge }] = await pay();
+  const [p] = as.pay(charge, { status: 'AWAITING_RISK_ANALYSIS' });
+  await aviso('PAYMENT_AWAITING_RISK_ANALYSIS', cobranca(p));
+  const analise = (await s.request(path)).html;
+  assert.match(analise, /em análise<\/b> no Asaas/);
+  assert.doesNotMatch(analise, /checkoutSession/);
+  as.change([p], { status: 'REFUNDED' });
+  await aviso('PAYMENT_REPROVED_BY_RISK_ANALYSIS', cobranca(p));
+  const html = (await s.request(path)).html;
+  assert.match(html, /análise de segurança do Asaas/);
+  assert.match(html, /\/cartao\/abrir/);
+});
+
+test('Asaas: estorno parcial, total, contestação e pagamento em dobro chegam ao painel uma vez cada', async (t) => {
+  const { as, avisos, pay, aviso, cobranca, situacao, eventos, compras } = await asaasOrder(t);
+  const [{ charge }] = await pay();
+  const ids = as.pay(charge, { parcelas: 3 });
+  await aviso('PAYMENT_CONFIRMED', cobranca(ids[0]));
+  const motivos = () => avisos.filter((a) => a.tipo === 'revisao').map((a) => a.motivo);
+  as.change(ids, { status: 'CHARGEBACK_REQUESTED' });
+  for (const x of ids) await aviso('PAYMENT_CHARGEBACK_REQUESTED', cobranca(x));
+  assert.deepEqual([motivos(), await situacao()], [['contestacao'], ['paid', 'confirmed']]);
+  assert.ok((await eventos()).includes('review:chargeback-requested'));
+  as.change(ids, { status: 'CONFIRMED' });
+  as.change([ids[0]], { status: 'REFUNDED' });
+  await aviso('PAYMENT_REFUNDED', cobranca(ids[0]));
+  await aviso('PAYMENT_REFUNDED', cobranca(ids[0]));
+  assert.deepEqual([motivos(), (await situacao())[0]], [['contestacao', 'estorno_parcial'], 'paid']);
+  as.change(ids, { status: 'REFUNDED' });
+  for (const x of ids) await aviso('PAYMENT_REFUNDED', cobranca(x));
+  assert.deepEqual([motivos(), (await situacao())[0], compras.length], [['contestacao', 'estorno_parcial', 'estorno'], 'refunded', 1]);
+  as.pay(charge); as.pay(charge);
+  await aviso('CHECKOUT_PAID', { checkout: { id: charge } });
+  await aviso('CHECKOUT_PAID', { checkout: { id: charge } });
+  assert.equal(motivos().filter((m) => m === 'duplicado').length, 1);
+});
+
+test('Asaas: dado do cliente recusado (400) não impede a compra; fora do ar mantém o pedido e abre depois, sem repetir a criação', async (t) => {
+  const a = await asaasOrder(t, { recusarDados: true });
+  assert.equal(a.as.created.at(-1).customerData, undefined);
+  assert.equal(a.location, a.path + '?abrir=1');
+  assert.doesNotMatch(JSON.stringify(a.s.logs), /529/);
+  const b = await asaasOrder(t, { down: true });
+  assert.match((await b.s.request(b.path)).html, /Pagar com cartão no Asaas/);
+  b.as.setDown(false);
+  assert.equal((await b.s.request(b.path + '/cartao/abrir', { method: 'POST', headers: { origin } })).res.headers.get('location'), b.path + '?abrir=1');
+  assert.equal(b.as.created.length, 1);
+  b.as.setDown(true);
+  assert.match((await b.s.request(b.path)).html, /não pague de novo/);
+});
+
+test('Asaas no cartão: o Pix continua no Mercado Pago', async (t) => {
+  const mp = fakeMercadoPago();
+  const { s, as, path, pay, form } = await asaasOrder(t, { mp, metodo: 'pix', withParadise: false });
+  assert.match(form.html, /Pix processado com segurança pelo Mercado Pago e cartão pelo Asaas/);
+  const [p] = await pay();
+  assert.deepEqual([p.provider, p.status, as.created.length], ['mercadopago', 'pending', 0]);
   mp.payPix(p.charge);
   await s.request(path);
   assert.deepEqual((await pay()).map((x) => [x.status, x.pedido]), [['paid', 'confirmed']]);

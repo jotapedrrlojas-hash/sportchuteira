@@ -25,8 +25,8 @@ export const PAGBANK_MAX_PARCELAS = 12;
  */
 export function pagBankSettings(env, { exigirProvedor = true } = {}) {
   const provedor = env.CARTAO_PROVEDOR?.trim().toLowerCase() || 'mercadopago';
-  if (provedor === 'mercadopago' && exigirProvedor) return { error: 'CARTAO_PROVEDOR não é pagbank', desligado: true };
-  if (!['mercadopago', 'pagbank'].includes(provedor)) return { error: 'CARTAO_PROVEDOR inválida (use mercadopago ou pagbank)' };
+  if (!['mercadopago', 'pagbank', 'asaas'].includes(provedor)) return { error: 'CARTAO_PROVEDOR inválida (use mercadopago, pagbank ou asaas)' };
+  if (provedor !== 'pagbank' && exigirProvedor) return { error: 'CARTAO_PROVEDOR não é pagbank', desligado: true };
   const ambiente = env.PAGBANK_AMBIENTE?.trim().toLowerCase() || 'producao';
   if (!APIS[ambiente]) return { error: 'PAGBANK_AMBIENTE inválida (use producao ou sandbox)' };
   let origin;

@@ -233,6 +233,15 @@ test('events: paid sale reaches every admin who wants it, once; dead devices are
   assert.equal(recebidos[0].msg.corpo, 'Pop-up 15% OFF · campanha black-friday · /produto/x\nLeads hoje: 1');
   assert.ok(!JSON.stringify(recebidos).includes('912345678'), 'no phone number in the push');
 
+  // Contestação e estorno têm aviso próprio, uma vez por motivo, sem engolir a revisão comum do mesmo pedido.
+  for (const [motivo, titulo] of [['contestacao', /contestada/], ['estorno', /estornado/], [undefined, /em revisão/]]) {
+    recebidos.length = 0;
+    await notif.evento({ tipo: 'revisao', orderId: o.id, motivo });
+    await notif.evento({ tipo: 'revisao', orderId: o.id, motivo });
+    assert.equal(recebidos.length, 1);
+    assert.match(recebidos[0].msg.titulo, titulo);
+  }
+
   // Banco fora do ar ou serviço de push sem resposta: o evento termina sem erro.
   const quebrado = createNotificacoesPainel({ db: { query: async () => { throw Object.assign(new Error('x'), { code: 'ECONNREFUSED' }); } }, push: null, verifyToken: async () => null, log: () => {} });
   assert.equal(await quebrado.evento({ tipo: 'venda', orderId: o.id }), null);

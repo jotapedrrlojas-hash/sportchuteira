@@ -210,7 +210,7 @@ const FRETE_CORREIOS = new Set(['expresso']);
  * @param o.webhookToken (compatibilidade) token do webhook da Paradise
  * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
  */
-export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null, mercadoPago = null, pagBank = null, cpfKey = null, onPaid = null, notify = null, installments = null, pixMercadoPago = 'principal', conversions = null, comprador = null, donoDoPedido = null, cfg = async () => ({}), cfgPreview = async () => null, logoImg = () => '', bannerImg = () => '' }) {
+export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null, mercadoPago = null, pagBank = null, asaas = null, cpfKey = null, onPaid = null, notify = null, installments = null, pixMercadoPago = 'principal', conversions = null, comprador = null, donoDoPedido = null, cfg = async () => ({}), cfgPreview = async () => null, logoImg = () => '', bannerImg = () => '' }) {
   // Aparência do checkout (painel → Configurações → Checkout): classes no body, tema servido e logo. Vazio = padrão de hoje.
   const checkoutLook = (c, previaToken = '') => {
     const o = {};
@@ -242,9 +242,10 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   const mpClient = cardProvider === 'mercadopago' ? card : mercadoPago;
   if (mpClient) gw.mercadopago = { provider: 'mercadopago', client: mpClient };
   if (pagBank && !gw.pagbank) gw.pagbank = { provider: 'pagbank', client: pagBank };
-  const CARD_PROVIDERS = new Set(['stripe', 'mercadopago', 'pagbank']);
-  /** Provedores em que o cliente paga na página deles (Checkout Pro e PagBank). */
-  const PAGINA = { mercadopago: 'Mercado Pago', pagbank: 'PagBank' };
+  if (asaas && !gw.asaas) gw.asaas = { provider: 'asaas', client: asaas };
+  const CARD_PROVIDERS = new Set(['stripe', 'mercadopago', 'pagbank', 'asaas']);
+  /** Provedores em que o cliente paga na página deles (Checkout Pro, PagBank e Asaas). */
+  const PAGINA = { mercadopago: 'Mercado Pago', pagbank: 'PagBank', asaas: 'Asaas' };
   const motivoRecusa = (detalhe, provider) => rejectionMessage(detalhe).replace('do Mercado Pago', 'do ' + (PAGINA[provider] ?? 'provedor'));
   /**
    * Forma da cobrança (pix/cartao) na coluna sports.payments.method (migração 044). Sem a migração, não grava: o painel
@@ -431,6 +432,21 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   }
 
   /**
+   * Asaas sem pagamento: a página continua valendo até o prazo local. Vencida (pelo prazo ou pelo aviso do Asaas, sempre depois
+   * de a API mostrar que ninguém pagou), a cobrança termina como recusada, se houve recusa, ou expirada.
+   */
+  async function esperarAsaas(tx, row, charge) {
+    if (row.payment_status !== 'pending') return { action: 'ignore', reason: 'unpaid-terminal-state' };
+    if (!charge.vencido && new Date(row.expires_at) > now()) return { action: 'ignore', reason: 'waiting-card' };
+    const { rows: [r] } = await tx.query("SELECT 1 FROM sports.payment_events WHERE payment_id = $1 AND event_type LIKE 'card_refused:%' LIMIT 1", [row.payment_id]);
+    const paymentStatus = r ? 'refused' : 'expired';
+    await tx.query('UPDATE sports.payments SET status = $2::sports.payment_status WHERE id = $1', [row.payment_id, paymentStatus]);
+    await tx.query("INSERT INTO sports.payment_events (provider, event_id, payment_id, event_type) VALUES ('asaas', $1, $2, $3) ON CONFLICT DO NOTHING",
+      [`encerrado:${charge.chargeId}`, row.payment_id, paymentStatus]);
+    return { action: 'transition', reason: 'checkout-expired', paymentStatus };
+  }
+
+  /**
    * Aplica um snapshot verificado do gateway (webhook ou consulta).
    * aceitarRevisao (só pelo painel, por um administrador): um pagamento que o gateway confirma como pago, com o valor do
    * pedido, mas que caiu em revisão (ex.: pago depois do prazo local) confirma o pedido se ele ainda aguarda pagamento.
@@ -462,6 +478,11 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         return { action: 'review', reason: 'paid-on-old-link' };
       }
       if (!row) return { action: 'ignore', reason: 'payment-not-found' };
+      if (charge.provider === 'asaas') {
+        if (charge.aguardando) return esperarAsaas(tx, row, charge);
+        // Cobrança sem referência: o vínculo com o pedido é o id do checkout, que a loja criou e gravou nesta cobrança.
+        charge = { ...charge, orderId: charge.orderId ?? row.order_id };
+      }
       if (PAGINA[charge.provider] && charge.method === 'card' && row.payment_status === 'pending') {
         const r = charge.pro ? await acompanharPro(tx, row, charge) : await acompanharDesafio(tx, row, charge);
         if (r) return r;
@@ -545,6 +566,56 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     return r;
   }
 
+  /** Asaas: guarda o motivo no pagamento (o cliente vê na página do pedido; o painel, no diagnóstico). O último vale. */
+  const anotarAsaas = (q, paymentId, checkoutId, tipo) => q.query(
+    `INSERT INTO sports.payment_events (provider, event_id, payment_id, event_type, received_at) VALUES ('asaas', $1, $2, $3, $4)
+     ON CONFLICT (provider, event_id) DO UPDATE SET event_type = excluded.event_type, received_at = excluded.received_at`,
+    [`recusa:${checkoutId}`, paymentId, tipo, now().toISOString()]);
+
+  /**
+   * Aviso do Asaas (ou volta do cliente à loja): traz só o checkout e uma dica do que houve. Relê as cobranças na API e aplica o
+   * resultado. Recusa e cancelamento não existem na API: valem pelo aviso autenticado, e só enquanto ela mostrar que ninguém pagou.
+   */
+  async function applyAsaasNotice(checkoutId, tipo = null) {
+    // Checkout atual do pedido ou um anterior, já encerrado (pago por um link antigo: o painel precisa saber).
+    const { rows: [pay] } = await db.query(
+      `SELECT p.id, p.order_id, p.provider = 'asaas' AND p.provider_charge_id = $1 AS atual FROM sports.payments p
+       WHERE (p.provider = 'asaas' AND p.provider_charge_id = $1)
+          OR p.id = (SELECT payment_id FROM sports.payment_events WHERE provider = 'asaas' AND event_id = $2)
+       ORDER BY 3 DESC LIMIT 1`, [checkoutId, `recusa:${checkoutId}`]);
+    let charge = pay && gw.asaas ? await gw.asaas.client.findPayment(checkoutId) : null;
+    if (!charge) return { action: 'ignore', reason: 'payment-not-found' };
+    charge = { ...charge, orderId: charge.orderId ?? pay.order_id };
+    const fechou = tipo === 'cancelado' ? charge.aguardando : tipo === 'reprovado' && charge.status !== 'paid' && (charge.aguardando || charge.status !== 'pending');
+    if (fechou) {
+      // A cobrança volta a esperar o cartão e o cliente abre outra página no mesmo pedido (até 2 h depois de finalizar).
+      const reaberta = await inTransaction(db, async (tx) => {
+        const { rows: [p] } = await tx.query(
+          `SELECT p.id FROM sports.payments p JOIN sports.orders o ON o.id = p.order_id
+           WHERE p.provider = 'asaas' AND p.provider_charge_id = $1 AND p.status = 'pending' AND o.status = 'awaiting_payment' AND p.created_at > $2 FOR UPDATE OF p, o`,
+          [checkoutId, new Date(now().getTime() - 2 * 3_600_000).toISOString()]);
+        if (!p) return false;
+        await anotarAsaas(tx, p.id, checkoutId, tipo === 'reprovado' ? 'card_refused:high_risk' : 'card_cancelled');
+        await tx.query('UPDATE sports.payments SET provider_charge_id = $2, expires_at = $3 WHERE id = $1', [p.id, MP_PLACEHOLDER + randomUUID(), prazoPro()]);
+        return true;
+      });
+      if (reaberta) return { action: 'retry', reason: 'checkout-closed' };
+    }
+    // Recusa com a página ainda aberta: o cliente tenta outro cartão nela mesma.
+    if (tipo === 'recusado' && charge.aguardando && pay.atual) await anotarAsaas(db, pay.id, checkoutId, 'card_refused:asaas_declined');
+    const r = await applyVerifiedCharge({ ...charge, vencido: tipo === 'expirado' }, `asaas:${checkoutId}:${charge.providerStatus}`.slice(0, 200));
+    // Uma vez cada: pago duas vezes, contestação (chargeback) por etapa e estorno.
+    const alertar = async (eventId, evento, motivo) => {
+      const { rowCount } = await db.query("INSERT INTO sports.payment_events (provider, event_id, payment_id, event_type) VALUES ('asaas', $1, $2, $3) ON CONFLICT DO NOTHING", [eventId, pay.id, evento]);
+      if (rowCount) { log('checkout.asaas.' + motivo, checkoutId, pay.order_id); avisar({ tipo: 'revisao', orderId: pay.order_id, motivo }); }
+    };
+    if (charge.pagamentos > 1) await alertar(`duplicado:${checkoutId}`, 'review:paid-twice', 'duplicado');
+    if (charge.contestacao) await alertar(`contestacao:${checkoutId}:${charge.contestacao}`, `review:${charge.contestacao.toLowerCase().replaceAll('_', '-')}`, 'contestacao');
+    if (r.action === 'transition' && r.paymentStatus === 'refunded') avisar({ tipo: 'revisao', orderId: pay.order_id, motivo: 'estorno' });
+    if (r.action === 'review' && r.reason === 'refund-amount-needs-reconciliation') avisar({ tipo: 'revisao', orderId: pay.order_id, motivo: 'estorno_parcial' });
+    return r;
+  }
+
   /**
    * Painel: relê no gateway a cobrança mais recente do pedido e aplica o resultado (mesmas regras do webhook).
    * Serve de reserva quando o aviso do gateway não chegou e o cliente não voltou à página do pedido.
@@ -582,7 +653,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     const depois = await ler();
     const NOMES = { pending: 'pendente', expired: 'expirado', refused: 'recusado', cancelled: 'cancelado', refunded: 'estornado' };
     const situacao = depois.pedido === 'confirmed' && depois.status === 'paid' ? 'confirmado'
-      : charge.status === 'paid' ? 'revisao' : NOMES[charge.status] ?? 'pendente';
+      : charge.status === 'paid' ? 'revisao' : NOMES[charge.aguardando && depois.status !== 'pending' ? depois.status : charge.status] ?? 'pendente';
     await registrarConsulta(orderId, antes.id, antes.provider, origem, actorId, situacao, charge.providerStatus ?? charge.status);
     return { situacao, pedido: depois.pedido, pagamento: depois.status, provedor: antes.provider, gateway: charge.providerStatus ?? charge.status, motivo: r?.reason ?? null };
   }
@@ -677,7 +748,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     '<script data-mp-device async src="https://www.mercadopago.com/v2/security.js" view="checkout"></script>';
 
   /**
-   * Página do provedor (Checkout Pro ou PagBank): cria a cobrança com o total gravado e a liga à cobrança que ainda espera o cartão.
+   * Página do provedor (Checkout Pro, PagBank ou Asaas): cria a cobrança com o total gravado e a liga à cobrança que ainda espera o cartão.
    * A trava na cobrança impede dois links de pagamento ao mesmo tempo. true = há um link para o cliente.
    */
   async function abrirPro(orderId, { cpf = null, deviceId = null } = {}) {
@@ -688,7 +759,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     if (antes) {
       const c = await (gw[antes.provider]?.client ?? card).cancelPayment(antes.id);
       if (c && ['paid', 'pending'].includes(c.status)) {
-        await applyVerifiedCharge(c, `${c.provider}:${c.chargeId}:${c.providerStatus}`.slice(0, 200));
+        await applyVerifiedCharge({ ...c, orderId: c.orderId ?? orderId }, `${c.provider}:${c.chargeId}:${c.providerStatus}`.slice(0, 200));
         return true;
       }
     }
@@ -1004,8 +1075,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     const labelPix = esc(cTxt(c, 'botao_pix'));
     const labelCartao = esc(card ? cTxt(c, 'botao_cartao') : cTxt(c, 'botao_pix'));
     const metodoCartao = card && buyer.pagamento === 'cartao';
-    const mpNota = cardProvider === 'pagbank'
-      ? `<p class="pay-processor">${icon('shield', 14)} <span>${mpPix ? 'Pix processado com segurança pelo Mercado Pago e cartão pelo PagBank.' : 'Cartão processado com segurança pelo PagBank.'}</span></p>`
+    const mpNota = ['pagbank', 'asaas'].includes(cardProvider)
+      ? `<p class="pay-processor">${icon('shield', 14)} <span>${mpPix ? `Pix processado com segurança pelo Mercado Pago e cartão pelo ${PAGINA[cardProvider]}.` : `Cartão processado com segurança pelo ${PAGINA[cardProvider]}.`}</span></p>`
       : (cardProvider === 'mercadopago' || mpPix)
       ? `<p class="pay-processor">${icon('shield', 14)} <span>Pagamento processado com segurança pelo Mercado Pago.</span></p>` : '';
     // Símbolo oficial do Pix (Banco Central), na cor original; o cartão usa um ícone de cartão de crédito.
@@ -1539,11 +1610,12 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     try {
       let o = await loadOrder(req, req.params.id);
       // Volta do Checkout Pro em outro navegador (ex.: pagou pelo app do Mercado Pago): sem o cookie do pedido, nada dele é mostrado.
-      const voltouPagBank = req.query.retorno === 'pagbank';
-      if (!o && cardPro && UUID.test(req.params.id) && (req.query.external_reference === req.params.id || voltouPagBank)) {
-        const wa = whatsappLink(`Olá! Fiz um pagamento com cartão pelo ${voltouPagBank ? 'PagBank' : 'Mercado Pago'} e quero acompanhar o meu pedido.`);
+      const retorno = String(req.query.retorno ?? '');
+      const voltouDe = retorno === 'pagbank' ? 'PagBank' : /^asaas(-|$)/.test(retorno) ? 'Asaas' : null;
+      if (!o && cardPro && UUID.test(req.params.id) && (req.query.external_reference === req.params.id || voltouDe)) {
+        const wa = whatsappLink(`Olá! Fiz um pagamento com cartão pelo ${voltouDe ?? 'Mercado Pago'} e quero acompanhar o meu pedido.`);
         return render(res, { title: 'Acompanhe o seu pedido', description: 'Retorno do pagamento.', minimal: true, robots: 'noindex',
-          body: `<section class="wrap block checkout-page checkout-page--min"><h1 class="page-title">Você voltou do ${voltouPagBank ? 'PagBank' : 'Mercado Pago'}</h1><div class="pix-box">` +
+          body: `<section class="wrap block checkout-page checkout-page--min"><h1 class="page-title">Você voltou do ${voltouDe ?? 'Mercado Pago'}</h1><div class="pix-box">` +
             '<p>Por segurança, os detalhes do pedido só aparecem no navegador em que a compra foi feita. Volte a ele para ver a situação do pagamento.</p>' +
             '<p><b>Se o pagamento foi aprovado, não pague de novo:</b> a confirmação chega à loja automaticamente.</p>' +
             (wa ? `<p><a class="button button--primary" href="${esc(wa)}" target="_blank" rel="noopener">Falar com o atendimento</a></p>` : '') + '</div></section>' });
@@ -1551,6 +1623,14 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       if (!o) return res.status(404).type('text').send('Pedido não encontrado neste navegador.');
       const c = await cfg().catch(() => ({}));
       const g = gw[o.pay?.provider];
+      // Cancelou na página do Asaas (ou ela venceu): fecha aquele link, sem depender do webhook. Cancelada, a cobrança volta a esperar o cartão.
+      if (['asaas-cancelado', 'asaas-expirado'].includes(retorno) && gw.asaas && o.status === 'awaiting_payment' && o.pay?.status === 'pending' && o.pay.provider === 'asaas' && !mpWaiting(o.pay)) {
+        try {
+          await gw.asaas.client.cancelPayment(o.pay.provider_charge_id);
+          await applyAsaasNotice(o.pay.provider_charge_id, retorno === 'asaas-cancelado' ? 'cancelado' : 'expirado');
+          o = await loadOrder(req, req.params.id);
+        } catch (error) { log('checkout.asaas.cancelar', error?.code ?? 'SEM_CODIGO'); }
+      }
       // "Já paguei" recarrega esta página: a consulta ao gateway acontece aqui, no servidor, a cada abertura.
       let gatewayPaid = false, desafio = null, checkoutUrl = null, recusa = null, consultou = false;
       if (o.status === 'awaiting_payment' && o.pay?.status === 'pending' && g && shouldCheck(o.pay)) {
@@ -1565,6 +1645,10 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           consultou = true;
           o = await loadOrder(req, req.params.id);
         } catch (error) { log('checkout.pix.consulta', error?.code ?? 'SEM_CODIGO'); }
+      }
+      if (checkoutUrl && o.pay?.provider === 'asaas') {
+        const { rows: [r] } = await db.query("SELECT event_type FROM sports.payment_events WHERE provider = 'asaas' AND event_id = $1", [`recusa:${o.pay.provider_charge_id}`]);
+        if (r?.event_type.startsWith('card_refused:')) recusa = r.event_type;
       }
       const paid = o.pay?.status === 'paid' && ['confirmed', 'preparing', 'shipped', 'in_transit', 'delivered'].includes(o.status);
       const pending = o.status === 'awaiting_payment' && o.pay?.status === 'pending' && new Date(o.pay.expires_at) > now();
@@ -1599,6 +1683,10 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           '<p class="notice notice--error" data-stripe-erro hidden>Não foi possível carregar o pagamento com cartão. Atualize a página ou fale com o atendimento.</p>' +
           `<p class="card-secure">${icon('lock', 14)} Pagamento criptografado e processado pela Stripe. Válido até ${esc(new Date(o.pay.expires_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}.</p>` +
           '<script src="https://js.stripe.com/dahlia/stripe.js"></script><script src="/assets/stripe-form.js"></script></div>';
+      } else if (pending && o.pay.provider === 'asaas' && checkoutUrl && retorno === 'asaas' && !recusa) {
+        // O Asaas só volta por este endereço depois do pagamento, mas a API ainda não mostra a cobrança: confere de novo antes de oferecer o botão.
+        main = '<div class="pix-box"><h2>Conferindo o pagamento</h2><p>Estamos confirmando o seu pagamento com o Asaas. Se você já pagou, <b>não pague de novo</b>: esta página se atualiza sozinha.</p>' +
+          `<meta http-equiv="refresh" content="10"><p><a class="link-button" href="/pedido/${esc(o.id)}">Ainda não paguei: voltar ao pagamento</a></p></div>`;
       } else if (pending && PAGINA[o.pay.provider] && !o.pay.pix_code && (checkoutUrl || (cardPro && mpWaiting(o.pay)))) {
         // PagBank: a recusa acontece na página dele e o link continua valendo para outra tentativa.
         const pagina = PAGINA[checkoutUrl ? o.pay.provider : cardProvider];
@@ -1606,7 +1694,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         // ou pagamento recusado), o botão pede um novo.
         const { rows: [r] } = checkoutUrl ? { rows: recusa ? [{ event_type: recusa }] : [] } : await db.query(
           "SELECT event_type FROM sports.payment_events WHERE payment_id = $1 AND event_id LIKE 'recusa:%' ORDER BY received_at DESC LIMIT 1", [o.pay.id]);
-        const aviso = r ? motivoRecusa(r.event_type.replace('card_refused:', ''), o.pay.provider) + ' Nada foi cobrado.'
+        const aviso = r && r.event_type !== 'card_cancelled' ? motivoRecusa(r.event_type.replace('card_refused:', ''), o.pay.provider) + ' Nada foi cobrado.'
           : req.query.erro === 'cartao' ? 'Não foi possível abrir o pagamento agora. Nada foi cobrado. Tente de novo em instantes.' : '';
         const q = installments ? await installments.quote(o.total_cents, { waitMs: 1500 }) : null;
         const rotulo = `${icon('lock', 18)} Pagar com cartão no ${pagina}`;
@@ -1865,5 +1953,5 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     } catch (error) { next(error); }
   });
 
-  return { router, applyVerifiedCharge, applyPagBankNotice, recheckPayment, recheckPending, cartCount: (req) => [...parseCart(readCookie(req, CART)).values()].reduce((a, b) => a + b, 0) };
+  return { router, applyVerifiedCharge, applyPagBankNotice, applyAsaasNotice, recheckPayment, recheckPending, cartCount: (req) => [...parseCart(readCookie(req, CART)).values()].reduce((a, b) => a + b, 0) };
 }

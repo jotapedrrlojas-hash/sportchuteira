@@ -52,6 +52,13 @@ export const TIPOS = {
   trafego: { titulo: 'Alertas do tráfego pago', descricao: 'Campanha gastando sem vender, ROAS abaixo do mínimo ou custo por venda acima do máximo (limites em Tráfego pago).', perfis: ['superadmin', 'store_admin', 'gerente', 'marketing'] },
   resumo: { titulo: 'Resumos do dia', descricao: 'Às 9h, 15h e 21h: vendas, faturamento, anúncios, lucro, pendentes, leads, destaques, meta e dica.', perfis: ['superadmin', 'store_admin', 'gerente', 'financeiro'] },
 };
+/** Avisos de revisão que não são "confirmação barrada" (server/loja-checkout.mjs, applyAsaasNotice). */
+const MOTIVOS_REVISAO = {
+  duplicado: ['⚠️ Pago duas vezes', 'o gateway mostra dois pagamentos aprovados. Confira e devolva um deles no painel do gateway.'],
+  contestacao: ['🚨 Compra contestada (chargeback)', 'o cliente contestou a compra no cartão. Confira o prazo de defesa no painel do gateway antes de enviar o pedido.'],
+  estorno: ['↩️ Pagamento estornado', 'o gateway confirmou a devolução total. Confira se o pedido deve ser cancelado.'],
+  estorno_parcial: ['↩️ Estorno parcial', 'o gateway devolveu parte do valor. Confira no painel do gateway.'],
+};
 export const TURNOS = ['manha', 'tarde', 'noite'];
 export const tiposDoPerfil = (role) => Object.keys(TIPOS).filter((t) => TIPOS[t].perfis.includes(role));
 
@@ -160,7 +167,7 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
   // ------------------------------------------------------------------ eventos comerciais
   async function pedido(orderId) {
     const { rows: [o] } = await db.query(`SELECT o.order_number::text AS numero, o.total_cents,
-        (SELECT CASE WHEN p.pix_code IS NOT NULL THEN 'Pix' WHEN p.provider IN ('stripe', 'pagbank') OR p.provider_charge_id LIKE 'mp-pendente:%' THEN 'cartão'
+        (SELECT CASE WHEN p.pix_code IS NOT NULL THEN 'Pix' WHEN p.provider IN ('stripe', 'pagbank', 'asaas') OR p.provider_charge_id LIKE 'mp-pendente:%' THEN 'cartão'
                      WHEN p.provider IN ('vizzionpay', 'omegapay', 'paradise') THEN 'Pix' ELSE NULL END
            FROM sports.payments p WHERE p.order_id = o.id ORDER BY p.created_at DESC LIMIT 1) AS metodo
       FROM sports.orders o WHERE o.id = $1`, [orderId]);
@@ -192,9 +199,12 @@ export function createNotificacoesPainel({ db, push = null, pushMotivo = null, v
       return notificar({ tipo: 'pagamento', chave: `pagamento:${orderId}:${cartao ? 'cartao' : 'pix'}`, url: '#/pedidos', tag: 'pedido-' + o.numero,
         ...await texto('pagamento', { situacao: cartao ? '💳 Cartão iniciado' : '🧾 Pix gerado', valor: brl(o.total_cents), pedido: o.numero, produto: o.principal }) });
     },
-    async revisao({ orderId }) {
+    async revisao({ orderId, motivo = null }) {
       const o = await pedido(orderId);
       if (!o) return null;
+      const caso = MOTIVOS_REVISAO[motivo];
+      if (caso) return notificar({ tipo: 'revisao', chave: `revisao:${motivo}:${orderId}`, url: '#/pedidos', tag: 'pedido-' + o.numero,
+        titulo: `${caso[0]} · #${o.numero}`, corpo: `Pedido #${o.numero} (${brl(o.total_cents)}): ${caso[1]}` });
       return notificar({ tipo: 'revisao', chave: 'revisao:' + orderId, url: '#/pedidos', tag: 'pedido-' + o.numero,
         titulo: `⚠️ Pagamento em revisão · #${o.numero}`,
         corpo: `O gateway diz que o pedido #${o.numero} (${brl(o.total_cents)}) foi pago, mas a confirmação automática foi barrada. Abra o pedido e use "Conferir pagamento".` });
