@@ -34,7 +34,7 @@ const previa = (t, cfg, ctx) => {
 };
 
 /** Seletor de imagem (enviar, escolher da biblioteca, remover) com prévia; grava em cfg[chave]. */
-function seletorImagem(box, ctx, h, cfg, chave, atualizar) {
+export function seletorImagem(box, ctx, h, cfg, chave, atualizar) {
   const campoRaiz = box.querySelector(`[data-img="${chave}"]`);
   const preview = campoRaiz.querySelector('[data-img-preview]');
   const input = campoRaiz.querySelector('[data-chave-img]');
@@ -58,7 +58,7 @@ function seletorImagem(box, ctx, h, cfg, chave, atualizar) {
   if (input) input.oninput = () => { const v = input.value.trim(); if (v) cfg[chave] = v; else delete cfg[chave]; pintar(); atualizar(); };
 }
 
-const campoImagem = (chave, titulo, ajuda, valor) =>
+export const campoImagem = (chave, titulo, ajuda, valor) =>
   `<fieldset class="sobre-img" data-img="${chave}"><legend>${esc(titulo)}</legend>` +
   `<p class="field-help">${esc(ajuda)}</p>` +
   '<div class="banner-editor"><div class="banner-editor__preview" data-img-preview></div>' +

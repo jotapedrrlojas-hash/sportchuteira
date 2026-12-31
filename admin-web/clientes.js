@@ -3,6 +3,7 @@
 // Cada abertura de cliente fica registrada na auditoria. Sem a migração 035, cai na lista simples antiga.
 import { esc, icon, brl, num, badgePedido, dataHora, relativo, cabecalho, tabelaViva, paginacao, painelLateral, empty, carregando, skeleton } from './ui.js';
 import { listaGestao } from './gestao.js';
+import { contaDoCliente, ligarSolicitacoes, cadastrosSemCompra } from './conta-cliente.js';
 
 const call = (ctx, acao, dados = {}) => ctx.request('/rest/v1/rpc/sc_dados_clientes', { acao, dados });
 let busca = '', pagina = 0;
@@ -38,7 +39,8 @@ export async function clientes(box, ctx) {
     return;
   }
   if (!ctx.ativo()) return;
-  box.innerHTML = cabecalho('Clientes', 'Quem comprou na loja: contato, cidade, quanto já gastou e o último pedido. Clique para ver endereço e histórico.') +
+  box.innerHTML = cabecalho('Clientes', 'Quem comprou na loja: contato, cidade, quanto já gastou e o último pedido. Clique para ver endereço, solicitações e histórico.',
+    `<button type="button" class="btn btn--secondary" data-cadastros>${icon('users', 16)} Cadastros sem compra</button>`) +
     '<section class="card">' +
     `<form class="toolbar" data-filtro role="search"><label class="search">${icon('search', 18)}<input name="busca" type="search" maxlength="100" value="${esc(busca)}" placeholder="Buscar nome, e-mail, telefone, cidade, CEP ou nº do pedido" aria-label="Buscar clientes"></label>` +
     `<button class="btn btn--primary">${icon('search', 16)} Buscar</button>${busca ? '<button type="button" class="btn btn--ghost" data-limpar>Limpar</button>' : ''}</form>` +
@@ -54,6 +56,7 @@ export async function clientes(box, ctx) {
     { chave: 'abrir', titulo: '', sort: false, classe: 'actions-col', html: () => `<span class="btn btn--ghost btn--sm">Detalhes ${icon('chevron', 14)}</span>` },
   ], dados, { vazio: busca ? 'Nenhum cliente com essa busca.' : 'Nenhum cliente ainda. Eles aparecem aqui a cada pedido feito na loja.', aoClicar: (c) => detalhe(c, ctx) });
   box.querySelector('[data-tabela] table')?.classList.add('table--cards');
+  box.querySelector('[data-cadastros]').onclick = () => cadastrosSemCompra(ctx);
   box.querySelector('[data-filtro]').onsubmit = (e) => { e.preventDefault(); busca = e.target.busca.value.trim(); pagina = 0; ctx.recarregar(); };
   box.querySelector('[data-limpar]')?.addEventListener('click', () => { busca = ''; pagina = 0; ctx.recarregar(); });
   for (const b of box.querySelectorAll('[data-page]')) b.onclick = () => { pagina = Math.max(0, pagina + Number(b.dataset.page)); ctx.recarregar(); };
@@ -63,7 +66,8 @@ async function detalhe(c, ctx) {
   const d = painelLateral({ titulo: c.nome || 'Cliente', subtitulo: esc(c.email), largura: 'md' });
   d.corpo.innerHTML = skeleton('detalhe');
   let info;
-  try { info = await call(ctx, 'detalhe', { id: c.id }); }
+  let conta = '';
+  try { [info, conta] = await Promise.all([call(ctx, 'detalhe', { id: c.id }), contaDoCliente(ctx, c.id)]); }
   catch (e) { d.corpo.innerHTML = empty({ icone: 'alert', titulo: 'Não foi possível carregar o cliente', texto: esc(e.message) }); return; }
   const ultimo = info.pedidos.find((p) => p.endereco)?.endereco || null;
   const pagos = info.pedidos.filter((p) => ['confirmed', 'preparing', 'shipped', 'in_transit', 'delivered'].includes(p.status));
@@ -79,7 +83,8 @@ async function detalhe(c, ctx) {
       (info.pedidos.length ? info.pedidos.map((p) => `<div class="item"><div><b>#${esc(p.numero)}</b> ${badgePedido(p.status)}<small>${esc(dataHora(p.criado))}${p.rastreio ? ' · <span class="mono">' + esc(p.rastreio) + '</span>' : ''}</small>` +
         (p.endereco ? `<small>${esc(enderecoTexto(p.endereco).join(' · '))}</small>` : '') + `</div><div class="text-right"><b>${esc(brl(p.total))}</b></div></div>`).join('')
         : '<p class="muted">Nenhum pedido.</p>') + '</div></div></section>' +
-    lgpdHtml(ctx);
+    conta + lgpdHtml(ctx);
+  ligarSolicitacoes(d.corpo, ctx);
   d.corpo.querySelector('[data-copiar]')?.addEventListener('click', () => copiar([info.nome, ...enderecoTexto(ultimo), fone(info.telefone)].join('\n'), ctx));
   ligarLgpd(d, c, ctx);
 }

@@ -909,10 +909,32 @@
       else { list.unshift(slug); toast('Salvo nos favoritos.'); b.classList.remove('is-pop'); void b.offsetWidth; b.classList.add('is-pop'); }
       writeFav(list);
       paintFav();
+      favConta(i >= 0 ? 'remover' : 'adicionar', [slug]);
     });
   });
   /* Página /favoritos sem lista no endereço: carrega a lista guardada neste navegador. */
   if (location.pathname === '/favoritos' && !params.get('p') && readFav().length) location.replace(favHref(readFav()));
+  /* Favoritos na conta: com login, a lista da conta vale em todos os aparelhos. Na primeira página depois de entrar, os
+     salvos aqui são somados aos da conta; ao sair, a lista da conta deixa este navegador (os favoritos continuam na conta). */
+  var FAV_CONTA = 'sc_fav_conta';
+  var contaLink = $('[data-conta-estado]');
+  var contaEstado = contaLink ? contaLink.getAttribute('data-conta-estado') : '';
+  var marca = function (v) { try { if (v === undefined) return localStorage.getItem(FAV_CONTA); if (v) localStorage.setItem(FAV_CONTA, v); else localStorage.removeItem(FAV_CONTA); } catch (err) { /* navegação privada */ } return null; };
+  function favConta(acao, slugs, inicial) {
+    if (contaEstado !== 'logado' || !window.fetch) return;
+    var envio = acao ? { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ acao: acao, slugs: slugs }), credentials: 'same-origin', keepalive: true } : { headers: { Accept: 'application/json' }, credentials: 'same-origin' };
+    fetch('/minha-conta/favoritos.json', envio).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      if (!d || !Array.isArray(d.slugs)) { if (acao && marca()) toast('Não foi possível salvar na conta agora. Tente de novo.'); return; }
+      marca('1');
+      writeFav(d.slugs);
+      paintFav();
+      // A página de favoritos da conta foi montada antes da soma: mostra a lista certa.
+      var pag = $('[data-fav-conta]');
+      if (inicial && pag && pag.getAttribute('data-fav-conta') !== d.slugs.join(',')) location.reload();
+    }).catch(function () { /* sem rede: a lista deste navegador continua valendo */ });
+  }
+  if (contaEstado === 'logado') { if (!marca() && readFav().length) favConta('adicionar', readFav(), true); else favConta('', [], true); }
+  else if (contaEstado === 'entrar' && marca()) { marca(''); writeFav([]); }
   $$('[data-fav-remove]').forEach(function (a) {
     a.addEventListener('click', function () { writeFav(readFav().filter(function (x) { return x !== a.getAttribute('data-fav-remove'); })); });
   });
