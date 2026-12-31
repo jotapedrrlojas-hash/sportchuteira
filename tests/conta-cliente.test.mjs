@@ -22,6 +22,7 @@ const logs = [], tarefas = [], servidores = [];
 const pasta = (p) => new URL('../db/' + p, import.meta.url);
 const migracao = () => readFile(pasta('migrations/074_conta_cliente.sql'), 'utf8');
 const reverter = () => readFile(pasta('reverter/074_conta_cliente_down.sql'), 'utf8');
+const area = (qual) => readFile(pasta(qual === 'down' ? 'reverter/080_area_cliente_down.sql' : 'migrations/080_area_cliente.sql'), 'utf8');
 let base, pedidos;
 
 const subir = async (opcoes = {}, comConta = true) => {
@@ -85,7 +86,7 @@ before(async () => {
 after(async () => { configurarLimiteBanco(null); for (const s of servidores) s.close(); await db.close(); });
 beforeEach(async () => {
   await Promise.all(tarefas.splice(0));
-  await db.exec('DELETE FROM sports.conta_codigos; DELETE FROM sports.conta_sessoes; DELETE FROM sports.conta_dados; DELETE FROM sports.rate_limits; DELETE FROM sports.gmail_conexao;');
+  await db.exec('DELETE FROM sports.conta_codigos; DELETE FROM sports.conta_sessoes; DELETE FROM sports.conta_dados; DELETE FROM sports.conta_perfis; DELETE FROM sports.conta_enderecos; DELETE FROM sports.rate_limits; DELETE FROM sports.gmail_conexao;');
   await db.query("INSERT INTO sports.gmail_conexao (token_cifrado, situacao, conectado_em) VALUES ($1, 'conectado', now())", [gmail.cifrar('refresh-falso-123')]);
   Object.assign(falso.estado, { mensagens: [], chamadas: [], proximo: null, refresh: null });
   logs.length = 0;
@@ -93,7 +94,7 @@ beforeEach(async () => {
 
 test('entrar com código: pedidos, pagamento e dados do próprio e-mail; cookies e cabeçalhos seguros', async () => {
   const n = navegador();
-  assert.match((await n.ir('/minha-conta')).html, /Receber código/);
+  assert.match((await n.ir('/minha-conta')).html, /Continuar com e-mail/);
   const { r, codigo } = await pedirCodigo(n, ' ANA@example.test ');
   assert.deepEqual([r.status, r.headers.get('location')], [303, '/minha-conta']);
   const [m] = falso.estado.mensagens;
@@ -117,11 +118,15 @@ test('entrar com código: pedidos, pagamento e dados do próprio e-mail; cookies
   assert.match(conta.headers.get('x-robots-tag'), /noindex/);
   assert.match(conta.html, /<meta name="robots" content="noindex,nofollow">/);
   assert.doesNotMatch(conta.html, /store\.js/, 'sem pixels na conta');
-  assert.match(conta.html, /Chuteira de Ana nº 41/);
-  assert.match(conta.html, /Pagamento: Pago · Pix/);
-  assert.match(conta.html, /value="Rua da Ana"/);
-  assert.match(conta.html, /•••\.982\.247-••/);
-  assert.doesNotMatch(conta.html, /529|Rua do Golpe|Chuteira de Bia|bia@/);
+  assert.match(conta.html, /Olá, Ana!/);
+  assert.match(conta.html, /Seu último pedido/);
+  const lista = await n.ir('/minha-conta/pedidos');
+  assert.match(lista.html, /Chuteira de Ana/);
+  assert.match(lista.html, /Tamanho 41 · Pago · Pix/);
+  assert.match((await n.ir('/minha-conta/enderecos/novo')).html, /value="Rua da Ana"/, 'sugere o endereço da última compra paga');
+  assert.match((await n.ir('/minha-conta/configuracoes')).html, /•••\.982\.247-••/);
+  for (const p of ['', '/pedidos', '/enderecos', '/enderecos/novo', '/configuracoes', '/cupons', '/trocas', '/atendimento', '/favoritos'])
+    assert.doesNotMatch((await n.ir('/minha-conta' + p)).html, /529\.?982|Rua do Golpe|Chuteira de Bia|bia@/, p);
   // Código de uso único.
   const outro = navegador();
   outro.jar.set('__Host-sc_conta_codigo', n.brutos.find((c) => /^__Host-sc_conta_codigo=\S{43};/.test(c)).split(/[=;]/)[1]);
@@ -144,26 +149,29 @@ test('um cliente não vê o pedido de outro, nem visitante sem entrar', async ()
   assert.deepEqual([visita.status, visita.headers.get('location')], [303, '/minha-conta']);
   const forjado = navegador(); forjado.jar.set('__Host-sc_conta', 'A'.repeat(43));
   assert.equal((await forjado.ir('/minha-conta/pedido/' + pedidos.ana.numero)).status, 303);
-  assert.match((await forjado.ir('/minha-conta')).html, /Receber código/);
+  assert.match((await forjado.ir('/minha-conta')).html, /Continuar com e-mail/);
 });
 
 test('detalhe do pedido: etapas, Pix em aberto e total', async () => {
   const n = await entrar(ANA);
   const pago = await n.ir('/minha-conta/pedido/' + pedidos.ana.numero);
-  assert.match(pago.html, /tracking-steps/);
-  assert.match(pago.html, /Entrega em São Paulo\/SP/);
+  assert.match(pago.html, /class="conta-tempo"/);
+  assert.match(pago.html, /São Paulo\/SP/);
   assert.doesNotMatch(pago.html, /Rua da Ana|529/);
   assert.match((await n.ir('/minha-conta/pedido/' + pedidos.falso.numero)).html, /00020126PIXDAANA/);
 });
 
-test('não revela se o e-mail tem compra e não envia nada a desconhecidos', async () => {
-  const a = navegador(), b = navegador();
+test('não revela se o e-mail tem compra; sem vaga para cadastro novo, nada é enviado e a resposta é a mesma', async () => {
+  const fechada = await subir({ limites: { novosDia: 0 } });
+  const a = navegador(fechada), b = navegador(fechada);
   const [com, sem] = [(await pedirCodigo(a, ANA)).r, (await pedirCodigo(b, 'ninguem@example.test')).r];
-  const limpo = (r) => [r.status, r.html, r.headers.get('location'), r.headers.getSetCookie().map((c) => c.replace(/=[\w-]{43};/, '=X;'))];
+  const limpo = (r) => [r.status, r.html, r.headers.get('location'), r.headers.getSetCookie().map((c) => c.replace(/=[\w-]{43};/, '=X;').replace(/=[\w-]+\.\d{13};/, '=E;'))];
   assert.deepEqual(limpo(com), limpo(sem));
   assert.equal((await emails()).length, 1);
-  assert.equal((await a.ir('/minha-conta')).html, (await b.ir('/minha-conta')).html);
-  assert.equal((await a.ir('/minha-conta/entrar', { codigo: 'abc' })).html, (await b.ir('/minha-conta/entrar', { codigo: 'abc' })).html);
+  // Só muda o e-mail que a própria pessoa digitou (e a contagem do reenvio).
+  const igual = (r, email) => r.html.replaceAll(email, 'E').replace(/data-reenviar="\d+"/, '');
+  assert.equal(igual(await a.ir('/minha-conta'), ANA), igual(await b.ir('/minha-conta'), 'ninguem@example.test'));
+  assert.equal(igual(await a.ir('/minha-conta/entrar', { codigo: 'abc' }), ANA), igual(await b.ir('/minha-conta/entrar', { codigo: 'abc' }), 'ninguem@example.test'));
   // A resposta sai antes de o servidor procurar a compra.
   let consultas = 0;
   const lento = { query: (...x) => { if (/INSERT INTO sports\.conta_codigos/.test(x[0])) consultas++; return db.query(...x); } };
@@ -234,14 +242,14 @@ test('sair encerra a sessão no servidor; sair de todos encerra os outros aparel
   const antigo = a.jar.get('__Host-sc_conta');
   assert.equal((await a.ir('/minha-conta/sair', {})).status, 303);
   a.jar.set('__Host-sc_conta', antigo);
-  assert.match((await a.ir('/minha-conta')).html, /Receber código/, 'cookie copiado não volta a valer');
-  assert.match((await b.ir('/minha-conta')).html, /Chuteira de Ana/);
+  assert.match((await a.ir('/minha-conta')).html, /Continuar com e-mail/, 'cookie copiado não volta a valer');
+  assert.match((await b.ir('/minha-conta/pedidos')).html, /Chuteira de Ana/);
   const c = await entrar(ANA);
   await c.ir('/minha-conta/sair', { todos: '1' });
-  assert.match((await b.ir('/minha-conta')).html, /Receber código/);
-  assert.match((await bia.ir('/minha-conta')).html, /Chuteira de Bia/);
+  assert.match((await b.ir('/minha-conta')).html, /Continuar com e-mail/);
+  assert.match((await bia.ir('/minha-conta/pedidos')).html, /Chuteira de Bia/);
   await db.exec("UPDATE sports.conta_sessoes SET expira_em = now() - interval '1 second'");
-  assert.match((await bia.ir('/minha-conta')).html, /Receber código/, 'sessão vencida');
+  assert.match((await bia.ir('/minha-conta')).html, /Continuar com e-mail/, 'sessão vencida');
 });
 
 const DADOS = { nome: 'Ana Lima', telefone: '(21) 98888-7777', cep: '20040-002', rua: 'Rua Nova', numero: '5', complemento: '', bairro: 'Centro', cidade: 'Rio de Janeiro', uf: 'RJ' };
@@ -253,19 +261,20 @@ test('dados de entrega: preenchem a compra, podem ser alterados e apagados', asy
   assert.match(html, /name="cpf" value=""/);
   assert.match(html, /name="email" value="ana@example\.test"/);
 
-  const ruim = await n.ir('/minha-conta/dados', { ...DADOS, cep: '1', rua: '"><script>x' });
+  const ruim = await n.ir('/minha-conta/enderecos', { ...DADOS, cep: '1', rua: '"><script>x' });
   assert.equal(ruim.status, 422);
   assert.match(ruim.html, /CEP com 8 números/);
   assert.doesNotMatch(ruim.html, /<script>x/);
   // E-mail enviado no formulário é ignorado: vale o da sessão.
-  assert.equal((await n.ir('/minha-conta/dados', { ...DADOS, email: BIA })).status, 303);
-  const { rows } = await db.query('SELECT email, cep, telefone FROM sports.conta_dados');
-  assert.deepEqual(rows, [{ email: ANA, cep: '20040002', telefone: '21988887777' }]);
+  assert.equal((await n.ir('/minha-conta/enderecos', { ...DADOS, email: BIA })).status, 303);
+  const { rows } = await db.query('SELECT email, cep, telefone, principal FROM sports.conta_enderecos');
+  assert.deepEqual(rows, [{ email: ANA, cep: '20040002', telefone: '21988887777', principal: true }]);
   html = (await n.ir('/finalizar')).html;
   assert.match(html, /name="rua" value="Rua Nova"/);
   assert.match(html, /name="cep" value="20040-002"/);
-  assert.equal((await n.ir('/minha-conta/dados/apagar', {})).status, 303);
-  assert.equal((await db.query('SELECT 1 FROM sports.conta_dados')).rows.length, 0);
+  const { rows: [e] } = await db.query('SELECT id FROM sports.conta_enderecos');
+  assert.equal((await n.ir(`/minha-conta/enderecos/${e.id}/apagar`, {})).status, 303);
+  assert.equal((await db.query('SELECT 1 FROM sports.conta_enderecos')).rows.length, 0);
 });
 
 test('compra sem login: a finalização é idêntica à da loja sem a conta', async () => {
@@ -283,7 +292,7 @@ test('compra sem login: a finalização é idêntica à da loja sem a conta', as
 
 test('cabeçalho e menu: "Entrar", "Minha conta" depois do login; escondido sem Gmail ou desligado', async () => {
   const inicio = (await navegador().ir('/catalogo')).html;
-  assert.match(inicio, /head-conta" href="\/minha-conta" aria-label="Entrar na minha conta"/);
+  assert.match(inicio, /head-conta" data-conta-estado="entrar" href="\/minha-conta" aria-label="Entrar na minha conta"/);
   assert.match(inicio, /mnav-conta" href="\/minha-conta">/);
   const n = await entrar(ANA);
   assert.match((await n.ir('/catalogo')).html, /aria-label="Minha conta"/);
@@ -299,7 +308,7 @@ test('cabeçalho e menu: "Entrar", "Minha conta" depois do login; escondido sem 
   await escondida(semGmail, 503);
   // Quem já entrou continua com a conta.
   const m = navegador(semGmail); m.jar.set('__Host-sc_conta', n.jar.get('__Host-sc_conta'));
-  assert.match((await m.ir('/minha-conta')).html, /Chuteira de Ana/);
+  assert.match((await m.ir('/minha-conta/pedidos')).html, /Chuteira de Ana/);
 });
 
 test('falha no Gmail: nada aparece para o cliente, a vaga do dia volta e a conexão vencida é marcada', async () => {
@@ -322,21 +331,24 @@ test('falha no Gmail: nada aparece para o cliente, a vaga do dia volta e a conex
 
 test('LGPD: anonimizar o cliente apaga sessões, códigos e dados da conta', async () => {
   const n = await entrar(BIA);
-  await n.ir('/minha-conta/dados', DADOS);
+  await n.ir('/minha-conta/enderecos', DADOS);
+  await n.ir('/minha-conta/trocas', { pedido: pedidos.bia.numero, tipo: 'troca', detalhes: 'Quero trocar pelo 42.' });
   await db.exec('BEGIN');
   await db.query("UPDATE sports.customers SET full_name = 'Bia Alterada' WHERE email = $1", [BIA]);
   assert.equal((await db.query('SELECT 1 FROM sports.conta_sessoes')).rows.length, 1, 'mudar só o nome não encerra a sessão');
   await db.query("UPDATE sports.customers SET email = 'anonimizado-1@invalido.local' WHERE email = $1", [BIA]);
-  for (const t of ['conta_sessoes', 'conta_codigos', 'conta_dados']) assert.equal((await db.query(`SELECT 1 FROM sports.${t}`)).rows.length, 0, t);
+  for (const t of ['conta_sessoes', 'conta_codigos', 'conta_dados', 'conta_perfis', 'conta_enderecos', 'conta_solicitacoes']) assert.equal((await db.query(`SELECT 1 FROM sports.${t}`)).rows.length, 0, t);
   await db.exec('ROLLBACK');
 });
 
 test('banco: sem acesso público; antes da migração e depois de desfeita a loja segue com o login escondido', async () => {
-  for (const t of ['conta_codigos', 'conta_sessoes', 'conta_dados']) for (const p of ['anon', 'authenticated'])
+  for (const t of ['conta_codigos', 'conta_sessoes', 'conta_dados', 'conta_perfis', 'conta_enderecos', 'conta_favoritos', 'conta_solicitacoes']) for (const p of ['anon', 'authenticated'])
     assert.equal((await db.query('SELECT has_table_privilege($1, $2, $3) ok', [p, 'sports.' + t, 'SELECT'])).rows[0].ok, false);
   const contar = async () => (await db.query('SELECT (SELECT count(*) FROM sports.orders)::int o, (SELECT count(*) FROM sports.customers)::int c, (SELECT count(*) FROM sports.order_private_details)::int d')).rows[0];
   const antes = await contar();
   await db.exec(await migracao()); // pode repetir
+  await db.exec(await area('down'));
+  await db.exec(await area('down'));
   await db.exec(await reverter());
   await db.exec(await reverter());
   assert.deepEqual(await contar(), antes);
@@ -348,6 +360,31 @@ test('banco: sem acesso público; antes da migração e depois de desfeita a loj
   assert.equal((await n.ir('/finalizar')).status, 200);
   assert.equal((await n.ir('/minha-conta')).status, 404);
   await db.exec(await migracao());
+  await db.exec(await readFile(pasta('migrations/077_remetente_login.sql'), 'utf8')); // recoloca a coluna "remetente"
+  await db.exec(await area());
+  await db.exec(await area()); // pode repetir
+  assert.deepEqual(await contar(), antes);
+});
+
+test('antes da migração 080: login de quem já comprou, pedidos e endereço único continuam; módulos novos escondidos', async () => {
+  await db.exec(await area('down'));
+  const url = await subir();
+  const n = await entrar(ANA, navegador(url));
+  const inicio = await n.ir('/minha-conta');
+  assert.match(inicio.html, /Seu último pedido/);
+  assert.doesNotMatch(inicio.html, /minha-conta\/(favoritos|enderecos|cupons|trocas)/);
+  assert.equal((await n.ir('/minha-conta/trocas')).status, 303);
+  assert.equal((await n.ir('/minha-conta/pedido/' + pedidos.ana.numero)).status, 200);
+  assert.match((await n.ir('/minha-conta/configuracoes')).html, /value="Rua da Ana"/);
+  assert.equal((await n.ir('/minha-conta/dados', DADOS)).status, 303);
+  assert.deepEqual((await db.query('SELECT email, rua FROM sports.conta_dados')).rows, [{ email: ANA, rua: 'Rua Nova' }]);
+  // Sem a 080 ninguém se cadastra: e-mail sem compra não recebe código.
+  falso.estado.mensagens = [];
+  await navegador(url).ir('/minha-conta/codigo', { email: 'ninguem@example.test' });
+  assert.equal((await emails()).length, 0);
+  // Ao rodar a 080, o endereço salvo vira o principal.
+  await db.exec(await area());
+  assert.deepEqual((await db.query('SELECT email, rua, principal FROM sports.conta_enderecos')).rows, [{ email: ANA, rua: 'Rua Nova', principal: true }]);
 });
 
 test('ajudantes: CPF mascarado e situação do pagamento', () => {

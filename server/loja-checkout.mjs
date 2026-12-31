@@ -32,12 +32,13 @@ class CheckoutPixError extends Error {
 import { esc, brl, icon, CANAL_MARCADOR } from './store-markup.mjs';
 import { paymentBadges } from './pagamento-icones.mjs';
 import { shippingOptions, whatsappLink, deliveryDaysText, pixRecipientName } from './store-config.mjs';
-import { quoteShipping, validCep, shippingCalcBox, deliveryWindow, addDeliveryDays, todayInBrazil } from './frete.mjs';
+import { quoteShipping, validCep, shippingCalcBox, deliveryWindow } from './frete.mjs';
 import { attributionRecorder } from './atribuicao.mjs';
 import { merchRepository, noBenefits } from './catalogo-comercial.mjs';
 import { faltaTexto, progresso } from '../admin-web/regra-promocao.mjs';
 import { txt as cTxt, opcionalOn, temVisual as temVisualCheckout, checkoutBodyClass, compacto as etapasOn, bannerOn } from '../admin-web/checkout-textos.mjs';
 import { isComboPage } from './combo-pagina.mjs';
+import { previsaoEntrega } from './previsao-entrega.mjs';
 import { savedCoupon, saveCoupon, forgetCoupon } from './cupom-salvo.mjs';
 import { eventIdFrom } from './meta-conversoes.mjs';
 
@@ -122,6 +123,13 @@ export function parseCart(value) {
 }
 const serializeCart = (lines) => [...lines].slice(0, MAX_LINES).map(([s, q]) => `${s}*${q}`).join('~');
 
+/** Soma itens [sku, quantidade] ao carrinho do navegador ("Comprar novamente", na conta). Preço e estoque são conferidos no carrinho. */
+export function juntarNoCarrinho(req, res, itens, secure) {
+  const lines = parseCart(readCookie(req, CART));
+  for (const [sku, qty] of itens) lines.set(sku, Math.min(MAX_QTY, Math.max(lines.get(sku) ?? 0, qty)));
+  res.append('Set-Cookie', `${CART}=${encodeURIComponent(serializeCart(lines))}; Path=/; Max-Age=${60 * 60 * 24 * 30}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
+}
+
 // Tamanho escolhido para a camisa de brinde (cookie sc_brinde). É só o rótulo do pedido: preço, SKU e estoque não mudam.
 const BRINDE = 'sc_brinde';
 const TAMANHOS_BRINDE = ['PP', 'P', 'M', 'G', 'GG'];
@@ -202,7 +210,7 @@ const FRETE_CORREIOS = new Set(['expresso']);
  * @param o.webhookToken (compatibilidade) token do webhook da Paradise
  * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
  */
-export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null, mercadoPago = null, pagBank = null, cpfKey = null, onPaid = null, notify = null, installments = null, pixMercadoPago = 'principal', conversions = null, comprador = null, cfg = async () => ({}), cfgPreview = async () => null, logoImg = () => '', bannerImg = () => '' }) {
+export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null, mercadoPago = null, pagBank = null, cpfKey = null, onPaid = null, notify = null, installments = null, pixMercadoPago = 'principal', conversions = null, comprador = null, donoDoPedido = null, cfg = async () => ({}), cfgPreview = async () => null, logoImg = () => '', bannerImg = () => '' }) {
   // Aparência do checkout (painel → Configurações → Checkout): classes no body, tema servido e logo. Vazio = padrão de hoje.
   const checkoutLook = (c, previaToken = '') => {
     const o = {};
@@ -946,7 +954,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     const etapas = etapasOn(c);
     const stepN = (n) => etapas ? '' : `<span class="step-n">${n}</span>`;
     const fsDados = `<fieldset><legend>${stepN(1)}${esc(cTxt(c, 'bloco_dados'))}</legend>` +
-      (buyer.daConta ? '<p class="notice wide">Preenchemos com os dados da sua <a href="/minha-conta#dados">conta</a>. Confira o endereço; se mudar aqui, vale só para esta compra.</p>' : '') +
+      (buyer.daConta ? '<p class="notice wide">Preenchemos com os dados da sua <a href="' + esc(buyer.enderecosHref ?? '/minha-conta') + '">conta</a>. Confira o endereço; se mudar aqui, vale só para esta compra.</p>' : '') +
       field('nome', 'Nome completo', buyer, 'required maxlength="120" autocomplete="name"').replace('<label>', '<label class="wide">') +
       field('email', 'E-mail', buyer, 'type="email" required maxlength="160" autocomplete="email"') +
       field('telefone', 'Celular com DDD', buyer, 'type="tel" required maxlength="20" autocomplete="tel-national" inputmode="tel"') +
@@ -1426,12 +1434,18 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   async function loadOrder(req, id) {
     if (!UUID.test(id)) return null;
     const scope = readCookie(req, SCOPE);
-    if (!UUID.test(scope)) return null;
-    const { rows: [o] } = await db.query(
+    let { rows: [o] } = !UUID.test(scope) ? { rows: [] } : await db.query(
       `SELECT o.id, o.order_number::text, o.status, o.subtotal_cents, o.discount_cents, o.shipping_cents, o.total_cents
        FROM sports.orders o JOIN sports.order_assembly_requests a ON a.order_id = o.id
        WHERE o.id = $1 AND a.checkout_scope = $2`, [id, scope.toLowerCase()]);
-    if (!o) return null;
+    if (!o) {
+      // Outro navegador: só o dono logado, com o e-mail da compra confirmado por código, retoma a MESMA cobrança.
+      if (!donoDoPedido || !(await donoDoPedido(req, id))) return null;
+      ({ rows: [o] } = await db.query(
+        `SELECT o.id, o.order_number::text, o.status, o.subtotal_cents, o.discount_cents, o.shipping_cents, o.total_cents, true AS pela_conta
+         FROM sports.orders o WHERE o.id = $1 AND EXISTS (SELECT 1 FROM sports.order_assembly_requests a WHERE a.order_id = o.id)`, [id]));
+      if (!o) return null;
+    }
     const merchOn = await promo.isReady();
     const { rows: items } = await db.query(
       `SELECT sku_snapshot AS sku, product_snapshot AS name, size_snapshot AS size, quantity, unit_price_cents, ${merchOn ? 'is_gift' : 'false AS is_gift'}
@@ -1463,8 +1477,6 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   }
 
   const dayMonth = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
-  // Dias com o calendário da cotação (todos os dias, menos feriados nacionais), a partir da data em São Paulo.
-  const deliveryDate = (from, n) => new Date(addDeliveryDays(todayInBrazil(new Date(from)), n) + 'T12:00:00Z');
 
   /** Página de pós-venda (pedido pago): confirmação, etapas reais, entrega, rastreio, ajuda e próximos passos. */
   function afterSaleView(o, a, c = {}) {
@@ -1485,8 +1497,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       `<li class="${done ? 'is-done' : ''}${i === current ? ' is-current' : ''}"${i === current ? ' aria-current="step"' : ''}><span class="after-dot">${icon(ic, 18)}</span>` +
       `<span class="after-label">${esc(label)}${done && at ? `<small>${esc(dayMonth(at))}</small>` : ''}</span></li>`).join('') + '</ol>';
     // Previsão: com o envio registrado, prazo da transportadora; antes disso, o prazo do frete escolhido.
-    const eta = a.shipment?.shipped_at && a.shipment.estimated_business_days ? deliveryDate(a.shipment.shipped_at, a.shipment.estimated_business_days)
-      : ship ? deliveryDate(paidAt, ship.maxDays ?? ship.days) : null;
+    const eta = previsaoEntrega({ shipment: a.shipment, pagoEm: paidAt, frete: ship });
     const b = a.buyer;
     const address = b ? `${esc(b.street)}, ${esc(b.street_number)}${b.complement ? ' · ' + esc(b.complement) : ''}<br>${esc(b.neighborhood)} · ${esc(b.city)}/${esc(b.state)} · CEP ${esc(b.postal_code.replace(/^(\d{5})(\d{3})$/, '$1-$2'))}` : '';
     const firstName = String(b?.buyer_name ?? '').trim().split(/\s+/)[0] ?? '';
@@ -1557,6 +1568,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       }
       const paid = o.pay?.status === 'paid' && ['confirmed', 'preparing', 'shipped', 'in_transit', 'delivered'].includes(o.status);
       const pending = o.status === 'awaiting_payment' && o.pay?.status === 'pending' && new Date(o.pay.expires_at) > now();
+      // Pedido pago aberto pela conta em outro navegador: o acompanhamento é o da conta (e a compra não é medida duas vezes).
+      if (paid && o.pela_conta) return res.redirect(303, '/minha-conta/pedido/' + o.order_number);
       const campaignCents = o.campaigns.reduce((s, c) => s + c.discount_cents, 0);
       const couponCents = o.discount_cents - campaignCents;
       const lines = '<ul class="summary-lines">' + o.items.map((i) => i.is_gift

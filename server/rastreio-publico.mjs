@@ -16,7 +16,7 @@ import { esc } from './store-markup.mjs';
 const ORDER = /^[1-9][0-9]{0,17}$/;
 const EMAIL = /^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}$/;
 
-const carrierEvents = Object.freeze({
+export const carrierEvents = Object.freeze({
   posted: 'Postado na transportadora',
   in_transit: 'Em trânsito',
   out_for_delivery: 'Saiu para entrega',
@@ -28,7 +28,7 @@ const carrierEvents = Object.freeze({
 });
 
 /** Links oficiais conhecidos. Para as demais, o cliente usa o código no site da transportadora. */
-const officialTracking = (carrier) => /^correios$/i.test(String(carrier).trim()) ? 'https://rastreamento.correios.com.br/app/index.php' : null;
+export const officialTracking = (carrier) => /^correios$/i.test(String(carrier).trim()) ? 'https://rastreamento.correios.com.br/app/index.php' : null;
 
 const when = (value) => value ? new Date(value).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '';
 
@@ -65,7 +65,7 @@ export function trackingSteps({ createdAt, history, shipment, events }) {
 export async function carregarRastreio(db, orderId) {
   const [{ rows: history }, { rows: [shipment] }, { rows: events }] = await Promise.all([
     db.query('SELECT status::text, min(created_at) AS at FROM sports.order_history WHERE order_id = $1 GROUP BY status', [orderId]),
-    db.query('SELECT carrier, tracking_code, shipped_at FROM sports.shipments WHERE order_id = $1 AND shipped_at IS NOT NULL', [orderId]),
+    db.query('SELECT carrier, tracking_code, shipped_at, estimated_business_days FROM sports.shipments WHERE order_id = $1 AND shipped_at IS NOT NULL', [orderId]),
     db.query(`SELECT carrier_public_status::text AS status, occurred_at AS at FROM sports.tracking_events
               WHERE order_id = $1 AND carrier_public_status IS NOT NULL AND occurred_at <= now() ORDER BY occurred_at DESC LIMIT 50`, [orderId]),
   ]);

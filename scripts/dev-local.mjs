@@ -87,6 +87,27 @@ if (withSamples) {
       VALUES ($1, 'Cliente Exemplo Local', 'cliente@example.test', '11912345678', '11010000', 'Rua de Exemplo', '100', 'Apto 1', 'Centro', $2, 'SP')`, [o.id, cidade]);
     await db.query('SELECT sports.salvar_cliente_do_pedido($1)', [o.id]);
   }
+  // Migração 080 (exemplo local): cliente fictício da área do cliente, com um pedido em cada situação. Entre com conta@example.test.
+  for (const [i, [status, horas, pago]] of [['delivered', 480, true], ['awaiting_payment', 50, false], ['confirmed', 40, true], ['in_transit', 72, true]].entries()) {
+    const { rows: [v] } = await db.query(`SELECT v.id, v.sku, v.size_label, v.color_label, v.price_cents, p.name FROM sports.variants v JOIN sports.products p ON p.id = v.product_id
+      WHERE p.published_at IS NOT NULL AND v.size_label = '41' ORDER BY p.slug DESC OFFSET $1 LIMIT 1`, [i * 7]);
+    const { rows: [o] } = await db.query('INSERT INTO sports.orders (status, subtotal_cents, shipping_cents, created_at) VALUES ($1, $2, 0, now() - make_interval(hours => $3)) RETURNING id', [status, v.price_cents, horas]);
+    await db.query(`INSERT INTO sports.order_items (order_id, variant_id, sku_snapshot, product_snapshot, size_snapshot, color_snapshot, quantity, unit_price_cents) VALUES ($1, $2, $3, $4, $5, $6, 1, $7)`, [o.id, v.id, v.sku, v.name, v.size_label, v.color_label, v.price_cents]);
+    await db.query(`INSERT INTO sports.order_private_details (order_id, buyer_name, buyer_email, buyer_phone, postal_code, street, street_number, neighborhood, city, state)
+      VALUES ($1, 'Conta Exemplo', 'conta@example.test', '11912345678', '11010000', 'Rua de Exemplo', '100', 'Centro', 'Santos', 'SP')`, [o.id]);
+    await db.query(`INSERT INTO sports.payments (order_id, provider, provider_charge_id, idempotency_key, amount_cents, status, expires_at, method, pix_code, paid_at)
+      VALUES ($1, 'manual', $2, gen_random_uuid(), $3, $4::text::sports.payment_status, now() + interval '6 hours', 'pix', $5, CASE WHEN $4::text = 'paid' THEN now() - make_interval(hours => $6) END)`,
+    [o.id, 'local-conta-' + i, v.price_cents, pago ? 'paid' : 'pending', pago ? null : 'EXEMPLO-LOCAL-NAO-E-UM-PIX', horas - 1]);
+    await db.query("INSERT INTO sports.order_assembly_requests (checkout_scope, request_key, request_spec, order_id, reservation_expires_at) VALUES (gen_random_uuid(), gen_random_uuid(), '{}', $1, now() + interval '6 hours')", [o.id]);
+    await db.query('DELETE FROM sports.order_history WHERE order_id = $1', [o.id]);
+    const etapas = ['confirmed', 'preparing', 'shipped', 'in_transit', 'delivered'];
+    for (const [k, s] of etapas.slice(0, etapas.indexOf(status) + 1).entries()) await db.query('INSERT INTO sports.order_history (order_id, status, created_at) VALUES ($1, $2, now() - make_interval(hours => $3))', [o.id, s, Math.round(horas - 1 - k * (horas / 6))]);
+    if (['in_transit', 'delivered'].includes(status)) {
+      await db.query("INSERT INTO sports.shipments (order_id, service_label, carrier, estimated_business_days, tracking_code, shipped_at) VALUES ($1, 'PAC', 'Correios', 7, 'EX000000000BR', now() - make_interval(hours => $2))", [o.id, Math.round(horas / 2)]);
+      await db.query("INSERT INTO sports.tracking_events (order_id, event_key, description, occurred_at, carrier_public_status) VALUES ($1, 'e1', 'Exemplo local', now() - make_interval(hours => $2), 'in_transit')", [o.id, Math.round(horas / 3)]);
+    }
+    await db.query('SELECT sports.salvar_cliente_do_pedido($1)', [o.id]);
+  }
   // Migração 052 (exemplo local): pedido entregue com link de avaliação (/avaliar/<token>), destaque e resposta da loja.
   await db.exec(`
     INSERT INTO sports.order_items (order_id, variant_id, sku_snapshot, product_snapshot, size_snapshot, color_snapshot, quantity, unit_price_cents)

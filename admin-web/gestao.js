@@ -2,6 +2,7 @@
 // pagamentos, imagens, usuários, auditoria, atendimento e campanhas. Tabelas com busca e ordenação locais.
 import { migracoesBanco } from './migracoes.js';
 import { esc, icon, brl, num, badge, badgePedido, gatewayForma, situacoesPedido, cabecalho, tabelaViva, paginacao, painelLateral, carregando, campo, dataHora } from './ui.js';
+import { chamadosDaConta, abrirSolicitacao } from './conta-cliente.js';
 
 export const perfis = { superadmin: 'Superadministrador', store_admin: 'Administrador da loja', gerente: 'Gerente', estoque: 'Estoque', atendimento: 'Atendimento', marketing: 'Marketing', financeiro: 'Financeiro' };
 const MOTIVOS = { receipt: ['Entrada', 'success'], adjustment: ['Ajuste', 'info'], sale: ['Venda', 'blue'], reservation: ['Reserva', 'warning'], release: ['Liberação', 'neutral'], return: ['Devolução', 'warning'] };
@@ -41,8 +42,8 @@ const CONFIG = {
   auditoria: { titulo: 'Auditoria', desc: 'Registro de todas as ações feitas no painel (quem, o quê e quando).', cols: [
     { chave: 'acao', titulo: 'Ação', classe: 'cell-first', html: (r) => `<span class="mono">${esc(r.acao)}</span>` }, { chave: 'registro', titulo: 'Registro', html: (r) => `<span class="mono">${esc(r.registro || '—')}</span>` },
     { chave: 'responsavel', titulo: 'Responsável', html: (r) => `<small class="mono">${esc(String(r.responsavel || '—').slice(0, 8))}…</small>` }, data('data')] },
-  chamados: { titulo: 'Atendimento', desc: 'Chamados de pós-venda, com pedido vinculado quando houver.', cols: [
-    { chave: 'id', titulo: '#', classe: 'cell-first', valor: (r) => Number(r.id), html: (r) => `<b>#${esc(r.id)}</b>` }, { chave: 'assunto', titulo: 'Assunto', html: (r) => `<b>${esc(r.assunto)}</b>` },
+  chamados: { titulo: 'Atendimento', desc: 'Chamados de pós-venda, com pedido vinculado quando houver. Os abertos pelo cliente em Minha conta têm o botão "Ver e responder".', cols: [
+    { chave: 'id', titulo: '#', classe: 'cell-first', valor: (r) => Number(r.id), html: (r) => `<b>#${esc(r.id)}</b>` }, { chave: 'assunto', titulo: 'Assunto', html: (r) => `<b>${esc(r.assunto)}</b>${r.da_conta ? ` <button type="button" class="btn btn--ghost btn--sm" data-solicitacao="${esc(r.id)}">Ver e responder</button>` : ''}` },
     { chave: 'pedido', titulo: 'Pedido', html: (r) => (r.pedido ? '#' + esc(r.pedido) : '—') }, data('criado'),
     { chave: 'estado', titulo: 'Situação', html: (r, ctx) => (ctx.pode('alterar_chamado') ? `<select class="select" data-chamado="${esc(r.id)}" aria-label="Situação do chamado ${esc(r.id)}">${['Aberto', 'Em atendimento', 'Concluído'].map((v) => `<option${r.estado === v ? ' selected' : ''}>${v}</option>`).join('')}</select>` : badge(r.estado, CHAMADO[r.estado] || 'neutral')) }] },
   campanhas: { titulo: 'Campanhas (UTM)', desc: 'Campanhas de tráfego cadastradas, com o link pronto para divulgar.', cols: [
@@ -55,6 +56,7 @@ export const listaGestao = (view) => async (box, ctx) => {
   const cfg = CONFIG[view];
   paginas[view] ??= 0;
   const dados = await ctx.rpc(view, { pagina: paginas[view] });
+  if (view === 'chamados' && dados.length) { const daConta = await chamadosDaConta(ctx, dados.map((r) => r.id)); for (const r of dados) r.da_conta = daConta.has(String(r.id)); }
   if (!ctx.ativo()) return;
   const acoes = view === 'chamados' && ctx.pode('abrir_chamado') ? `<button type="button" class="btn btn--primary" data-novo>${icon('plus', 16)} Abrir chamado</button>`
     : view === 'campanhas' && ctx.pode('criar_campanha') ? `<button type="button" class="btn btn--primary" data-novo>${icon('plus', 16)} Cadastrar campanha</button>`
@@ -65,6 +67,7 @@ export const listaGestao = (view) => async (box, ctx) => {
   tabelaViva(box.querySelector('[data-tabela]'), cols, dados, { vazio: 'Nenhum registro encontrado.', busca: box.querySelector('[data-busca]') });
   box.querySelector('[data-tabela] table')?.classList.add('table--cards');
   for (const b of box.querySelectorAll('[data-page]')) b.onclick = () => { paginas[view] = Math.max(0, paginas[view] + Number(b.dataset.page)); ctx.recarregar(); };
+  box.querySelector('[data-tabela]').addEventListener('click', (e) => { const b = e.target.closest('[data-solicitacao]'); if (b) abrirSolicitacao(ctx, b.dataset.solicitacao, () => ctx.recarregar()); });
   box.querySelector('[data-tabela]').addEventListener('change', (e) => {
     const s = e.target.closest('[data-chamado]'); if (!s) return;
     const t = dados.find((x) => String(x.id) === s.dataset.chamado);
