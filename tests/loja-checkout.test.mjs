@@ -11,6 +11,7 @@ import Stripe from 'stripe';
 import { createStripeCardClient, createStripeWebhook } from '../server/stripe-checkout.mjs';
 import { createMercadoPagoCardClient, createMercadoPagoWebhook } from '../server/mercadopago-card.mjs';
 import { createPagBankCardClient, createPagBankWebhook } from '../server/pagbank-card.mjs';
+import { createInfinitePayCardClient, createInfinitePayWebhook, infinitePaySchemaReady } from '../server/infinitepay-card.mjs';
 import { createLojaCheckout, checkoutSchemaReady, checkoutSettings, validCpf, parseBuyer, parseCart, parseGiftSizes } from '../server/loja-checkout.mjs';
 import { cpfKey as chaveCpf, decryptCpf } from '../server/cpf-cripto.mjs';
 import { createPainelRoutes } from '../server/painel-api.mjs';
@@ -74,7 +75,7 @@ const viaCep = async (url) => url.endsWith('/01001000/json/')
   ? { ok: true, json: async () => ({ cep: '01001-000', logradouro: 'Praça da Sé', bairro: 'Sé', localidade: 'São Paulo', uf: 'SP' }) }
   : { ok: true, json: async () => ({ erro: 'true' }) };
 
-async function setup({ withParadise = true, withOmega = false, withVizzion = false, stripe = null, mp = null, pagbank = null, pixMercadoPago = 'principal', cpfKey = null, onPaid = null, notify = null, conversions = null } = {}) {
+async function setup({ withParadise = true, withOmega = false, withVizzion = false, stripe = null, mp = null, pagbank = null, infinite = null, pixMercadoPago = 'principal', cpfKey = null, onPaid = null, notify = null, conversions = null } = {}) {
   const db = new PGlite();
   for (const n of ['001_base.sql', '002_catalogo.sql', '003_estoque_ilimitado.sql']) {
     await db.exec(await readFile(new URL('../db/migrations/' + n, import.meta.url), 'utf8'));
@@ -84,6 +85,12 @@ async function setup({ withParadise = true, withOmega = false, withVizzion = fal
   await db.exec(combined); // pode rodar duas vezes
   await db.exec(await readFile(new URL('../db/migrations/015_cupons.sql', import.meta.url), 'utf8'));
   await db.exec(await readFile(new URL('../db/migrations/034_clientes_dos_pedidos.sql', import.meta.url), 'utf8'));
+  if (infinite) {
+    assert.equal(await infinitePaySchemaReady(db), false);
+    await db.exec('ALTER TABLE sports.payments ADD COLUMN IF NOT EXISTS method text');
+    await db.exec(await readFile(new URL('../db/migrations/079_cartao_infinitepay.sql', import.meta.url), 'utf8'));
+    assert.equal(await infinitePaySchemaReady(db), true);
+  }
   await db.exec(`
     INSERT INTO sports.categories (slug, name) VALUES ('campo', 'Campo');
     INSERT INTO sports.products (category_id, slug, name, published_at) SELECT id, 'campo-teste', 'Chuteira Teste', now() - interval '1 day' FROM sports.categories;
@@ -114,13 +121,15 @@ async function setup({ withParadise = true, withOmega = false, withVizzion = fal
   }
   const mpCard = mp ? createMercadoPagoCardClient({ accessToken: 'TEST-1', publicKey: 'TEST-pk', collectorId: '777', threeDs: mp.threeDs === true, pro: mp.pro === true, fetchImpl: mp.fetchImpl, now: () => clock })
     : stripe ? createStripeCardClient({ stripe, publishableKey: 'pk_test_123', origin, now: () => clock }) : null;
-  const card = pagbank ? createPagBankCardClient({ token: 'T'.repeat(40), origin, fetchImpl: pagbank.fetchImpl, now: () => clock }) : mpCard;
+  const ip = infinite ? createInfinitePayCardClient({ apiKey: 'inchk_teste123', handle: 'loja', origin, fetchImpl: infinite.fetchImpl, now: () => clock }) : null;
+  if (ip) app.use(createInfinitePayWebhook({ onNotice: (ref) => loja.applyInfinitePayNotice(ref), log: (...a) => logs.push(a), info: () => {} }));
+  const card = ip ? ip : pagbank ? createPagBankCardClient({ token: 'T'.repeat(40), origin, fetchImpl: pagbank.fetchImpl, now: () => clock }) : mpCard;
   if (pagbank) app.use(createPagBankWebhook({ token: 'T'.repeat(40), onNotice: (id) => loja.applyPagBankNotice(id), log: (...a) => logs.push(a), info: () => {} }));
   if (mp) app.use(createMercadoPagoWebhook({ client: mpCard, secret: null, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
   if (card) app.use(createStripeWebhook({ stripe, secret: 'whsec_test', client: card, onVerifiedCharge: (c, id) => loja.applyVerifiedCharge(c, id), log: (...a) => logs.push(a) }));
   const capi = conversions ? conversions(db) : null;
   app.use(createStorefront({ db, conversions: capi, checkout: ({ render }) => (loja = createLojaCheckout({
-    db, gateways, origin, render, card, mercadoPago: mp ? mpCard : null, pixMercadoPago, fetchImpl: viaCep, now: () => clock, log: (...a) => logs.push(a), cpfKey, onPaid, notify, conversions: capi })) }));
+    db, gateways, origin, render, card, mercadoPago: mp ? mpCard : null, infinitePay: ip, pixMercadoPago, fetchImpl: viaCep, now: () => clock, log: (...a) => logs.push(a), cpfKey, onPaid, notify, conversions: capi })) }));
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const jar = new Map();
@@ -1144,6 +1153,98 @@ test('PagBank no cartão: o Pix continua no Mercado Pago', async (t) => {
   mp.payPix(p.charge);
   await s.request(path);
   assert.deepEqual((await pay()).map((x) => [x.status, x.pedido]), [['paid', 'confirmed']]);
+});
+
+/** InfinitePay simulada, no formato da documentação (28/12/2026): cria link e só confirma a venda com os códigos certos. */
+function fakeInfinitePay() {
+  const links = [], vendas = new Map(), keys = [];
+  let down = false;
+  const fetchImpl = async (url, options) => {
+    const res = (status, json) => ({ ok: status < 300, status, json: async () => json });
+    if (down) return res(503, null);
+    const body = JSON.parse(options.body), path = new URL(url).pathname;
+    keys.push(options.headers['X-Api-Key']);
+    if (path === '/links') { links.push(body); return res(200, { url: 'https://checkout.infinitepay.io/loja?lenc=' + links.length }); }
+    if (path === '/payment_check') {
+      const v = vendas.get(body.transaction_nsu);
+      return res(200, v && v.order_nsu === body.order_nsu && v.slug === body.slug && body.handle === 'loja'
+        ? { success: true, paid: true, amount: v.amount, paid_amount: v.paid_amount, installments: 3, capture_method: 'credit_card' } : { success: false, paid: false });
+    }
+    return res(404, {});
+  };
+  const pay = (order_nsu, { nsu = 'nsu-1', slug = 'abc1', amount = 44700, paid_amount = 49000 } = {}) => { vendas.set(nsu, { order_nsu, slug, amount, paid_amount }); return { order_nsu, slug, nsu }; };
+  return { links, keys, fetchImpl, pay, setDown: (v) => { down = v; } };
+}
+
+async function infiniteOrder(t, opts = {}) {
+  const ip = fakeInfinitePay(), avisos = [];
+  const s = await setup({ infinite: ip, notify: (e) => avisos.push(e), ...opts });
+  t.after(s.close);
+  await s.request('/carrinho/adicionar', { method: 'POST', form: { slug: 'campo-teste', variante: '40|Preta, branca', quantidade: '3' } });
+  const form = await s.request('/finalizar');
+  const location = (await s.request('/finalizar', { method: 'POST', form: { ...buyerFor(form.html), pagamento: opts.metodo ?? 'cartao' } })).res.headers.get('location');
+  const path = location.split('?')[0], id = path.split('/').pop();
+  const pay = async () => (await s.db.query('SELECT p.provider, p.provider_charge_id AS charge, p.status, p.checkout_ref AS ref, o.status AS pedido, sports.payment_method(p) AS metodo FROM sports.payments p JOIN sports.orders o ON o.id = p.order_id WHERE o.id = $1', [id])).rows;
+  const aviso = (v) => s.request('/webhooks/infinitepay', { method: 'POST', json: { invoice_slug: v.slug, transaction_nsu: v.nsu, order_nsu: v.order_nsu, amount: 44700, paid_amount: 44700, capture_method: 'credit_card' }, cookies: false }).then((r) => r.res.status);
+  const volta = (v) => path + '?' + new URLSearchParams({ receipt_url: 'https://x.example', order_nsu: v.order_nsu, slug: v.slug, capture_method: 'credit_card', transaction_nsu: v.nsu });
+  return { s, ip, avisos, form, location, path, id, pay, aviso, volta };
+}
+
+test('InfinitePay: single-use link with the exact total, card only; the return is checked in the API and confirms once', async (t) => {
+  const { s, ip, form, location, path, id, pay, aviso, volta } = await infiniteOrder(t);
+  assert.match(form.html, /Você paga na página segura da InfinitePay\. À vista ou em até 12x/);
+  assert.doesNotMatch(form.html, /security\.js/);
+  const [l] = ip.links;
+  assert.equal(l.items.reduce((n, i) => n + i.price * i.quantity, 0), 44700);
+  assert.deepEqual([l.order_nsu, l.redirect_url, l.options.single_payment, l.options.payment_methods_enabled, l.webhook], [id, origin + path, true, ['credit_card'], { url: origin + '/webhooks/infinitepay', events: ['paid'] }]);
+  assert.ok(Date.parse(l.options.valid_until) > Date.parse('2026-12-06T13:05:00Z') && ip.keys.every((k) => k === 'inchk_teste123'));
+  assert.match((await s.request(location)).html, /data-abrir href="https:\/\/checkout\.infinitepay\.io\/loja\?lenc=1"/);
+  await s.request(path);
+  assert.equal(ip.links.length, 1, 'reabrir o pedido usa o mesmo link');
+  const falsa = (await s.request(volta({ order_nsu: id, slug: 'abc1', nsu: 'inventado' }))).html;
+  assert.match(falsa, /Conferindo o pagamento/);
+  assert.doesNotMatch(falsa, /checkout\.infinitepay\.io/, 'nunca oferece pagar de novo a quem voltou');
+  assert.equal((await pay())[0].status, 'pending', 'os códigos do endereço não são prova');
+  const v = ip.pay(id);
+  assert.equal((await s.request(volta(v))).res.headers.get('location'), path);
+  assert.match((await s.request(path)).html, /Pagamento confirmado/);
+  const [p] = await pay();
+  assert.deepEqual([p.status, p.pedido, p.metodo, p.ref], ['paid', 'confirmed', 'cartao', 'abc1/nsu-1']);
+  assert.equal(await aviso(v), 200, 'aviso repetido não muda nada');
+});
+
+test('InfinitePay: webhook alone never confirms; the API does; wrong amount and double payment alert the panel', async (t) => {
+  const a = await infiniteOrder(t);
+  assert.equal(await a.aviso({ order_nsu: a.id, slug: 'abc1', nsu: 'nsu-1' }), 400, 'não confirmado: pede reenvio');
+  assert.equal((await a.pay())[0].status, 'pending');
+  a.ip.setDown(true);
+  assert.equal(await a.aviso(a.ip.pay(a.id)), 500);
+  a.ip.setDown(false);
+  assert.equal(await a.aviso(a.ip.pay(a.id)), 200);
+  assert.deepEqual((await a.pay()).map((p) => [p.status, p.pedido]), [['paid', 'confirmed']]);
+  const dois = a.ip.pay(a.id, { nsu: 'nsu-2', slug: 'abc2' });
+  await a.aviso(dois); await a.aviso(dois);
+  assert.equal(a.avisos.filter((x) => x.tipo === 'revisao').length, 1);
+  assert.equal((await a.s.request('/webhooks/infinitepay', { method: 'POST', json: { x: 1 } })).res.status, 200);
+
+  const b = await infiniteOrder(t);
+  await b.aviso(b.ip.pay(b.id, { amount: 10000, paid_amount: 10000 }));
+  assert.deepEqual((await b.pay()).map((p) => [p.status, p.pedido]), [['pending', 'awaiting_payment']]);
+  assert.equal(b.avisos.filter((x) => x.tipo === 'revisao').length, 1);
+});
+
+test('InfinitePay: an unpaid link expires locally; Pix stays on Mercado Pago', async (t) => {
+  const a = await infiniteOrder(t);
+  a.s.setClock(new Date('2026-12-06T14:00:00.000Z'));
+  assert.equal((await a.s.loja().recheckPayment(a.id)).situacao, 'expirado');
+  const late = a.ip.pay(a.id);
+  assert.equal(await a.aviso(late), 200);
+  assert.equal(a.avisos.filter((x) => x.tipo === 'revisao').length, 1, 'pago depois de vencido: o painel é avisado');
+  assert.equal((await a.s.loja().recheckPayment(a.id, { aceitarRevisao: true })).situacao, 'confirmado');
+
+  const mp = fakeMercadoPago(), b = await infiniteOrder(t, { mp, metodo: 'pix', withParadise: false });
+  assert.match(b.form.html, /Pix processado com segurança pelo Mercado Pago e cartão pela InfinitePay/);
+  assert.deepEqual([(await b.pay())[0].provider, b.ip.links.length], ['mercadopago', 0]);
 });
 
 async function proOrder(t, opts = {}) {

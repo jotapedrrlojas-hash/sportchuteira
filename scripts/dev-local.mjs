@@ -39,6 +39,7 @@ import { createWhatsappFalso } from './whatsapp-falso.mjs';
 import { mpRelatoriosExemplo } from './mp-relatorios-exemplo.mjs';
 import { mercadoPagoSettings, createMercadoPagoCardClient } from '../server/mercadopago-card.mjs';
 import { pagBankSettings, createPagBankCardClient, createPagBankWebhook } from '../server/pagbank-card.mjs';
+import { infinitePaySettings, createInfinitePayCardClient } from '../server/infinitepay-card.mjs';
 import { cardInstallments } from '../server/parcelas.mjs';
 import { vapidConfig, generateVapidKeys, createWebPush } from '../server/web-push.mjs';
 import { createNotificacoesPainel } from '../server/notificacoes-painel.mjs';
@@ -525,6 +526,10 @@ if (cardLocal) console.log('Cartão e Pix de teste: Mercado Pago (credenciais do
 const pbLocal = pagBankSettings({ ...process.env, APP_ORIGIN: ORIGIN });
 const pbCardLocal = !pbLocal.error && pbLocal.ambiente === 'sandbox' ? createPagBankCardClient(pbLocal) : null;
 if (pbCardLocal) { app.use(createPagBankWebhook({ token: pbLocal.token, onNotice: (id) => loja.applyPagBankNotice(id) })); console.log('Cartão de teste: PagBank (sandbox).'); }
+// Cartão pela InfinitePay: CARTAO_PROVEDOR=infinitepay com as chaves no .env. ATENÇÃO: não há ambiente de teste, o link criado é real.
+const ipLocal = infinitePaySettings({ ...process.env, APP_ORIGIN: ORIGIN });
+const ipCardLocal = ipLocal.error ? null : createInfinitePayCardClient(ipLocal);
+if (ipCardLocal) console.log('Cartão: InfinitePay (links REAIS).');
 // Gerar Pix no painel: mesmo cliente de teste do Mercado Pago (sem as chaves, a tela mostra "Sem chave").
 app.use(createPixAvulsoPainel({ db, client: cardLocal, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`],
   verifyToken: async (token) => sessaoLocal(token)?.sub ?? null, log: (...a) => console.error(...a) }));
@@ -532,9 +537,9 @@ const parcelasLocais = cardInstallments({ ...process.env, APP_ORIGIN: ORIGIN });
 app.use(createStorefront({
   installments: parcelasLocais,
   db, productMediaBaseUrl: 'https://fotos.local.invalid/produtos/', videoBaseUrl: ORIGIN + '/local-media/', notify, conta: contaLocal,
-  checkout: (opts) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, ...opts, cpfKey: chaveCpfLocal, card: pbCardLocal ?? cardLocal, mercadoPago: cardLocal, notify,
+  checkout: (opts) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, ...opts, cpfKey: chaveCpfLocal, card: ipCardLocal ?? pbCardLocal ?? cardLocal, mercadoPago: cardLocal, infinitePay: ipCardLocal, notify,
     onPaid: (orderId) => notify({ tipo: 'venda', orderId }),
-    installments: pbCardLocal || cardLocal ? parcelasLocais : null })),
+    installments: ipCardLocal || pbCardLocal || cardLocal ? parcelasLocais : null })),
 }));
 
 // Status das integrações (tela Integrações do painel): ambiente local, sem gateway nem chaves.
