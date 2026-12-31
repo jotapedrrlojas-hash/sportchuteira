@@ -21,7 +21,7 @@ export function pixIdempotencyKey(attemptId) {
 
 const decision = (action, reason, changes = {}) => ({ action, reason, ...changes });
 // Formas aceitas por provedor (o pagamento local já está amarrado ao id da cobrança daquele provedor).
-const METHODS = { stripe: ['card'], mercadopago: ['card', 'pix'], pagbank: ['card'], asaas: ['card'] };
+const METHODS = { stripe: ['card'], mercadopago: ['card', 'pix'], pagbank: ['card'], infinitepay: ['card'], asaas: ['card'] };
 
 /**
  * @param {{payment:object, order:object, charge:object, eventId:string,

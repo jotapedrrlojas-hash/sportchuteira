@@ -71,15 +71,15 @@ test('checkout: cupom vira uma linha com o total; link fora do Asaas não é usa
   await assert.rejects(c.cancelPayment('checkout-0002'), { code: 'ASAAS_HTTP_500' });
 });
 
-test('migração 081: Asaas aparece como cartão, repete sem erro e a reversão volta à 078', async () => {
+test('migração 081: Asaas aparece como cartão, repete sem erro e a reversão volta à 079', async () => {
   const db = new PGlite(), sql = (f) => readFile(new URL('../db/' + f, import.meta.url), 'utf8');
   for (const f of ['migrations/001_base.sql', 'migrations/002_catalogo.sql', 'migrations/003_estoque_ilimitado.sql', 'checkout-supabase.sql']) await db.exec(await sql(f));
   await db.exec('ALTER TABLE sports.payments ADD COLUMN IF NOT EXISTS method text');
   const forma = async (provider) => (await db.query("SELECT sports.payment_method(jsonb_populate_record(null::sports.payments, jsonb_build_object('provider', $1::text, 'provider_charge_id', 'x'))) AS m", [provider])).rows[0].m;
   await db.exec(await sql('migrations/081_cartao_asaas.sql'));
   await db.exec(await sql('migrations/081_cartao_asaas.sql'));
-  assert.deepEqual([await forma('asaas'), await forma('pagbank'), await forma('paradise')], ['cartao', 'cartao', 'pix']);
+  assert.deepEqual([await forma('asaas'), await forma('infinitepay'), await forma('paradise')], ['cartao', 'cartao', 'pix']);
   await db.exec(await sql('reverter/081_cartao_asaas_down.sql'));
-  assert.deepEqual([await forma('asaas'), await forma('pagbank')], ['pix', 'cartao']);
+  assert.deepEqual([await forma('asaas'), await forma('infinitepay')], ['pix', 'cartao']);
   await db.close();
 });

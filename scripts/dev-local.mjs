@@ -40,6 +40,7 @@ import { mpRelatoriosExemplo } from './mp-relatorios-exemplo.mjs';
 import { mercadoPagoSettings, createMercadoPagoCardClient } from '../server/mercadopago-card.mjs';
 import { pagBankSettings, createPagBankCardClient, createPagBankWebhook } from '../server/pagbank-card.mjs';
 import { asaasSettings, createAsaasCardClient, createAsaasWebhook } from '../server/asaas-card.mjs';
+import { infinitePaySettings, createInfinitePayCardClient } from '../server/infinitepay-card.mjs';
 import { cardInstallments } from '../server/parcelas.mjs';
 import { vapidConfig, generateVapidKeys, createWebPush } from '../server/web-push.mjs';
 import { createNotificacoesPainel } from '../server/notificacoes-painel.mjs';
@@ -531,7 +532,11 @@ const asLocal = asaasSettings({ ...process.env, APP_ORIGIN: ORIGIN });
 const asCardLocal = !asLocal.error && asLocal.ambiente === 'sandbox' ? createAsaasCardClient(asLocal) : null;
 if (asCardLocal) { app.use(createAsaasWebhook({ token: asLocal.webhookToken, client: asCardLocal, onNotice: (id, tipo) => loja.applyAsaasNotice(id, tipo) })); console.log('Cartão de teste: Asaas (Sandbox).'); }
 else if (!asLocal.desligado) console.log('Cartão (Asaas) desligado:', asLocal.error ?? 'no ambiente local, use só o Sandbox');
-const cartaoLocal = asCardLocal ?? pbCardLocal ?? cardLocal;
+// Cartão pela InfinitePay: CARTAO_PROVEDOR=infinitepay com as chaves no .env. ATENÇÃO: não há ambiente de teste, o link criado é real.
+const ipLocal = infinitePaySettings({ ...process.env, APP_ORIGIN: ORIGIN });
+const ipCardLocal = ipLocal.error ? null : createInfinitePayCardClient(ipLocal);
+if (ipCardLocal) console.log('Cartão: InfinitePay (links REAIS).');
+const cartaoLocal = asCardLocal ?? ipCardLocal ?? pbCardLocal ?? cardLocal;
 // Gerar Pix no painel: mesmo cliente de teste do Mercado Pago (sem as chaves, a tela mostra "Sem chave").
 app.use(createPixAvulsoPainel({ db, client: cardLocal, allowedOrigins: [ORIGIN, `http://localhost:${PORT}`],
   verifyToken: async (token) => sessaoLocal(token)?.sub ?? null, log: (...a) => console.error(...a) }));
@@ -539,7 +544,7 @@ const parcelasLocais = cardInstallments({ ...process.env, APP_ORIGIN: ORIGIN });
 app.use(createStorefront({
   installments: parcelasLocais,
   db, productMediaBaseUrl: 'https://fotos.local.invalid/produtos/', videoBaseUrl: ORIGIN + '/local-media/', notify, conta: contaLocal,
-  checkout: (opts) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, ...opts, cpfKey: chaveCpfLocal, card: cartaoLocal, mercadoPago: cardLocal, notify,
+  checkout: (opts) => (loja = createLojaCheckout({ db, gateways: {}, origin: ORIGIN, ...opts, cpfKey: chaveCpfLocal, card: cartaoLocal, mercadoPago: cardLocal, infinitePay: ipCardLocal, asaas: asCardLocal, notify,
     onPaid: (orderId) => notify({ tipo: 'venda', orderId }),
     installments: cartaoLocal ? parcelasLocais : null })),
 }));

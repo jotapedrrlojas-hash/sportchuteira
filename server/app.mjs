@@ -12,6 +12,7 @@ import { stripeSettings, createStripeCardClient, createStripeWebhook } from './s
 import { mercadoPagoSettings, createMercadoPagoCardClient, createMercadoPagoWebhook } from './mercadopago-card.mjs';
 import { pagBankSettings, createPagBankCardClient, createPagBankWebhook } from './pagbank-card.mjs';
 import { asaasSettings, createAsaasCardClient, createAsaasWebhook } from './asaas-card.mjs';
+import { infinitePaySettings, infinitePaySchemaReady, createInfinitePayCardClient, createInfinitePayWebhook } from './infinitepay-card.mjs';
 import { cardInstallments } from './parcelas.mjs';
 import { createPixAvulsoPainel, aplicarPixAvulso, PREFIXO_AVULSO } from './pix-avulso-painel.mjs';
 import { integrationStatus, reportIntegrations } from './integracoes.mjs';
@@ -175,7 +176,7 @@ export async function createServerApp(env = process.env) {
   // Checkout Pix: só liga com ao menos um gateway (VizzionPay, OmegaPay e/ou Paradise) configurado e o banco com as migrações 004, 006 e 013.
   let checkout = null;
   const settings = checkoutSettings(env);
-  let schemaOk = true;
+  let schemaOk = true, infinitepay = null;
   if (settings.error) {
     console.error('Checkout desligado:', settings.error);
   } else if (!(schemaOk = await checkoutSchemaReady(db).catch(() => true))) { // banco fora do ar na partida: não desliga
@@ -219,6 +220,14 @@ export async function createServerApp(env = process.env) {
       card = pbClient;
       console.log('Cartão ligado: PagBank', `(${pagbank.ambiente})`);
     } else if (!pagbank.desligado) console.error('Cartão (PagBank) desligado:', pagbank.error);
+    // Cartão pela InfinitePay (CARTAO_PROVEDOR=infinitepay): mesmas regras do PagBank, e só com a migração 079 (onde ficam o link e os códigos da venda).
+    infinitepay = infinitePaySettings(env);
+    const ipConta = infinitePaySettings(env, { exigirProvedor: false });
+    const ipClient = !ipConta.error && await infinitePaySchemaReady(db).catch(() => true) ? createInfinitePayCardClient(ipConta) : null;
+    if (!infinitepay.error && !ipClient) infinitepay = { error: 'falta rodar a migração 079_cartao_infinitepay.sql' };
+    if (ipClient) app.use(createInfinitePayWebhook({ onNotice: (ref) => loja.applyInfinitePayNotice(ref) }));
+    if (!infinitepay.error) { card = ipClient; console.log('Cartão ligado: InfinitePay'); }
+    else if (!infinitepay.desligado) console.error('Cartão (InfinitePay) desligado:', infinitepay.error);
     // Cartão pelo Asaas (CARTAO_PROVEDOR=asaas): mesma regra. Configuração incompleta: o cartão fica no provedor anterior.
     const asaas = asaasSettings(env);
     const asConta = asaasSettings(env, { exigirProvedor: false });
@@ -228,10 +237,10 @@ export async function createServerApp(env = process.env) {
       card = asClient;
       console.log('Cartão ligado: Asaas', `(${asaas.ambiente})`);
     } else if (!asaas.desligado) console.error('Cartão (Asaas) desligado:', asaas.error);
-    checkout = (opts) => (loja = lojaPagamentos = createLojaCheckout({ db, ...settings, ...opts, card, mercadoPago: mpCard, pagBank: pbClient, asaas: asClient, cpfKey, notify, conversions,
+    checkout = (opts) => (loja = lojaPagamentos = createLojaCheckout({ db, ...settings, ...opts, card, mercadoPago: mpCard, pagBank: pbClient, infinitePay: ipClient, asaas: asClient, cpfKey, notify, conversions,
       // Venda paga: aviso no painel (push, em segundo plano) e confirmação ao cliente pelo WhatsApp.
       onPaid: (orderId) => { notify({ tipo: 'venda', orderId }); return avisoPago(orderId); },
-      installments: mp.error && pagbank.error && asaas.error ? null : cardInstallments(env) }));
+      installments: mp.error && pagbank.error && infinitepay.error && asaas.error ? null : cardInstallments(env) }));
     const hooks = { vizzionpay: createVizzionPayWebhook, paradise: createParadiseWebhook, omegapay: createOmegaPayWebhook };
     for (const [name, g] of Object.entries(settings.gateways)) {
       app.use(hooks[name]({ client: g.client, token: g.webhookToken,
@@ -241,7 +250,7 @@ export async function createServerApp(env = process.env) {
     console.log('Checkout Pix ligado:', [...(!mp.error && settings.pixMercadoPago !== 'desligado' ? ['mercadopago (' + settings.pixMercadoPago + ')'] : []), ...Object.keys(settings.gateways)].join(' + '));
   }
   // Status das integrações para o painel (só ligado/desligado e IDs públicos; nenhuma credencial).
-  reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), mercadopago: settings.error ? {} : mercadoPagoSettings(env), pagbank: settings.error ? null : pagBankSettings(env), asaas: settings.error ? null : asaasSettings(env), schemaOk, cpf: chaveCpf, whatsapp: whats, metaCapi }))
+  reportIntegrations(db, integrationStatus({ env, checkout: settings, stripe: settings.error ? {} : stripeSettings(env), mercadopago: settings.error ? {} : mercadoPagoSettings(env), pagbank: settings.error ? null : pagBankSettings(env), infinitepay, asaas: settings.error ? null : asaasSettings(env), schemaOk, cpf: chaveCpf, whatsapp: whats, metaCapi }))
     .catch(() => console.error('Não foi possível registrar o status das integrações.'));
   // Aba "Rastreio (RastroCode)" do painel: a chave fica só aqui; o painel chama com o token da sessão.
   let rastrocodeClient = null;

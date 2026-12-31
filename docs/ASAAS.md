@@ -48,7 +48,7 @@ Confira também três pontos que a documentação deixa em aberto: `imageBase64`
 
 ## 2. Ligar em produção (só depois da homologação)
 
-1. Supabase de produção → SQL Editor: rodar `db/migrations/081_cartao_asaas.sql` (reversão: `db/reverter/081_cartao_asaas_down.sql`).
+1. Supabase de produção → SQL Editor: rodar `db/migrations/081_cartao_asaas.sql` (reversão: `db/reverter/081_cartao_asaas_down.sql`). As migrações 078, 079 e 081 trocam a mesma função: a 081 já inclui as outras duas e precisa ser a última a rodar.
 2. Asaas de produção (https://www.asaas.com): criar a chave (`$aact_prod_`) e o webhook com os mesmos eventos e a URL `https://www.sportschuteiras.com/webhooks/asaas`.
 3. Vercel, ambiente Production: `ASAAS_API_KEY`, `ASAAS_AMBIENTE=producao`, `ASAAS_WEBHOOK_TOKEN`. Redeploy. Em Integrações, o painel mostra "Asaas (cartão)" cadastrada, com o cartão ainda no provedor atual.
 4. Mudar `CARTAO_PROVEDOR` para `asaas` e fazer outro Redeploy.

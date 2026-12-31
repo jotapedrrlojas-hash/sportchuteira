@@ -25,6 +25,7 @@ import { createVizzionPayClient } from './vizzionpay.mjs';
 import { encryptCpf, decryptCpf } from './cpf-cripto.mjs';
 import { MP_PLACEHOLDER, rejectionMessage, mercadoPagoSettings } from './mercadopago-card.mjs';
 import { installmentText } from './parcelas.mjs';
+import { infinitePayRef } from './infinitepay-card.mjs';
 
 class CheckoutPixError extends Error {
   constructor(code) { super('Pix: ' + code); this.code = code; }
@@ -210,7 +211,7 @@ const FRETE_CORREIOS = new Set(['expresso']);
  * @param o.webhookToken (compatibilidade) token do webhook da Paradise
  * @param o.render       (res, layoutOptions, status?) => envia a página com o layout da loja
  */
-export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null, mercadoPago = null, pagBank = null, asaas = null, cpfKey = null, onPaid = null, notify = null, installments = null, pixMercadoPago = 'principal', conversions = null, comprador = null, donoDoPedido = null, cfg = async () => ({}), cfgPreview = async () => null, logoImg = () => '', bannerImg = () => '' }) {
+export function createLojaCheckout({ db, gateways, client, shipping = shippingOptions, origin, webhookToken, render, thumb = () => '', proof = async () => '', fetchImpl = fetch, now = () => new Date(), log = console.error, merch = null, card = null, mercadoPago = null, pagBank = null, infinitePay = null, asaas = null, cpfKey = null, onPaid = null, notify = null, installments = null, pixMercadoPago = 'principal', conversions = null, comprador = null, donoDoPedido = null, cfg = async () => ({}), cfgPreview = async () => null, logoImg = () => '', bannerImg = () => '' }) {
   // Aparência do checkout (painel → Configurações → Checkout): classes no body, tema servido e logo. Vazio = padrão de hoje.
   const checkoutLook = (c, previaToken = '') => {
     const o = {};
@@ -242,10 +243,14 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   const mpClient = cardProvider === 'mercadopago' ? card : mercadoPago;
   if (mpClient) gw.mercadopago = { provider: 'mercadopago', client: mpClient };
   if (pagBank && !gw.pagbank) gw.pagbank = { provider: 'pagbank', client: pagBank };
+  if (infinitePay && !gw.infinitepay) gw.infinitepay = { provider: 'infinitepay', client: infinitePay };
+  // Link e códigos da venda da InfinitePay (migração 079): as colunas só são lidas com ela configurada.
+  const COLUNAS_LINK = gw.infinitepay ? ', checkout_url, checkout_ref' : '';
   if (asaas && !gw.asaas) gw.asaas = { provider: 'asaas', client: asaas };
-  const CARD_PROVIDERS = new Set(['stripe', 'mercadopago', 'pagbank', 'asaas']);
-  /** Provedores em que o cliente paga na página deles (Checkout Pro, PagBank e Asaas). */
-  const PAGINA = { mercadopago: 'Mercado Pago', pagbank: 'PagBank', asaas: 'Asaas' };
+  const CARD_PROVIDERS = new Set(['stripe', 'mercadopago', 'pagbank', 'infinitepay', 'asaas']);
+  /** Provedores em que o cliente paga na página deles (Checkout Pro, PagBank, InfinitePay e Asaas). */
+  const PAGINA = { mercadopago: 'Mercado Pago', pagbank: 'PagBank', infinitepay: 'InfinitePay', asaas: 'Asaas' };
+  const DO = { mercadopago: 'do', pagbank: 'do', infinitepay: 'da', asaas: 'do' }, NO = { mercadopago: 'no', pagbank: 'no', infinitepay: 'na', asaas: 'no' };
   const motivoRecusa = (detalhe, provider) => rejectionMessage(detalhe).replace('do Mercado Pago', 'do ' + (PAGINA[provider] ?? 'provedor'));
   /**
    * Forma da cobrança (pix/cartao) na coluna sports.payments.method (migração 044). Sem a migração, não grava: o painel
@@ -462,10 +467,10 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       let { rows: [row] } = await lock();
       // Mercado Pago (cartão): a cobrança local nasce sem id; um pagamento aprovado/em análise do próprio pedido,
       // com o mesmo valor, assume essa cobrança (ex.: a resposta da criação se perdeu e chegou pelo webhook).
-      if (!row && charge.provider === 'mercadopago' && charge.method === 'card' && ['paid', 'pending'].includes(charge.status) && UUID.test(charge.orderId ?? '')) {
+      if (!row && PAGINA[charge.provider] && charge.method === 'card' && ['paid', 'pending'].includes(charge.status) && UUID.test(charge.orderId ?? '')) {
         await tx.query(
-          `UPDATE sports.payments SET provider_charge_id = $1, expires_at = greatest(expires_at, $4::timestamptz) WHERE order_id = $2 AND provider = 'mercadopago' AND status = 'pending'
-             AND provider_charge_id LIKE 'mp-pendente:%' AND amount_cents = $3`, [charge.chargeId, charge.orderId, charge.amountCents, prazoCartao(charge)]);
+          `UPDATE sports.payments SET provider_charge_id = $1, expires_at = greatest(expires_at, $4::timestamptz) WHERE order_id = $2 AND provider = $5 AND status = 'pending'
+             AND provider_charge_id LIKE 'mp-pendente:%' AND amount_cents = $3`, [charge.chargeId, charge.orderId, charge.amountCents, prazoCartao(charge), charge.provider]);
         ({ rows: [row] } = await lock());
       }
       if (!row && charge.pro && charge.status === 'paid' && UUID.test(charge.orderId ?? '')) {
@@ -617,6 +622,23 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
   }
 
   /**
+   * InfinitePay: o aviso e a volta do cliente trazem só os códigos da venda. Confere na API e aplica; null = não confirmada.
+   * Os códigos ficam gravados, porque a API não consulta só pelo pedido (é com eles que o painel confere de novo).
+   */
+  async function applyInfinitePayNotice({ orderId, slug, nsu }) {
+    const charge = await gw.infinitepay?.client.checkPayment({ orderId, slug, nsu });
+    if (!charge) return null;
+    const { rows: [pay] } = await db.query("SELECT id, status, checkout_ref FROM sports.payments WHERE order_id = $1 AND provider = 'infinitepay' ORDER BY created_at DESC LIMIT 1", [orderId]);
+    if (pay?.checkout_ref && pay.checkout_ref !== charge.checkoutRef && pay.status === 'paid') {
+      const { rowCount } = await db.query("INSERT INTO sports.payment_events (provider, event_id, payment_id, event_type) VALUES ('infinitepay', $1, $2, 'review:paid-twice') ON CONFLICT DO NOTHING", [`duplicado:${nsu}`, pay.id]);
+      if (rowCount) { log('checkout.infinitepay.pago_duas_vezes', nsu, orderId); avisar({ tipo: 'revisao', orderId }); }
+      return { action: 'review', reason: 'paid-twice' };
+    }
+    if (pay && pay.status !== 'paid') await db.query('UPDATE sports.payments SET checkout_ref = $2 WHERE id = $1', [pay.id, charge.checkoutRef]);
+    return applyVerifiedCharge(charge, `infinitepay:${nsu}`);
+  }
+
+  /**
    * Painel: relê no gateway a cobrança mais recente do pedido e aplica o resultado (mesmas regras do webhook).
    * Serve de reserva quando o aviso do gateway não chegou e o cliente não voltou à página do pedido.
    * Resposta: { situacao: confirmado | revisao | pendente | expirado | recusado | cancelado | estornado | nao_encontrado
@@ -636,7 +658,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
 
   async function recheckPayment(orderId, { aceitarRevisao = false, origem = 'painel', actorId = null } = {}) {
     const ler = async () => (await db.query(
-      `SELECT o.status AS pedido, p.id, p.provider, p.provider_charge_id, p.status, p.created_at
+      `SELECT o.status AS pedido, p.id, p.provider, p.provider_charge_id, p.status, p.created_at, p.amount_cents, p.expires_at${COLUNAS_LINK}
        FROM sports.orders o LEFT JOIN LATERAL (SELECT * FROM sports.payments WHERE order_id = o.id ORDER BY created_at DESC LIMIT 1) p ON true
        WHERE o.id = $1`, [orderId])).rows[0];
     const antes = await ler();
@@ -781,6 +803,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       if (c.orderId !== o.id || c.currency !== 'BRL' || c.amountCents !== o.total_cents) throw new CheckoutPixError('AMOUNT_MISMATCH');
       if (!c.checkoutUrl) throw new CheckoutPixError('MP_PRO_SEM_LINK');
       await tx.query('UPDATE sports.payments SET provider = $4, provider_charge_id = $2, expires_at = $3 WHERE id = $1', [pay.id, c.chargeId, prazoPro(), cardProvider]);
+      if (cardProvider === 'infinitepay') await tx.query('UPDATE sports.payments SET checkout_url = $2 WHERE id = $1', [pay.id, c.checkoutUrl]);
       return true;
     });
   }
@@ -1075,8 +1098,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     const labelPix = esc(cTxt(c, 'botao_pix'));
     const labelCartao = esc(card ? cTxt(c, 'botao_cartao') : cTxt(c, 'botao_pix'));
     const metodoCartao = card && buyer.pagamento === 'cartao';
-    const mpNota = ['pagbank', 'asaas'].includes(cardProvider)
-      ? `<p class="pay-processor">${icon('shield', 14)} <span>${mpPix ? `Pix processado com segurança pelo Mercado Pago e cartão pelo ${PAGINA[cardProvider]}.` : `Cartão processado com segurança pelo ${PAGINA[cardProvider]}.`}</span></p>`
+    const mpNota = PAGINA[cardProvider] && cardProvider !== 'mercadopago'
+      ? `<p class="pay-processor">${icon('shield', 14)} <span>${mpPix ? `Pix processado com segurança pelo Mercado Pago e cartão pel${NO[cardProvider].slice(1)} ${PAGINA[cardProvider]}.` : `Cartão processado com segurança pel${NO[cardProvider].slice(1)} ${PAGINA[cardProvider]}.`}</span></p>`
       : (cardProvider === 'mercadopago' || mpPix)
       ? `<p class="pay-processor">${icon('shield', 14)} <span>Pagamento processado com segurança pelo Mercado Pago.</span></p>` : '';
     // Símbolo oficial do Pix (Banco Central), na cor original; o cartão usa um ícone de cartão de crédito.
@@ -1086,7 +1109,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       (card
         ? `<fieldset class="pay-choice"><legend>${stepN(4)}${esc(cTxt(c, 'bloco_pagamento'))}</legend>` +
           `<label class="check pay-option pay-option--pix"><input type="radio" name="pagamento" value="pix"${metodoCartao ? '' : ' checked'} required>${pixMark}<span><strong>Pix <span class="pay-chip">Recomendado</span></strong><br><small class="muted">${esc(cTxt(c, 'pix_opcao_texto'))}</small></span></label>` +
-          `<label class="check pay-option"><input type="radio" name="pagamento" value="cartao"${metodoCartao ? ' checked' : ''}>${icon('card')}<span><strong>${esc(cTxt(c, 'cartao_opcao_titulo'))}</strong><br><small class="muted">${cardPro ? 'Você paga na página segura' : 'Na próxima tela, em ambiente seguro'} ${PAGINA[cardProvider] ? `do ${PAGINA[cardProvider]}. À vista ou em até ${installments?.max ?? 12}x` : 'da Stripe. O valor é o total do pedido'}.</small></span></label>` +
+          `<label class="check pay-option"><input type="radio" name="pagamento" value="cartao"${metodoCartao ? ' checked' : ''}>${icon('card')}<span><strong>${esc(cTxt(c, 'cartao_opcao_titulo'))}</strong><br><small class="muted">${cardPro ? 'Você paga na página segura' : 'Na próxima tela, em ambiente seguro'} ${PAGINA[cardProvider] ? `${DO[cardProvider]} ${PAGINA[cardProvider]}. À vista ou em até ${installments?.max ?? 12}x` : 'da Stripe. O valor é o total do pedido'}.</small></span></label>` +
           mpNota + '</fieldset>'
         : `<fieldset><legend>${stepN(4)}${esc(cTxt(c, 'bloco_pagamento'))}</legend><div class="pay-option">${pixMark}<p><strong>Pix</strong><br><small class="muted">${esc(cTxt(c, 'pix_opcao_texto'))}</small></p></div>${mpNota}</fieldset>`) +
       (temLembrete ? `<label class="check check--lembrete"><input type="checkbox" name="lembrete" data-lembrete${buyer.lembrete ? ' checked' : ''}><span>Se eu não terminar agora, pode me lembrar deste carrinho pelo WhatsApp ou e-mail. <small class="muted">Guardamos nome, contato e itens por até 30 dias; desmarque para apagar.</small></span></label>` : '') +
@@ -1522,7 +1545,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
       `SELECT sku_snapshot AS sku, product_snapshot AS name, size_snapshot AS size, quantity, unit_price_cents, ${merchOn ? 'is_gift' : 'false AS is_gift'}
        FROM sports.order_items WHERE order_id = $1 ORDER BY is_gift, product_snapshot`, [id]);
     const { rows: [pay] } = await db.query(
-      'SELECT id, provider, provider_charge_id, status, amount_cents, pix_code, pix_qr_data_uri, expires_at, created_at FROM sports.payments WHERE order_id = $1 ORDER BY created_at DESC LIMIT 1', [id]);
+      'SELECT id, provider, provider_charge_id, status, amount_cents, pix_code, pix_qr_data_uri, expires_at, created_at' + COLUNAS_LINK + ' FROM sports.payments WHERE order_id = $1 ORDER BY created_at DESC LIMIT 1', [id]);
     // Descontos gravados no pedido: campanha (migração 020) e o restante é do cupom.
     const { rows: campaigns } = merchOn
       ? await db.query("SELECT campaign_name, discount_cents FROM sports.order_campaigns WHERE order_id = $1 AND benefit = 'discount'", [id])
@@ -1608,14 +1631,23 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
 
   router.get('/pedido/:id', limiter(60), async (req, res, next) => {
     try {
+      // Volta da InfinitePay: os códigos da venda vêm no endereço e são conferidos na API (nunca aceitos como prova). Vale mesmo em outro navegador.
+      const venda = gw.infinitepay ? infinitePayRef(req.query) : null;
+      const voltouInfinite = venda?.orderId === req.params.id.toLowerCase();
+      let conferida = false;
+      if (voltouInfinite) {
+        try { conferida = Boolean(await applyInfinitePayNotice(venda)); }
+        catch (error) { log('checkout.infinitepay.retorno', error?.code ?? 'SEM_CODIGO'); }
+      }
       let o = await loadOrder(req, req.params.id);
+      if (o && conferida) return res.redirect(303, '/pedido/' + o.id);
       // Volta do Checkout Pro em outro navegador (ex.: pagou pelo app do Mercado Pago): sem o cookie do pedido, nada dele é mostrado.
       const retorno = String(req.query.retorno ?? '');
-      const voltouDe = retorno === 'pagbank' ? 'PagBank' : /^asaas(-|$)/.test(retorno) ? 'Asaas' : null;
-      if (!o && cardPro && UUID.test(req.params.id) && (req.query.external_reference === req.params.id || voltouDe)) {
-        const wa = whatsappLink(`Olá! Fiz um pagamento com cartão pelo ${voltouDe ?? 'Mercado Pago'} e quero acompanhar o meu pedido.`);
+      const voltouDe = voltouInfinite ? 'infinitepay' : retorno === 'pagbank' ? 'pagbank' : /^asaas(-|$)/.test(retorno) ? 'asaas' : req.query.external_reference === req.params.id ? 'mercadopago' : null;
+      if (!o && voltouDe && cardPro && UUID.test(req.params.id)) {
+        const wa = whatsappLink(`Olá! Fiz um pagamento com cartão pel${NO[voltouDe].slice(1)} ${PAGINA[voltouDe]} e quero acompanhar o meu pedido.`);
         return render(res, { title: 'Acompanhe o seu pedido', description: 'Retorno do pagamento.', minimal: true, robots: 'noindex',
-          body: `<section class="wrap block checkout-page checkout-page--min"><h1 class="page-title">Você voltou do ${voltouDe ?? 'Mercado Pago'}</h1><div class="pix-box">` +
+          body: `<section class="wrap block checkout-page checkout-page--min"><h1 class="page-title">Você voltou ${DO[voltouDe]} ${PAGINA[voltouDe]}</h1><div class="pix-box">` +
             '<p>Por segurança, os detalhes do pedido só aparecem no navegador em que a compra foi feita. Volte a ele para ver a situação do pagamento.</p>' +
             '<p><b>Se o pagamento foi aprovado, não pague de novo:</b> a confirmação chega à loja automaticamente.</p>' +
             (wa ? `<p><a class="button button--primary" href="${esc(wa)}" target="_blank" rel="noopener">Falar com o atendimento</a></p>` : '') + '</div></section>' });
@@ -1643,6 +1675,8 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           checkoutUrl = charge?.checkoutUrl ?? null;
           recusa = charge?.recusa ?? null;
           consultou = true;
+          // Voltou da InfinitePay com uma venda que a API ainda não confirmou: espera em vez de oferecer outro pagamento.
+          if (voltouInfinite) { checkoutUrl = null; consultou = false; }
           o = await loadOrder(req, req.params.id);
         } catch (error) { log('checkout.pix.consulta', error?.code ?? 'SEM_CODIGO'); }
       }
@@ -1689,7 +1723,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           `<meta http-equiv="refresh" content="10"><p><a class="link-button" href="/pedido/${esc(o.id)}">Ainda não paguei: voltar ao pagamento</a></p></div>`;
       } else if (pending && PAGINA[o.pay.provider] && !o.pay.pix_code && (checkoutUrl || (cardPro && mpWaiting(o.pay)))) {
         // PagBank: a recusa acontece na página dele e o link continua valendo para outra tentativa.
-        const pagina = PAGINA[checkoutUrl ? o.pay.provider : cardProvider];
+        const provedorPagina = checkoutUrl ? o.pay.provider : cardProvider, pagina = PAGINA[provedorPagina];
         // Checkout Pro: com link, o botão leva à página do Mercado Pago (?abrir=1 abre sozinho, ui.js); sem link (falha ao criar
         // ou pagamento recusado), o botão pede um novo.
         const { rows: [r] } = checkoutUrl ? { rows: recusa ? [{ event_type: recusa }] : [] } : await db.query(
@@ -1697,7 +1731,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
         const aviso = r && r.event_type !== 'card_cancelled' ? motivoRecusa(r.event_type.replace('card_refused:', ''), o.pay.provider) + ' Nada foi cobrado.'
           : req.query.erro === 'cartao' ? 'Não foi possível abrir o pagamento agora. Nada foi cobrado. Tente de novo em instantes.' : '';
         const q = installments ? await installments.quote(o.total_cents, { waitMs: 1500 }) : null;
-        const rotulo = `${icon('lock', 18)} Pagar com cartão no ${pagina}`;
+        const rotulo = `${icon('lock', 18)} Pagar com cartão ${NO[provedorPagina]} ${pagina}`;
         main = '<div class="pix-box card-box"><h2>Pagamento com cartão</h2>' +
           (aviso ? `<p class="notice notice--error" role="alert">${esc(aviso)}</p>` : '') +
           `<p class="card-total"><span>Total do pedido</span><strong>${esc(brl(o.total_cents))}</strong></p>` +
@@ -1706,13 +1740,13 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           (checkoutUrl
             ? `<p><a class="button button--primary button--lg" data-mp-pro${req.query.abrir === '1' ? ' data-abrir' : ''} href="${esc(checkoutUrl)}">${rotulo}</a></p>`
             : `<form method="post" action="/pedido/${esc(o.id)}/cartao/abrir">${campoDevice}<button class="button button--primary button--lg">${rotulo}</button></form>`) +
-          `<p>Você paga na página do ${pagina} e volta para cá no final. Não é preciso ter conta.</p>` +
-          `<p class="card-secure">${icon('lock', 14)} Os dados do cartão são digitados no ${pagina} e não passam pela loja. Válido até ${esc(new Date(o.pay.expires_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}.</p>` +
+          `<p>Você paga na página ${DO[provedorPagina]} ${pagina} e volta para cá no final. Não é preciso ter conta.</p>` +
+          `<p class="card-secure">${icon('lock', 14)} Os dados do cartão são digitados ${NO[provedorPagina]} ${pagina} e não passam pela loja. Válido até ${esc(new Date(o.pay.expires_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }))}.</p>` +
           (checkoutUrl ? `<p><a class="link-button" href="/pedido/${esc(o.id)}">Já paguei: verificar pagamento</a></p>` : '') + '</div>';
       } else if (pending && cardPro && PAGINA[o.pay.provider] && !o.pay.pix_code && !consultou) {
         // O provedor não respondeu: não dá para dizer se já foi pago.
-        main = `<div class="pix-box"><h2>Conferindo o pagamento</h2><p>Ainda não conseguimos consultar o ${PAGINA[o.pay.provider]}. Se você já pagou, <b>não pague de novo</b>: esta página se atualiza sozinha.</p>` +
-          `<meta http-equiv="refresh" content="20"><p><a class="button button--ghost" href="/pedido/${esc(o.id)}">Atualizar</a></p></div>`;
+        main = `<div class="pix-box"><h2>Conferindo o pagamento</h2><p>Ainda não conseguimos consultar ${NO[o.pay.provider].slice(1)} ${PAGINA[o.pay.provider]}. Se você já pagou, <b>não pague de novo</b>: esta página se atualiza sozinha.</p>` +
+          `<meta http-equiv="refresh" content="20"><p><a class="button button--ghost" href="${esc(voltouInfinite ? req.originalUrl : '/pedido/' + o.id)}">Atualizar</a></p></div>`;
       } else if (pending && mpWaiting(o.pay) && cardProvider === 'mercadopago') {
         // Card Payment Brick do Mercado Pago: os campos do cartão são iframes do Mercado Pago; a loja recebe só o token.
         const { rows: [b] } = await db.query('SELECT buyer_email FROM sports.order_private_details WHERE order_id = $1', [o.id]);
@@ -1748,7 +1782,7 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
           `<p><a class="link-button" href="/pedido/${esc(o.id)}">Já confirmei: verificar pagamento</a></p>` +
           '<script src="/assets/mercadopago-3ds.js"></script></div>';
       } else if (pending && PAGINA[o.pay.provider] && !o.pay.pix_code) {
-        main = `<div class="pix-box"><h2>${esc(cTxt(c, 'pendente_titulo'))}</h2><p>Seu pagamento com cartão está <b>em análise</b> no ${PAGINA[o.pay.provider]}. Costuma ser rápido, mas pode demorar um pouco mais. ` +
+        main = `<div class="pix-box"><h2>${esc(cTxt(c, 'pendente_titulo'))}</h2><p>Seu pagamento com cartão está <b>em análise</b> ${NO[o.pay.provider]} ${PAGINA[o.pay.provider]}. Costuma ser rápido, mas pode demorar um pouco mais. ` +
           '<b>Não pague de novo:</b> esta página se atualiza sozinha quando sair o resultado.</p>' +
           `<meta http-equiv="refresh" content="30"><p><a class="button button--ghost" href="/pedido/${esc(o.id)}">Atualizar</a></p></div>`;
       } else if (pending && o.pay.pix_code) {
@@ -1953,5 +1987,5 @@ export function createLojaCheckout({ db, gateways, client, shipping = shippingOp
     } catch (error) { next(error); }
   });
 
-  return { router, applyVerifiedCharge, applyPagBankNotice, applyAsaasNotice, recheckPayment, recheckPending, cartCount: (req) => [...parseCart(readCookie(req, CART)).values()].reduce((a, b) => a + b, 0) };
+  return { router, applyVerifiedCharge, applyPagBankNotice, applyInfinitePayNotice, applyAsaasNotice, recheckPayment, recheckPending, cartCount: (req) => [...parseCart(readCookie(req, CART)).values()].reduce((a, b) => a + b, 0) };
 }
