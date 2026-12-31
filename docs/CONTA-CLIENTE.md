@@ -1,6 +1,7 @@
 # Conta do cliente ("Entrar / Minha conta")
 
-Login opcional, sem senha: o cliente digita o e-mail da compra e recebe um código de 6 números. Comprar sem entrar continua igual.
+Login opcional, sem senha: o cliente digita o e-mail e recebe um código de 6 números. Comprar sem entrar continua igual.
+Com a migração 080, vale também para quem ainda não comprou, e a conta ganha favoritos, endereços, cupons, trocas e atendimento.
 
 ## Para ligar
 1. **Supabase**: rodar `db/migrations/074_conta_cliente.sql` depois da 059 (não depende da 072 nem da 073).
@@ -8,6 +9,31 @@ Login opcional, sem senha: o cliente digita o e-mail da compra e recebe um códi
    ou, até lá, a do marketing (`docs/RECUPERACAO-EMAIL.md`).
    `EMAIL_RECUPERACAO_ENVIO` não interfere: ela só libera ofertas.
 3. Em até 1 minuto "Entrar" aparece no cabeçalho e no menu do celular.
+
+## Área do cliente nova (migração 080)
+Sem a 080 a loja funciona: continuam o login de quem já comprou, os pedidos e o endereço único, e os módulos novos ficam escondidos.
+
+### Checklist de publicação
+1. Fazer um backup do banco (ou conferir o ponto de restauração do Supabase).
+2. **Supabase → SQL Editor**: rodar `db/migrations/080_area_cliente.sql`, depois da 078. É aditiva e pode repetir.
+3. Rodar `db/verificar_migracoes.sql` e conferir a linha `080_area_cliente`.
+4. Publicar o código (merge da branch `area-cliente`). A ordem inversa também funciona: os módulos aparecem até 1 minuto depois da migração.
+5. **Painel → Clientes → Área do cliente**: escolher o banner da entrada, conferir textos e módulos, abrir a prévia e publicar.
+6. Conferir na loja: entrar com um e-mail que já comprou; entrar com um e-mail novo; abrir um pedido; salvar um endereço e ver o preenchimento em `/finalizar`; favoritar em dois aparelhos.
+7. Conferir uma compra **sem** entrar e o `/rastrear-pedido`.
+
+### Para desfazer
+Voltar o código e, só se for preciso, rodar `db/reverter/080_area_cliente_down.sql`. **Ela apaga** cadastros sem compra, endereços extras, favoritos e o texto das
+solicitações; pedidos, clientes, cobranças e chamados não mudam. Para esconder um módulo, use o painel. Para desfazer também a 074, reverta antes a 080.
+
+### Como funciona
+- **Cadastro**: e-mail sem compra usa uma cota própria de 100 códigos por dia (metade do total), para não esgotar os de quem já é cliente.
+- **Pedidos anteriores** aparecem só depois do código, porque toda consulta filtra pelo e-mail confirmado.
+- **Pagamento pendente**: "Retomar pagamento" abre a página do mesmo pedido, com a mesma cobrança, também em outro aparelho do dono logado.
+- **Trocas e atendimento** abrem um chamado em Painel → Atendimento ("Ver e responder"). A resposta aparece na conta; nenhum e-mail é enviado.
+- **Ofertas**: aceite separado, em Configurações, desmarcado por padrão. Quem saiu pelo link do e-mail não é religado pela conta.
+- **Várias lojas**: conta, sessão, favoritos, endereços, solicitações e pedidos têm a coluna `loja`. Hoje só existe `sportschuteiras`. O checkout e o painel
+  ainda não separam por marca: isso é necessário antes de ligar uma segunda loja no mesmo banco.
 
 Para esconder: `LOGIN_CLIENTE=desligado` na Vercel e Redeploy. Para desfazer: `db/reverter/074_conta_cliente_down.sql`.
 
@@ -36,11 +62,11 @@ Como se comporta:
 ## Limites
 - 200 códigos a cada 24 horas, contados **à parte** dos 100 da recuperação por e-mail (o Gmail gratuito aceita cerca de 500 por dia,
   somando o que for enviado à mão). Um não consome a cota do outro na loja. Com uma conta só, um bloqueio do Google para os dois.
-- 5 códigos por e-mail por hora, 15 pedidos por IP a cada 15 minutos, 5 tentativas por código, 30 conferências por IP a cada 15 minutos.
+- 5 códigos por e-mail por hora, 15 pedidos por IP a cada 15 minutos e 60 por dia, reenvio a cada 45 segundos, 5 tentativas por código, 30 conferências por IP a cada 15 minutos.
 - Sem nenhuma conta para enviar, "Entrar" some; quem já entrou continua logado (30 dias).
 
 ## Regras
-- O código só é enviado a quem já tem pedido com aquele e-mail. A tela responde igual em todos os casos.
+- A tela responde igual para e-mail com e sem compra. Sem a 080, ou com o módulo de cadastro desligado, só recebe código quem já comprou.
 - Os dados da próxima compra vêm do que o cliente salvou na conta ou, sem isso, do último pedido **pago**.
 - O CPF nunca é salvo na conta: aparece mascarado (com `CPF_ENCRYPTION_KEY`) e é pedido em cada compra.
 - Anonimizar ou apagar um cliente no painel apaga sessões, códigos e dados salvos da conta.

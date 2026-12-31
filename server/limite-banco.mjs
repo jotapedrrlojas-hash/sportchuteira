@@ -24,6 +24,7 @@ export class BancoStore {
   constructor(nome, { log = console.error } = {}) {
     if (!/^[a-z0-9-]{2,40}$/.test(nome)) throw Error('nome de limite inválido');
     this.nome = nome;
+    this.prefix = nome + ':'; // dois limites na mesma rota são contadores diferentes
     this.log = log;
     this.memoria = new MemoryStore();
     this.localKeys = false;

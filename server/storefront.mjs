@@ -38,11 +38,13 @@ const storeJs = readFileSync(new URL('./assets/store.js', import.meta.url), 'utf
 const uiJs = readFileSync(new URL('./assets/ui.js', import.meta.url), 'utf8');
 const mpCardJs = readFileSync(new URL('./assets/mercadopago-card.js', import.meta.url), 'utf8');
 const mp3dsJs = readFileSync(new URL('./assets/mercadopago-3ds.js', import.meta.url), 'utf8');
+const contaCss = readFileSync(new URL('./assets/conta.css', import.meta.url), 'utf8');
+const contaJs = readFileSync(new URL('./assets/conta.js', import.meta.url), 'utf8');
 // Versão de cada arquivo estático: muda quando o arquivo muda, então o cache do navegador nunca serve versão velha.
 const assetVersion = Object.fromEntries([['store.css', css], ['store.js', storeJs], ['ui.js', uiJs],
-  ['mercadopago-card.js', mpCardJs], ['mercadopago-3ds.js', mp3dsJs]]
+  ['mercadopago-card.js', mpCardJs], ['mercadopago-3ds.js', mp3dsJs], ['conta.css', contaCss], ['conta.js', contaJs]]
   .map(([name, body]) => [name, createHash('sha256').update(body).digest('hex').slice(0, 10)]));
-const versioned = (html) => html.replace(/(["'])\/assets\/(store\.css|store\.js|ui\.js|mercadopago-card\.js|mercadopago-3ds\.js)\1/g,
+const versioned = (html) => html.replace(/(["'])\/assets\/(store\.css|store\.js|ui\.js|mercadopago-card\.js|mercadopago-3ds\.js|conta\.css|conta\.js)\1/g,
   (_, q, name) => `${q}/assets/${name}?v=${assetVersion[name]}${q}`);
 
 // Função (não constante): os IDs de pixel podem ser trocados no painel sem reiniciar a loja.
@@ -1023,6 +1025,8 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
   router.get('/assets/oferta.js', (_, r) => asset(r, ofertaJs, 'application/javascript'));
   const stripeFormJs = readFileSync(new URL('./assets/stripe-form.js', import.meta.url), 'utf8');
   router.get('/assets/stripe-form.js', (_, r) => asset(r, stripeFormJs, 'application/javascript'));
+  router.get('/assets/conta.css', (_, r) => asset(r, contaCss, 'text/css'));
+  router.get('/assets/conta.js', (_, r) => asset(r, contaJs, 'application/javascript'));
   router.get('/assets/mercadopago-card.js', (_, r) => asset(r, mpCardJs, 'application/javascript'));
   router.get('/assets/mercadopago-3ds.js', (_, r) => asset(r, mp3dsJs, 'application/javascript'));
   // Logo oficial (arquivos gerados a partir da arte enviada; nomes fixos, cache longo).
@@ -1065,7 +1069,19 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
   router.use(createPublicTracking({ db, render: (res, options, status) => send(res, page(options), status) }));
   // Link "Não quero mais receber" dos e-mails de recuperação (migração 059).
   // Conta do cliente: login opcional por código no e-mail (server/conta-cliente.mjs).
-  if (conta) router.use(conta.rotas({ render: (res, options, status) => send(res, page(options), status), thumb: (row) => imageFor(row, base, { sizes: '120px' }) }));
+  if (conta) router.use(conta.rotas({ render: (res, options, status) => send(res, page(options), status), thumb: (row) => imageFor(row, base, { sizes: '(min-width: 900px) 320px, 80vw' }),
+    cfg: async () => (await homeSettings())?.account_page ?? {},
+    cfgPreview: async (token) => (await vitrine.preview(token))?.account_page ?? null,
+    // Banner da entrada: a foto escolhida no painel ou, sem ela, a da página /sobre (também escolhida no painel).
+    capa: async (c) => {
+      const key = c?.image || (await homeSettings().catch(() => null))?.about_page?.image_desktop;
+      return key && base ? imageFor({ storage_key: key, alt_text: '' }, base, { eager: true, sizes: '(min-width: 900px) 50vw, 100vw' }) : '';
+    },
+    cartoes: async (slugs) => {
+      const items = await repo.cards(slugs), ex = await extras(items);
+      return { slugs: items.map((p) => p.slug), html: items.map((p) => productCard(p, base, { rating: ex.ratings[p.slug], promo: ex.promos[p.slug], tags: ex.tags[p.slug] })).join('') };
+    },
+    retomar: Boolean(checkout) }));
   router.use(createDescadastro({ db, render: (res, options, status) => send(res, page(options), status) }));
 
   router.get('/robots.txt', (_, r) => r.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(robotsTxt({ origin: publicOrigin, index: Boolean(publicOrigin) })));
@@ -1368,6 +1384,8 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
   if (checkout) router.use(checkout({ render: (res, options, status) => send(res, page(options), status), thumb: (row) => imageFor(row, base, { sizes: '120px' }),
     // Cliente logado: dados de entrega já preenchidos. Sem login, a finalização é a mesma de sempre.
     comprador: conta?.comprador ?? null,
+    // Dono logado (e-mail confirmado por código) retoma o pagamento do próprio pedido em outro aparelho, na mesma cobrança.
+    donoDoPedido: conta?.donoDoPedido ?? null,
     // Configuração do checkout (painel → Configurações → Checkout): textos e aparência. Vazio = padrão de hoje.
     cfg: async () => (await homeSettings().catch(() => null))?.checkout ?? {},
     // Prévia do painel: configuração do rascunho por token (2 h), sem publicar.

@@ -9,6 +9,7 @@ import { cardPayments } from './store-config.mjs';
 import { limparOferta } from '../admin-web/oferta-textos.mjs';
 import { limparCheckout } from '../admin-web/checkout-textos.mjs';
 import { limparSobre } from '../admin-web/sobre-textos.mjs';
+import { limparConta } from '../admin-web/conta-textos.mjs';
 import { canalSalvo, CANAL_PADRAO } from '../admin-web/canal-whatsapp.mjs';
 
 const KEY = /^[A-Za-z0-9][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*){0,3}$/;
@@ -89,6 +90,7 @@ export const defaultHome = () => ({
   size_charts: defaultSizeCharts(),
   offer_page: {},
   about_page: {},
+  account_page: {},
   whats_channel: CANAL_PADRAO,
 });
 
@@ -182,6 +184,7 @@ export function normalizeHome(raw) {
     checkout: limparCheckout(raw.checkout),
     // Conteúdo da página /sobre (título, subtítulo, texto, imagens e botões; só o que for válido e diferente do padrão).
     about_page: limparSobre(raw.about_page),
+    account_page: limparConta(raw.account_page),
     // Canal do WhatsApp: só o endereço oficial de canal (vazio = botão não aparece).
     whats_channel: canalSalvo(raw.whats_channel),
     brands: Array.isArray(raw.brands) ? raw.brands.slice(0, 40).map((b) => ({ key: brandKey(str(b?.key, 80)), name: str(b?.name, 60), image_key: imageKey(b?.image_key) }))

@@ -80,6 +80,15 @@ const paths = {
   bolt: '<path d="M13 2.8 5.5 13.2h6l-1 8 7.5-10.4h-6l1-8Z"/>',
   medal: '<circle cx="12" cy="14.5" r="5.5"/><path d="m8.5 10.2-3-6.7h4.2l2.3 5m3.5 1.7 3-6.7h-4.2l-2.3 5"/><path d="m12 12 .9 1.8 2 .3-1.5 1.4.4 2-1.8-1-1.8 1 .4-2-1.5-1.4 2-.3L12 12Z"/>',
   gift: '<rect x="3.5" y="8.5" width="17" height="4" rx="1"/><path d="M5 12.5v8h14v-8M12 8.5v12M12 8.5c-1.5-3.5-5.5-4.5-5.5-1.8C6.5 8.5 9.5 8.5 12 8.5Zm0 0c1.5-3.5 5.5-4.5 5.5-1.8 0 1.8-3 1.8-5.5 1.8Z"/>',
+  home: '<path d="M3.5 11 12 3.8 20.5 11v9a.8.8 0 0 1-.8.8h-5.2v-6h-5v6H4.3a.8.8 0 0 1-.8-.8v-9Z"/>',
+  grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
+  pin: '<path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.6"/>',
+  ticket: '<path d="M3.5 7.5a1 1 0 0 1 1-1h15a1 1 0 0 1 1 1v2.5a2 2 0 0 0 0 4v2.5a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1V14a2 2 0 0 0 0-4V7.5Z"/><path d="M14 7v1.5m0 2.5v2m0 2.5V17"/>',
+  headset: '<path d="M4.5 14v-2a7.5 7.5 0 0 1 15 0v2"/><rect x="3" y="13" width="4" height="6" rx="1.6"/><rect x="17" y="13" width="4" height="6" rx="1.6"/><path d="M19 19c0 1.6-2 2.2-5 2.2"/>',
+  gear: '<circle cx="12" cy="12" r="3.2"/><path d="M12 3v2.6m0 12.8V21M3 12h2.6m12.8 0H21M5.6 5.6l1.900 1.900m9 9 1.900 1.900m0-12.8-1.900 1.900m-9 9-1.900 1.900"/>',
+  logout: '<path d="M14.5 4H6a1.5 1.5 0 0 0-1.5 1.5v13A1.5 1.5 0 0 0 6 20h8.5M10 12h10.5m-3.5-3.5 3.5 3.5-3.5 3.5"/>',
+  edit: '<path d="m4 20 1-4L16.2 4.8a1.6 1.6 0 0 1 2.300 0l.7.7a1.6 1.6 0 0 1 0 2.300L8 19l-4 1Z"/>',
+  mail: '<rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="m4 7 8 6 8-6"/>',
   heart: '<path d="M12 20.2s-7.6-4.6-8.9-9.6C2.3 7.4 4.3 4.6 7.4 4.6c2 0 3.5 1.1 4.6 2.7 1.1-1.6 2.6-2.7 4.6-2.7 3.1 0 5.1 2.8 4.3 6-1.3 5-8.9 9.6-8.9 9.6Z"/>',
 };
 // Logo do WhatsApp com as cores do app, em círculo; o degradê e o formato ficam em .wa-logo (store.css).
@@ -230,7 +239,7 @@ export function aplicarConta(html, estado) {
   if (!estado) return html;
   const [pequeno, rotulo] = estado === 'logado' ? ['Pedidos e dados', 'Minha conta'] : ['Minha conta', 'Entrar'];
   return html
-    .replace(PEDIDOS_TOPO, `<a class="head-link head-conta" href="/minha-conta" aria-label="${estado === 'logado' ? 'Minha conta' : 'Entrar na minha conta'}">${icon('user', 22)}<span><small>${pequeno}</small>${rotulo}</span></a>`)
+    .replace(PEDIDOS_TOPO, `<a class="head-link head-conta" data-conta-estado="${estado}" href="/minha-conta" aria-label="${estado === 'logado' ? 'Minha conta' : 'Entrar na minha conta'}">${icon('user', 22)}<span><small>${pequeno}</small>${rotulo}</span></a>`)
     .replace(MENU_CELULAR, `<a class="mnav-conta" href="/minha-conta">${icon('user', 22)}<span><b>${estado === 'logado' ? 'Minha conta' : 'Entrar / Minha conta'}</b><small>Pedidos, rastreio e dados de entrega</small></span>${icon('chevron', 18)}</a>` + MENU_CELULAR);
 }
 

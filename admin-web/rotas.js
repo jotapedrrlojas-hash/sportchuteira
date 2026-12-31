@@ -17,6 +17,7 @@ const ofertaPagina = tela('oferta-pagina.js', 'ofertaPagina');
 const ofertaCronometro = tela('oferta-cronometro.js', 'ofertaCronometro');
 const checkoutConfig = tela('checkout-config.js', 'checkoutConfig');
 const sobrePagina = tela('sobre-pagina.js', 'sobrePagina');
+const contaPagina = tela('conta-pagina.js', 'contaPagina');
 const avaliacoes = tela('avaliacoes.js', 'avaliacoes');
 const pedidosAvaliacao = tela('avaliacoes-extra.js', 'pedidosAvaliacao');
 const cupons = tela('cupons.js', 'cupons');
@@ -61,7 +62,7 @@ const perfil = (...r) => (c) => r.includes(c.role);
 export const ESQUELETOS = {
   resumo: 'dashboard', relatorios: 'dashboard', trafego: 'dashboard', funil: 'dashboard', financeiro: 'dashboard', socios: 'dashboard',
   banners: 'cartoes', 'clientes-receberam': 'cartoes', avaliacoes: 'cartoes', colecoes: 'cartoes', arquivos: 'cartoes',
-  notificacoes: 'formulario', seguranca: 'formulario', integracoes: 'formulario', conversao: 'formulario', vitrine: 'formulario', home: 'formulario', 'oferta-cronometro': 'formulario',
+  notificacoes: 'formulario', seguranca: 'formulario', integracoes: 'formulario', 'area-cliente': 'formulario', conversao: 'formulario', vitrine: 'formulario', home: 'formulario', 'oferta-cronometro': 'formulario',
   ferramentas: 'formulario', 'gerar-pix': 'formulario', 'importar-pastas': 'formulario', importacao: 'formulario', brindes: 'formulario', promocoes: 'formulario', saude: 'formulario',
 };
 
@@ -113,6 +114,7 @@ export const VIEWS = [
   { id: 'clientes', titulo: 'Clientes', grupo: 'Clientes', icone: 'users', termos: 'clientes endereco telefone email whatsapp historico compras cep', pode: tem('clientes'), render: clientes },
   { id: 'entregas', titulo: 'Entregas', grupo: GRUPO_LEGADO, icone: 'truck', termos: 'rastreio transportadora', pode: tem('entregas'), render: listaGestao('entregas') },
   { id: 'chamados', titulo: 'Atendimento', grupo: 'Clientes', icone: 'chat', termos: 'chamados suporte pos-venda', pode: tem('chamados'), render: listaGestao('chamados') },
+  { id: 'area-cliente', titulo: 'Área do cliente', grupo: 'Clientes', icone: 'settings', termos: 'minha conta login entrar cadastro banner textos modulos favoritos enderecos cupons trocas devolucoes', pode: perfil(...vitrinistas), render: contaPagina },
 
   { id: 'avaliacoes', titulo: 'Avaliações', grupo: 'Avaliações', icone: 'star', termos: 'moderacao aprovar depoimentos csv importar ia resposta destaque', pode: perfil(...vitrinistas, 'atendimento'), render: avaliacoes },
   { id: 'avaliacoes-pedidos', titulo: 'Pedidos de avaliação', grupo: 'Avaliações', icone: 'chat', termos: 'pedir avaliacao entregue link whatsapp cupom', pode: perfil('superadmin', 'store_admin', 'gerente', 'atendimento'), render: pedidosAvaliacao },

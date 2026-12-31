@@ -2,6 +2,7 @@
 // e descreve em português. Sem dependências do navegador: usado pelo painel e pelos testes.
 // Recebe as configurações já completadas (home-estado.js → completar), para que "padrão" e "salvo igual ao padrão" empatem.
 import { limparOferta } from './oferta-textos.mjs';
+import { limparConta } from './conta-textos.mjs';
 import { canalSalvo } from './canal-whatsapp.mjs';
 
 export const PARTES = [
@@ -17,6 +18,7 @@ export const PARTES = [
   ['size_charts', 'Tabelas de medidas'],
   ['offer_page', 'Textos da pré-página /oferta'],
   ['whats_channel', 'Canal do WhatsApp'],
+  ['account_page', 'Área do cliente'],
 ];
 const ROTULO = Object.fromEntries(PARTES);
 const CAMPO_OFERTA = { kicker: 'texto pequeno', title: 'título', text: 'parágrafo', q1: 'pergunta 1', q2: 'pergunta 2', button: 'botão', skip: 'link para pular' };
@@ -26,6 +28,7 @@ export const PUBLICAVEL_SOZINHA = ['offer_page'];
 const normal = (k, v) => {
   if (k === 'offer_page') return limparOferta(v ?? {});
   if (k === 'whats_channel') return canalSalvo(v);
+  if (k === 'account_page') return limparConta(v);
   if (k === 'size_charts') return Array.isArray(v) ? v : TABELA_PADRAO();
   if (k === 'brands' || k === 'featured' || k === 'promo_banners') return Array.isArray(v) ? v : [];
   return v ?? null;
