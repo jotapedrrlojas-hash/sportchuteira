@@ -58,6 +58,7 @@ test('craques: limpa dados do painel e sugere pelo nome', () => {
   const c = limparCraques({ title: '<b>', players: [
     { name: 'Vini Jr.', href: 'https://fora.example', image_desktop: '../segredo', products: [{ id, slug: 'a' }, { id: 'x', slug: 'b' }, { slug: 'a' }, { slug: 'RUIM!' }] }, { name: 'Vini Jr' }, { name: '' }] });
   assert.deepEqual(c.players, [{ slug: 'vini-jr', name: 'Vini Jr.', active: true, cta: '', href: '', image_desktop: '', image_mobile: '', products: [{ id, slug: 'a' }, { slug: 'b' }] }]);
+  assert.equal(limparCraques({ menu: true }).menu, undefined); assert.equal(limparCraques({ menu: false }).menu, false);
   assert.deepEqual(limparCraques().players.map((x) => x.name), ['Neymar', 'Messi', 'Cristiano Ronaldo', 'Mbappé', 'Vini Jr.', 'Lamine Yamal']);
   const base = [{ slug: 'superfly-cr7', nome: 'Superfly CR7', publicado: true }, { slug: 'x', nome: 'Superfly CR7 2', publicado: false }, { slug: 'f50', nome: 'F50', publicado: true }];
   assert.deepEqual(sugerirProdutos({ slug: 'cristiano-ronaldo', name: 'Cristiano Ronaldo', products: [] }, base).map((x) => x.slug), ['superfly-cr7']);
@@ -93,7 +94,7 @@ test('loja de ponta a ponta: seção, posição, página do craque, prévia, pub
   const abrir = async (caminho) => {
     const s = express().use(createStorefront({ db, productMediaBaseUrl: 'https://midia.example.test/produtos/' })).listen(0);
     await once(s, 'listening');
-    try { const r = await fetch(`http://127.0.0.1:${s.address().port}${caminho}`); return { status: r.status, html: await r.text() }; } finally { s.closeAllConnections(); s.close(); }
+    try { const r = await fetch(`http://127.0.0.1:${s.address().port}${caminho}`); return { status: r.status, url: new URL(r.url).pathname + new URL(r.url).search, html: await r.text() }; } finally { s.closeAllConnections(); s.close(); }
   };
   const fileira = (html, id) => [...(html.split(`aria-labelledby="${id}"`)[1] ?? '').split('</section>')[0].matchAll(/<h3>([^<]+)/g)].map((m) => m[1]);
 
@@ -120,6 +121,8 @@ test('loja de ponta a ponta: seção, posição, página do craque, prévia, pub
   const pc = await abrir(`/previa-craque/${r.previa}/messi`);
   assert.equal(pc.status, 200); assert.match(pc.html, /noindex,nofollow/);
   assert.equal((await abrir('/craques/neymar')).status, 404, 'nada na loja antes de publicar');
+  assert.equal((await abrir('/craques')).status, 404, 'sem jogador publicado não há página nem item no menu');
+  assert.doesNotMatch((await abrir('/catalogo')).html, /href="\/craques"/);
 
   r = await home('salvar_rascunho', { revisao: r.revisao, config: { ...defaultHome(), sections: secoes, craques, topbar: { active: false, items: [] } } });
   r = await home('publicar_parte', { revisao: r.revisao, partes: ['craques', 'sections'] });
@@ -137,6 +140,22 @@ test('loja de ponta a ponta: seção, posição, página do craque, prévia, pub
   assert.match(filtrada.html, /<b>1<\/b> chuteira/);
   for (const u of ['/craques/messi', '/craques/mbappe', '/craques/nao-existe']) assert.equal((await abrir(u)).status, 404, u);
   assert.match((await abrir('/catalogo')).html, /<body class="page-catalog cards-premium"/);
+
+  // Página com todos (destino de banner) e item em Coleções: seguem no ar com a seção da home desligada.
+  r = await home('salvar_rascunho', { revisao: r.revisao, config: { ...defaultHome(), craques } });
+  r = await home('publicar', { revisao: r.revisao });
+  assert.doesNotMatch((await abrir('/')).html, /class="craques"/);
+  const todos = await abrir('/craques');
+  assert.equal(todos.status, 200);
+  assert.match(todos.html, /<h1 class="display">COMPRE POR <span>CRAQUE\.<\/span><\/h1>/);
+  assert.deepEqual([...todos.html.matchAll(/class="craque" href="([^"]+)"/g)].map((m) => m[1]), ['/craques/neymar'], 'só jogador ativo com produto');
+  assert.match(todos.html, /href="\/craques"[^>]*>[\s\S]{0,200}?Compre por craque/, 'item no menu Coleções');
+  assert.match((await abrir('/craques/neymar')).html, /<a href="\/craques">Compre por craque<\/a>/);
+  assert.equal((await abrir('/colecao/craques?utm_source=ig')).url, '/craques?utm_source=ig', 'endereço de coleção leva à mesma página, com UTM');
+  r = await home('salvar_rascunho', { revisao: r.revisao, config: { ...defaultHome(), craques: { ...craques, menu: false } } });
+  r = await home('publicar', { revisao: r.revisao });
+  assert.doesNotMatch((await abrir('/catalogo')).html, /href="\/craques"/, 'fora do menu quando desligado no painel');
+  assert.equal((await abrir('/craques')).status, 200, 'o link do banner continua valendo');
 
   // Chave de desligar: cards clássicos e fileiras como antes.
   r = await home('salvar_rascunho', { revisao: r.revisao, config: { ...defaultHome(), vitrines: { inteligente: false, cards: 'classico' } } });

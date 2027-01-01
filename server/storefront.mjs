@@ -23,8 +23,8 @@ import { sobrePage, sobreResumo } from './sobre.mjs';
 import { cartItemCount } from './loja-checkout.mjs';
 import { createPublicTracking } from './rastreio-publico.mjs';
 import { fileirasDaHome } from './vitrines-home.mjs';
-import { craquesSection, craquesVisiveis, produtosDosCraques } from './craques.mjs';
-import { craqueLink } from '../admin-web/craques.mjs';
+import { craquesPagina, craquesSection, craquesVisiveis, produtosDosCraques } from './craques.mjs';
+import { craqueLink, CRAQUES_LINK } from '../admin-web/craques.mjs';
 import { createImageProxy, imagePath } from './imagens.mjs';
 import { vitrineRepository, parseReviewForm, parsePedidoAvaliacao, isLive } from './vitrine-data.mjs';
 import { isComboPage, comboOwnVariant, comboPicker, comboDialog, registerComboRoutes } from './combo-pagina.mjs';
@@ -452,7 +452,7 @@ function catalog(f, data, meta, base, ui = {}, { ratings = {}, promos = {}, tags
       return gap + (n === f.page ? `<span aria-current="page">${n}</span>` : `<a href="${esc(pageHref(f, n))}">${n}</a>`); }).join('');
   };
   const crumbs = '<nav class="crumb" aria-label="Você está em"><a href="/">Início</a><span>/</span>' +
-    (collection ? `<span>${esc(collection.grupo ?? 'Coleções')}</span><span>/</span><span>${esc(collection.name)}</span>`
+    (collection ? `${collection.grupoHref ? `<a href="${esc(collection.grupoHref)}">${esc(collection.grupo)}</a>` : `<span>${esc(collection.grupo ?? 'Coleções')}</span>`}<span>/</span><span>${esc(collection.name)}</span>`
       : f.category ? `<a href="${esc(view.dept?.href ?? '/catalogo')}">${esc(view.deptName || 'Chuteiras')}</a><span>/</span><span>${esc(title)}</span>`
         : `<span>${esc(view.deptName || title)}</span>`) + '</nav>';
   const activeNav = collection ? 'colecao-' + collection.slug : f.category || (f.department ? (view.dept?.categories.length > 1 ? f.department : f.department) : f.sale ? 'ofertas' : '');
@@ -899,7 +899,10 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
   const exp = experienceRepository(db);
   let menuNow = null;
   router.use(async (_req, _res, next) => {
-    try { menuNow = withMenuCovers(await merch.menu(), await homeSettings().catch(() => null)); } catch { /* menu fixo */ }
+    try {
+      const settings = await homeSettings().catch(() => null);
+      menuNow = await withCraques(withMenuCovers(await merch.menu(), settings), settings);
+    } catch { /* menu fixo */ }
     next();
   });
   /** Cards do menu: a capa enviada no painel (Página inicial → Cards de categorias) vale mais que a foto de produto. */
@@ -913,6 +916,18 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
         categories: d.categories.map((c) => ({ ...c, image: covers.get(c.slug) || c.image })) })),
       collections: menu.collections.map((c) => ({ ...c, image: covers.get(c.slug) || '' })),
       brands: (menu.brands ?? []).map((b) => ({ ...b, image: logos.get(brandKey(b.name)) || logos.get(b.slug) || '' })) };
+  };
+  // "Compre por craque" em Coleções: só com algum jogador publicado. Refaz junto com a configuração da home (30 s).
+  let craquesMenu = { de: null, mostra: false };
+  const withCraques = async (menu, settings) => {
+    if (!menu?.ready || !settings) return menu;
+    if (craquesMenu.de !== settings) {
+      const { players, menu: noMenu } = settings.craques;
+      craquesMenu = { de: settings, mostra: noMenu !== false && craquesVisiveis(players, await craquesDoBanco(players)).length > 0 };
+    }
+    if (!craquesMenu.mostra) return menu;
+    // Depois da primeira coleção: ela continua sendo o destino do título "Coleções".
+    return { ...menu, collections: menu.collections.toSpliced(1, 0, { slug: 'craques', name: 'Compre por craque', href: CRAQUES_LINK, image: '' }) };
   };
   const uiNow = () => ({ ...baseUi, menu: menuNow });
   const page = (options) => layout({ cart: baseUi.cart, menu: menuNow, ...options });
@@ -1115,10 +1130,8 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
         for (const c of menu.collections) paths.push(c.href);
       }
       const home = await homeSettings();
-      if (home.sections.some((s) => s.id === 'craques' && s.active)) {
-        const produtos = await craquesDoBanco(home.craques.players);
-        paths.push(...craquesVisiveis(home.craques.players, produtos).filter((p) => produtos.get(p.slug)?.length).map((p) => craqueLink(p.slug)));
-      }
+      const produtosCraques = await craquesDoBanco(home.craques.players), craques = craquesVisiveis(home.craques.players, produtosCraques);
+      if (craques.length) paths.push(CRAQUES_LINK, ...craques.filter((p) => produtosCraques.get(p.slug)?.length).map((p) => craqueLink(p.slug)));
       r.type('application/xml').set('Cache-Control', 'public, max-age=3600').send(sitemapXml(publicOrigin, paths));
     } catch (error) { next(error); }
   });
@@ -1286,6 +1299,8 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
   });
   // Coleções: Premium e Pronta entrega (produtos escolhidos no painel) e as calculadas com dados reais.
   router.get('/colecao/:slug', async (q, r) => {
+    // Endereço alternativo da página dos craques; mantém utm_* e o resto da consulta.
+    if (q.params.slug === 'craques') { const i = q.originalUrl.indexOf('?'); return r.redirect(302, CRAQUES_LINK + (i < 0 ? '' : q.originalUrl.slice(i))); }
     const collection = await merch.collection(q.params.slug);
     if (!collection) return notFound(r);
     const f = { ...parseCatalogQuery(q.query), department: '', basePath: collectionLink(collection.slug) };
@@ -1306,12 +1321,19 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
       basePath: previa ? `${previa}/${jogador.slug}` : craqueLink(jogador.slug) };
     const [data, meta] = await Promise.all([repo.list(f), repo.facets('', '', slugs)]);
     const foto = jogador.image_desktop || jogador.image_mobile;
-    const collection = { slug: 'craque-' + jogador.slug, name: jogador.name, grupo: 'Compre por craque', seoTitle: 'Chuteiras ' + jogador.name,
+    const collection = { slug: 'craque-' + jogador.slug, name: jogador.name, grupo: 'Compre por craque', ...(previa ? {} : { grupoHref: CRAQUES_LINK }), seoTitle: 'Chuteiras ' + jogador.name,
       description: `Chuteiras escolhidas pela SportsChuteiras para quem acompanha ${jogador.name}. Preço, numeração e estoque reais de cada modelo.`,
       capa: foto && base ? `<div class="craque-capa">${imageFor({ storage_key: foto, alt_text: jogador.name }, base, { eager: true, sizes: '(min-width: 900px) 260px, 40vw' })}</div>` : '',
       ...(previa ? { robots: 'noindex,nofollow', aviso: '<p class="preview-flag">Pré-visualização do rascunho · não publicado</p>' } : {}) };
     return send(r, catalog(f, data, meta, base, uiNow(), { ...(await extras(data.products)), topbar: settings.topbar, collection }));
   }
+  // Todos os jogadores: funciona mesmo com a seção desligada na home (destino de banner, menu e anúncio).
+  router.get(CRAQUES_LINK, async (_, r) => {
+    const settings = await homeSettings();
+    const body = craquesPagina(settings.craques, await craquesDoBanco(settings.craques.players), base);
+    if (!body) return notFound(r);
+    return send(r, page({ topbar: settings.topbar, title: 'Compre por craque', description: 'Chuteiras separadas por jogador. Escolha o craque e veja os modelos com preço, numeração e estoque reais.', active: 'colecao-craques', bodyClass: 'page-craques', body }));
+  });
   router.get('/craques/:slug', async (q, r) => paginaDoCraque(q, r, await homeSettings()));
   router.get('/previa-craque/:token/:slug', async (q, r) => {
     const draft = await vitrine.preview(q.params.token);

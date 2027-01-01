@@ -2,13 +2,20 @@
 // página inicial (sc_home). Cada alteração vai para o rascunho; "Publicar" leva à loja. A loja só exibe banners
 // ativos e dentro do período (server/vitrine-data.mjs → isLive).
 import { esc, icon, badge, cabecalho, painelLateral, carregando, confirmar, empty, campo, dataHora } from './ui.js';
+import { craqueLink, CRAQUES_LINK } from './craques.mjs';
 import { carregarHome, barraPublicacao, ligarBarra, novoBanner, novoPromo, LIMITE, paraLocal, deLocal } from './home-estado.js';
 
 const ZONAS = {
   banners: { titulo: 'Carrossel principal', desc: 'Topo da página inicial. Até 4 banners, em sequência.', tam: 'Desktop 1920×900 · Celular 1080×720' },
   promo_banners: { titulo: 'Banners promocionais', desc: 'Cards grandes de coleção no meio da página inicial (seção “Banners promocionais”), ex.: Mais vendidas, Pronta entrega. Até 3. No celular, o cliente arrasta para o lado.', tam: '1200×600' },
 };
-export const DESTINOS = [['/catalogo', 'Todas as chuteiras'], ['/catalogo?categoria=campo', 'Chuteiras campo'], ['/catalogo?categoria=society', 'Chuteiras society'], ['/catalogo?categoria=futsal', 'Chuteiras futsal'], ['/catalogo?categoria=trava-mista', 'Trava mista'], ['/catalogo?promocao=1', 'Produtos em oferta'], ['/catalogo?ordem=recentes', 'Novidades'], ['/guia', 'Guia: qual chuteira escolher'], ['/entrega', 'Entrega e frete'], ['/trocas-e-devolucoes', 'Trocas e devoluções']];
+export const DESTINOS = [['/catalogo', 'Todas as chuteiras'], ['/catalogo?categoria=campo', 'Chuteiras campo'], ['/catalogo?categoria=society', 'Chuteiras society'], ['/catalogo?categoria=futsal', 'Chuteiras futsal'], ['/catalogo?categoria=trava-mista', 'Trava mista'], ['/catalogo?promocao=1', 'Produtos em oferta'], ['/catalogo?ordem=recentes', 'Novidades'], ['/colecao/premium', 'Coleção Premium'], ['/guia', 'Guia: qual chuteira escolher'], ['/entrega', 'Entrega e frete'], ['/trocas-e-devolucoes', 'Trocas e devoluções']];
+
+/** Destinos fixos + "Compre por craque" (todos e cada jogador com produto). cfg: configuração da home. */
+export const destinosCom = (cfg) => {
+  const js = (cfg?.craques?.players ?? []).filter((p) => p.active && p.products.length);
+  return js.length ? [...DESTINOS, [CRAQUES_LINK, 'Compre por craque (todos)'], ...js.map((p) => [craqueLink(p.slug), 'Craque: ' + p.name])] : DESTINOS;
+};
 
 export function situacao(b, agora = Date.now()) {
   if (!b.active) return ['Inativo', 'neutral'];
@@ -89,7 +96,7 @@ function editor({ ctx, h, zona, i }) {
   const b = novo ? (zona === 'banners' ? novoBanner() : novoPromo()) : structuredClone(h.config[zona][i]);
   const hero = zona === 'banners';
   const d = painelLateral({ titulo: novo ? 'Novo banner' : 'Editar banner', subtitulo: esc(ZONAS[zona].titulo), largura: 'xl' });
-  const destinos = `<datalist id="sc-destinos">${DESTINOS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</datalist>`;
+  const destinos = `<datalist id="sc-destinos">${destinosCom(h.config).map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('')}</datalist>`;
   const upload = (campoNome, rotulo, mobile = false) => `<div class="upload"><span class="field-label">${rotulo}</span><div class="dropzone${mobile ? ' is-mobile' : ''}" data-drop="${campoNome}"></div>` +
     `<div class="row"><button type="button" class="btn btn--ghost btn--sm" data-biblioteca="${campoNome}">${icon('image', 15)} Escolher da biblioteca</button><button type="button" class="btn btn--ghost btn--sm" data-limpar="${campoNome}">${icon('close', 15)} Remover</button></div>` +
     `<input type="hidden" name="${campoNome}" value="${esc(b[campoNome] || '')}"></div>`;
@@ -101,7 +108,7 @@ function editor({ ctx, h, zona, i }) {
     campo('Título', `<input name="title" required maxlength="${hero ? 72 : 60}" value="${esc(b.title)}" placeholder="${hero ? 'SEU PRÓXIMO JOGO COMEÇA AQUI.' : 'Até 30% off em society'}">`, hero ? 'Obrigatório (também usado por leitores de tela e buscadores). As duas últimas palavras ganham destaque em azul.' : 'Obrigatório.') +
     (hero ? campo('Subtítulo', `<textarea name="subtitle" maxlength="160" rows="2">${esc(b.subtitle)}</textarea>`) : campo('Texto', `<textarea name="text" maxlength="140" rows="2">${esc(b.text)}</textarea>`)) + '</div>' +
     '<div class="form-section"><h3>Botões e destino</h3>' + (hero
-      ? '<div class="form-grid">' + campo('Botão principal · texto', `<input name="cta1_label" maxlength="32" value="${esc(b.cta1?.label)}">`) + campo('Botão principal · link', `<input name="cta1_href" list="sc-destinos" maxlength="300" value="${esc(b.cta1?.href)}" placeholder="/catalogo">`, 'Página da loja (começa com /). Com textos ocultos, o banner inteiro leva a este link.') +
+      ? '<div class="form-grid">' + campo('Botão principal · texto', `<input name="cta1_label" maxlength="32" value="${esc(b.cta1?.label)}">`) + campo('Botão principal · link', `<input name="cta1_href" list="sc-destinos" maxlength="300" value="${esc(b.cta1?.href)}" placeholder="/catalogo">`, 'Página da loja (começa com /). Com textos ocultos, o banner inteiro leva a este link. Craques: /craques (todos) ou /craques/neymar.') +
         campo('Botão secundário · texto (opcional)', `<input name="cta2_label" maxlength="32" value="${esc(b.cta2?.label)}">`) + campo('Botão secundário · link', `<input name="cta2_href" list="sc-destinos" maxlength="300" value="${esc(b.cta2?.href)}">`) + '</div>'
       : '<div class="form-grid">' + campo('Texto do link', `<input name="label" maxlength="32" value="${esc(b.label)}">`) + campo('Link', `<input name="href" list="sc-destinos" maxlength="300" value="${esc(b.href)}" placeholder="/catalogo?promocao=1">`, 'Página da loja (começa com /).') + '</div>') + '</div>' +
     '<div class="form-section"><h3>Agendamento (opcional)</h3><p>Sem datas, o banner aparece sempre que estiver ativo. Horário de Brasília do seu computador.</p><div class="form-grid">' +
