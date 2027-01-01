@@ -1,0 +1,39 @@
+{
+  "name": "voidnexum-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Estúdio local de criativos em vídeo",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node servidor/iniciar.ts",
+    "build": "vite build",
+    "dev": "vite",
+    "lint": "tsc",
+    "test": "node --test testes/*.test.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^6.0.2",
+    "@remotion/bundler": "4.0.553",
+    "@remotion/google-fonts": "4.0.553",
+    "@remotion/media": "4.0.553",
+    "@remotion/player": "4.0.553",
+    "@remotion/renderer": "4.0.553",
+    "@remotion/transitions": "4.0.553",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.553",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "prettier": "^3.8.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.6"
+  }
+}
