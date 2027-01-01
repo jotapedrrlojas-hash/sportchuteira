@@ -49,6 +49,7 @@ export const HOME_SECTIONS = [
   ['avaliacoes', 'Avaliações de clientes'],
   ['confianca', 'Compra segura e políticas'],
   ['chamada', 'Chamada final para compra'],
+  ['sobre', 'Nossa história (resumo da página Sobre nós)'],
 ];
 
 /**
@@ -58,6 +59,8 @@ export const HOME_SECTIONS = [
 export function addMissingSections(sections) {
   HOME_SECTIONS.forEach(([id], i) => {
     if (sections.some((s) => s.id === id)) return;
+    // A seção institucional fecha a página (antes do Clube e do rodapé), qualquer que seja a ordem já publicada.
+    if (id === 'sobre') { sections.push({ id, active: true }); return; }
     let at = 0;
     for (let j = i - 1; j >= 0; j--) {
       const k = sections.findIndex((s) => s.id === HOME_SECTIONS[j][0]);

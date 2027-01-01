@@ -378,6 +378,14 @@ a.topbar-item:hover span:last-child { text-decoration: underline; text-underline
 .foot-trust b { color: var(--white); }
 .footer-grid { display: grid; grid-template-columns: 1.5fr repeat(3, 1fr) 1.2fr; gap: 32px; padding-block: 48px 32px; }
 .footer-brand p { margin-top: 16px; max-width: 34ch; }
+/* Tela larga: marca e pagamento na 1ª coluna; cada lista de links (4 ou 5, conforme o estoque) ganha a sua. */
+@media (min-width: 1201px) {
+  .footer-grid { grid-template-columns: 1.5fr; grid-auto-columns: 1fr; grid-auto-flow: column; grid-template-rows: auto 1fr; }
+  .footer-brand, .footer-info { grid-column: 1; }
+  .footer-brand { grid-row: 1; }
+  .footer-info { grid-row: 2; }
+  .footer-grid > nav { grid-row: 1 / span 2; }
+}
 .foot nav, .footer-info { display: flex; flex-direction: column; gap: 10px; }
 .foot strong { color: var(--white); font-size: .78rem; text-transform: uppercase; letter-spacing: .14em; margin-bottom: 6px; }
 .foot a { text-decoration: none; color: rgb(255 255 255 / 78%); transition: color .2s; }
@@ -2079,17 +2087,28 @@ body:has(.card-box) .whatsapp { display: none; }
 .about-info-card p { margin: 0; color: var(--ink-soft); font-size: .95rem; line-height: 1.5; }
 .about-info-card a { color: var(--blue); font-weight: 600; }
 
-/* Resumo da /sobre na página inicial (antes do rodapé). */
-.about-strip { background: linear-gradient(120deg, var(--ink), var(--navy)); color: var(--white); }
-.about-strip-inner { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; align-items: center; padding-block: clamp(36px, 6vw, 60px); }
-.about-strip .kicker { color: var(--blue-light); margin: 0 0 10px; }
-.about-strip .kicker::before { background: var(--blue); }
-.about-strip-title { font-family: var(--display); font-weight: 800; text-transform: uppercase; font-size: clamp(1.5rem, 3vw, 2.2rem); line-height: 1; letter-spacing: -.03em; margin: 0 0 10px; }
-.about-strip-copy p { margin: 0; color: rgb(255 255 255 / 82%); max-width: 60ch; line-height: 1.55; }
+/* "Nossa história" na página inicial: foto até a borda da tela + texto em fundo branco, entre as faixas escuras da home. */
+.about-story { background: var(--white); color: var(--ink); overflow: hidden; }
+.about-story-photo { display: block; position: relative; overflow: hidden; aspect-ratio: 4 / 3; background: var(--navy); }
+.about-story-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 62% center; }
+.about-story-copy { width: min(var(--wrap), 100% - 40px); margin-inline: auto; padding-block: 36px 48px; }
+.about-story .display { font-size: clamp(2.3rem, 4.8vw, 4.2rem); text-wrap: balance; overflow-wrap: break-word; margin: 0 0 18px; }
+.about-story .display span { color: var(--blue); }
+.about-story-lede { margin: 0 0 10px; font: 700 clamp(1.1rem, 1.5vw, 1.3rem)/1.3 var(--display); }
+.about-story-text { margin: 0 0 28px; max-width: 52ch; color: var(--ink-soft); font-size: 1.05rem; line-height: 1.6; }
+.page-home .about-story :focus-visible { outline-color: var(--blue); }
+/* Última da página: encosta no Clube SportsChuteiras, sem faixa vazia no meio. */
+main:has(> .about-story:last-child) + .foot { margin-top: 0; }
+@media (min-width: 900px) {
+  .about-story.has-photo { display: grid; grid-template-columns: minmax(0, 56fr) minmax(0, 44fr); min-height: clamp(460px, 42vw, 640px); }
+  .about-story-photo { aspect-ratio: auto; }
+  .about-story-copy { padding-block: 72px; }
+  /* O texto termina alinhado à margem direita do resto da página, também em telas muito largas. */
+  .about-story.has-photo .about-story-copy { align-self: center; width: auto; margin: 0; padding: 72px max(20px, (100vw - var(--wrap)) / 2) 72px clamp(36px, 5vw, 80px); }
+}
 
 @media (max-width: 860px) {
   .about-info-grid { grid-template-columns: 1fr; }
-  .about-strip-inner { grid-template-columns: 1fr; }
 }
 @media (max-width: 699px) {
   .about-hero-photo, .about-hero-photo img { object-position: center top; }

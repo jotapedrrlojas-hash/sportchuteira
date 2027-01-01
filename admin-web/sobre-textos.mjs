@@ -53,6 +53,32 @@ export function textosSobre(salvos) {
   return Object.fromEntries(Object.keys(SOBRE_TEXTOS).map((k) => [k, txtSobre(s, k)]));
 }
 
+/** Limite do resumo na página inicial (o mesmo do parágrafo das seções da home). */
+export const RESUMO_MAX = 280;
+/** Texto curto a partir do institucional: inteiro se couber; senão, até o fim da última frase (ou palavra) que cabe. */
+export function resumirSobre(texto, max = RESUMO_MAX) {
+  const s = str(texto, 2000);
+  if (s.length <= max) return s;
+  const corte = s.slice(0, max);
+  const frase = Math.max(...['. ', '! ', '? '].map((p) => corte.lastIndexOf(p)));
+  return frase > max * 0.4 ? corte.slice(0, frase + 1) : corte.slice(0, max - 1).replace(/\s+\S*$/, '').replace(/[\s,;:—-]+$/, '') + '…';
+}
+
+/**
+ * Conteúdo da seção "Nossa história" da página inicial: o que a página Sobre nós tem publicado, a menos que o painel
+ * (Página inicial → Textos das seções) tenha escrito um texto próprio. `secao` = { kicker, title, text } da seção.
+ * Com parágrafo próprio, o slogan da Sobre sai: vale só o resumo escrito para a home.
+ */
+export function resumoHome(about, secao = {}) {
+  const t = textosSobre(about);
+  return {
+    kicker: secao.kicker || 'Quem somos',
+    title: secao.title || t.title,
+    lede: secao.text ? '' : t.subtitle,
+    text: secao.text || resumirSobre(t.text),
+  };
+}
+
 /** Destino do botão 1 (sempre interno; vazio = catálogo). */
 export const sobreBtn1Href = (cfg) => href(cfg?.btn1_href) || SOBRE_BTN1_HREF_PADRAO;
 /** Destino interno escolhido para o botão 2 ('' = usar o atendimento real resolvido no servidor). */
