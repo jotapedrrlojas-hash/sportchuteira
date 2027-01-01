@@ -1,0 +1,7 @@
+node_modules
+dist
+dados
+.env
+
+# Vídeos brutos: pesados demais para o Git (um passa do limite de 100 MB do GitHub).
+fabrica/video/
