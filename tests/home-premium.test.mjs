@@ -11,6 +11,7 @@ import { HOME_SECTIONS } from '../server/vitrine-data.mjs';
 import { diferencasVitrine } from '../admin-web/vitrine-diff.mjs';
 import { familia, limparVitrines, montarFileira, solado } from '../admin-web/vitrines-inteligentes.mjs';
 import { limparCraques, sugerirProdutos } from '../admin-web/craques.mjs';
+import { craquesPagina } from '../server/craques.mjs';
 import { productCard } from '../server/store-markup.mjs';
 
 // admin-web/*.js são módulos do navegador (o package.json é commonjs): carregado por data: URL, com a interface trocada por um vazio.
@@ -62,6 +63,13 @@ test('craques: limpa dados do painel e sugere pelo nome', () => {
   assert.deepEqual(limparCraques().players.map((x) => x.name), ['Neymar', 'Messi', 'Cristiano Ronaldo', 'Mbappé', 'Vini Jr.', 'Lamine Yamal']);
   const base = [{ slug: 'superfly-cr7', nome: 'Superfly CR7', publicado: true }, { slug: 'x', nome: 'Superfly CR7 2', publicado: false }, { slug: 'f50', nome: 'F50', publicado: true }];
   assert.deepEqual(sugerirProdutos({ slug: 'cristiano-ronaldo', name: 'Cristiano Ronaldo', products: [] }, base).map((x) => x.slug), ['superfly-cr7']);
+});
+
+test('página /craques: nenhuma quantidade comum deixa um card sozinho na última linha', () => {
+  const jogadores = (n) => Array.from({ length: n }, (_, i) => ({ slug: 'j' + i, name: 'J' + i, active: true, href: '/catalogo', products: [] }));
+  const cols = (n) => Number(craquesPagina({ players: jogadores(n) }, new Map(), null).match(/craques-grade--(\d)/)[1]);
+  assert.deepEqual([4, 5, 6, 7, 8, 10, 12].map(cols), [4, 5, 6, 4, 4, 5, 6]);
+  for (let n = 4; n <= 24; n += 1) assert.notEqual(n % cols(n), 1, `${n} jogadores`);
 });
 
 test('card: botão decorativo sem novo link; favoritos, comparação e preço continuam', () => {
