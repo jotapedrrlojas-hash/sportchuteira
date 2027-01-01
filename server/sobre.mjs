@@ -4,24 +4,25 @@
  * Trocas e devoluções e Atendimento — tudo com os dados e links reais da operação (store-config).
  * O conteúdo editável (título, subtítulo, texto, imagens e botões) vem de `about_page` (Painel → Página Sobre nós).
  */
-import { esc, icon } from './store-markup.mjs';
+import { esc, icon, displayTitle } from './store-markup.mjs';
 import { imagePath, IMAGE_WIDTHS } from './imagens.mjs';
 import { site, whatsappLink } from './store-config.mjs';
-import { textosSobre, sobreBtn1Href, sobreBtn2Href } from '../admin-web/sobre-textos.mjs';
+import { textosSobre, resumoHome, sobreBtn1Href, sobreBtn2Href } from '../admin-web/sobre-textos.mjs';
 
 const link = (href, text) => `<a href="${esc(href)}">${esc(text)}</a>`;
 
 /** Foto do hero: desktop sempre; se houver versão de celular, troca abaixo de 700px (art direction, sem cortar o conteúdo). */
 const HERO_WIDTHS = IMAGE_WIDTHS.filter((w) => w >= 480); // larguras reais geradas (até 1000 px) — nada de tamanhos inexistentes
 const HERO_MAX = HERO_WIDTHS[HERO_WIDTHS.length - 1];
-function heroPicture(about, base) {
+function fotoSobre(about, base, { className, sizes = '100vw', attrs }) {
   if (!base || !about.image_desktop) return '';
   const srcset = (key) => HERO_WIDTHS.map((w) => `${imagePath(key, w)} ${w}w`).join(', ');
   const mobile = about.image_mobile || '';
-  return '<picture class="about-hero-photo">' +
+  return `<picture class="${className}">` +
     (mobile ? `<source media="(max-width: 699px)" srcset="${esc(srcset(mobile))}" sizes="100vw">` : '') +
-    `<img src="${esc(imagePath(about.image_desktop, HERO_MAX))}" srcset="${esc(srcset(about.image_desktop))}" sizes="100vw" alt="" fetchpriority="high" decoding="async"></picture>`;
+    `<img src="${esc(imagePath(about.image_desktop, HERO_MAX))}" srcset="${esc(srcset(about.image_desktop))}" sizes="${esc(sizes)}" alt="" ${attrs} decoding="async"></picture>`;
 }
+const heroPicture = (about, base) => fotoSobre(about, base, { className: 'about-hero-photo', attrs: 'fetchpriority="high"' });
 
 /** Destino real do botão "Fale com nossa equipe": o que o painel escolheu (interno) ou o atendimento da loja (WhatsApp/contato). */
 function btn2Target(about) {
@@ -74,13 +75,19 @@ export function sobrePage(about = {}, base = null, { preview = false } = {}) {
     `<section class="wrap block about-info"><div class="about-info-grid">${blocosInferiores()}</div></section>`;
 }
 
-/** Faixa resumida da /sobre para a página inicial (antes do rodapé), com link para a página completa. */
-export function sobreResumo(about = {}) {
-  const t = textosSobre(about);
-  return '<section class="about-strip"><div class="wrap about-strip-inner">' +
-    '<div class="about-strip-copy"><p class="kicker">Sobre a SportsChuteiras</p>' +
-    `<h2 class="about-strip-title">${esc(t.subtitle)}</h2>` +
-    `<p>${esc(t.text)}</p></div>` +
-    `<a class="button button--outline-light button--lg" href="/sobre">Conheça a SportsChuteiras ${icon('arrow')}</a>` +
+/**
+ * Seção "Nossa história" da página inicial: foto, título e resumo sincronizados com a página Sobre nós publicada.
+ * `secao` = textos próprios escritos no painel para a home (vazio = acompanha a Sobre). Foto só carrega perto da tela.
+ */
+export function sobreResumo(about = {}, base = null, secao = {}) {
+  const t = resumoHome(about, secao);
+  const photo = fotoSobre(about, base, { className: 'about-story-photo', sizes: '(min-width: 900px) 56vw, 100vw', attrs: 'loading="lazy"' });
+  return `<section class="about-story${photo ? ' has-photo' : ''}" aria-labelledby="historia-title">${photo}` +
+    '<div class="about-story-copy">' +
+    `<p class="kicker">${esc(t.kicker)}</p>` +
+    `<h2 id="historia-title" class="display">${displayTitle(t.title)}</h2>` +
+    (t.lede ? `<p class="about-story-lede">${esc(t.lede)}</p>` : '') +
+    `<p class="about-story-text">${esc(t.text)}</p>` +
+    `<a class="button button--primary button--lg" href="/sobre">Conheça nossa história ${icon('arrow')}</a>` +
     '</div></section>';
 }

@@ -412,6 +412,12 @@ export const whatsPopup = () => `<dialog class="wpop" data-wpop aria-labelledby=
   </div>
 </dialog>`;
 
+/** Título grande digitado no painel: as duas últimas palavras ganham o destaque de cor, como nos títulos padrão. */
+export function displayTitle(text) {
+  const words = String(text).split(' ');
+  return words.length > 2 ? words.slice(0, -2).map(esc).join(' ') + ' <span>' + words.slice(-2).map(esc).join(' ') + '</span>' : esc(text);
+}
+
 export function siteFooter({ preview = false, cart = true, menu = null } = {}) {
   const m = menu?.departments?.length ? menu : staticMenu();
   const boots = m.departments.find((d) => d.key === 'chuteiras');
@@ -440,6 +446,7 @@ export function siteFooter({ preview = false, cart = true, menu = null } = {}) {
     ${col('Chuteiras', shopCol)}
     ${others.length ? col('Bolas e acessórios', others.map((d) => [d.href, d.name])) : ''}
     ${col('Atendimento', [['/contato', 'Fale conosco'], ['/faq', 'Perguntas frequentes'], ['/rastrear-pedido', 'Rastrear pedido'], ['/clientes', 'Quem comprou, recebeu'], ['/guia#tamanhos', 'Guia de tamanhos'], ...(cart ? [['/carrinho', 'Meu carrinho']] : [])])}
+    ${col('Institucional', [['/sobre', 'Sobre nós'], ['/contato', 'Atendimento'], ['/faq', 'Perguntas frequentes']])}
     ${col('Políticas', [['/trocas-e-devolucoes', 'Trocas e devoluções'], ['/reembolso', 'Reembolso'], ['/entrega', 'Entrega e envio'], ['/privacidade', 'Privacidade'], ['/termos', 'Termos de uso'], ['/cookies', 'Cookies']])}
     <div class="footer-info">
       <strong>Pagamento</strong>

@@ -13,7 +13,7 @@ import {
   categoryGuide, categoryLink, categoryStory, route, categorySample, inlineScriptHashes, trustGrid, benefitsBar, topBar, shortcutGuide,
   withSeo, siteJsonLd, productJsonLd, robotsTxt, sitemapXml, staticSitemapPaths,
   brandKey,
-  aplicarCanal, aplicarConta,
+  aplicarCanal, aplicarConta, displayTitle,
 } from './store-markup.mjs';
 import { shippingCalcBox } from './frete.mjs';
 import { shippingOptions, site, needsConsent, hasAnalytics, analytics, applyPanelPixels, rastrocode, whatsappLink, publicOrigin, cardPayments, payMethodsText } from './store-config.mjs';
@@ -116,12 +116,6 @@ function hero(banners, products, base) {
   return `<section class="hero${wide ? ' hero--wide' : ''}" aria-label="Destaques" data-hero><div class="hero-track" data-hero-track>${slides.join('')}</div>` +
     (slides.length > 1 ? `<div class="hero-dots" role="tablist" aria-label="Escolher banner">${slides.map((_, i) => `<a href="#banner-${i + 1}" role="tab" aria-label="Banner ${i + 1}"${i === 0 ? ' aria-selected="true"' : ''} data-hero-dot="${i}"></a>`).join('')}</div>` : '') +
     '</section>';
-}
-
-/** Título grande digitado no painel: as duas últimas palavras ganham o destaque de cor, como nos títulos padrão. */
-function displayTitle(text) {
-  const words = String(text).split(' ');
-  return words.length > 2 ? words.slice(0, -2).map(esc).join(' ') + ' <span>' + words.slice(-2).map(esc).join(' ') + '</span>' : esc(text);
 }
 
 /**
@@ -338,6 +332,7 @@ function home({ settings, recent, bestSellers, offers, featured, heroPool = [], 
     avaliacoes: () => reviewsSection(reviews, copy('avaliacoes')),
     confianca: () => trustGrid(copy('confianca')),
     chamada: () => finalCall(copy('chamada')),
+    sobre: () => sobreResumo(settings.about_page ?? {}, base, copy('sobre')),
   };
   return layout({ cart: ui.cart, topbar: settings.topbar, menu: ui.menu,
     title: 'Chuteiras de campo, society, futsal e trava mista',
@@ -350,8 +345,7 @@ function home({ settings, recent, bestSellers, offers, featured, heroPool = [], 
       (hero(settings.banners, heroProducts, base) || `<h1 class="visually-hidden">${esc(site.name)}: chuteiras de campo, society, futsal e trava mista</h1>`) + '<!--lembrete-carrinho-->' +
       promoMain(settings.promo, base) +
       (conversion.countdown?.places.includes('home') ? countdownBlock(conversion.countdown) : '') +
-      homeSections(settings.sections.filter((s) => s.active).map((s) => [s.id, blocks[s.id]?.() ?? ''])) +
-      sobreResumo(settings.about_page ?? {}),
+      homeSections(settings.sections.filter((s) => s.active).map((s) => [s.id, blocks[s.id]?.() ?? ''])),
   });
 }
 

@@ -4,6 +4,7 @@ import { esc, icon, brl, cabecalho, carregando, empty, campo } from './ui.js';
 import { escolherProdutos, baseProdutos } from './seletor-produtos.js';
 import { slugify } from './pastas-plano.js';
 import { limparOferta } from './oferta-textos.mjs';
+import { limparSobre, resumoHome } from './sobre-textos.mjs';
 import { canalWhatsapp, canalSalvo } from './canal-whatsapp.mjs';
 import { TABELA_PADRAO } from './vitrine-diff.mjs';
 import { carregarHome, barraPublicacao, ligarBarra, SECOES, CATS, TEXTOS, LIMITE, ICONES_VANTAGEM, vantagensPadrao, topoPadrao } from './home-estado.js';
@@ -24,6 +25,9 @@ export async function homepage(box, ctx) {
   const inicial = JSON.stringify(cfg);
   let marcas = []; // nomes das marcas com produto na base (para enviar o logo de cada uma)
   const info = new Map(); // slug → produto da base (nome, foto, categoria, preço)
+  // "Nossa história": o texto padrão não é fixo, é o que está na página Sobre nós (rascunho, se houver; senão o publicado).
+  const sobre = limparSobre(h.config.about_page);
+  const textosDe = (id) => (id === 'sobre' ? resumoHome(sobre) : TEXTOS[id]);
   const nomeSecao = (id) => SECOES.find((x) => x[0] === id)?.[1] || id;
 
   const resumoUm = (slug) => { const p = info.get(slug); return `<div class="pick"><span class="thumb">${p?.capa ? `<img src="${esc(ctx.imagem(p.capa, 240))}" alt="">` : icon('image', 18)}</span><span class="grow"><b>${esc(p?.nome || slug)}</b><small>${esc(p?.categoria || '')}</small></span></div>`; };
@@ -45,9 +49,11 @@ export async function homepage(box, ctx) {
       '</div></section>' +
       // Textos das seções
       `<section class="card"><div class="card-head"><div><h2>Textos das seções</h2><p>Troque o texto pequeno de cima, o título e o parágrafo de cada seção. Campo vazio usa o texto padrão (mostrado em cinza). Nos títulos grandes, as duas últimas palavras ficam em destaque.</p></div></div><div class="card-body stack">` +
-      cfg.sections.filter((s) => TEXTOS[s.id]).map((s) => {
-        const t = TEXTOS[s.id], i = cfg.sections.indexOf(s), mudou = s.kicker || s.title || s.text || s.checkout;
+      cfg.sections.filter((s) => textosDe(s.id)).map((s) => {
+        const t = textosDe(s.id), i = cfg.sections.indexOf(s), mudou = s.kicker || s.title || s.text || s.checkout;
         return `<details class="fieldset secao-textos"${mudou ? ' open' : ''}><summary><b>${esc(nomeSecao(s.id))}</b>${mudou ? ' <small class="muted">· texto personalizado</small>' : ''}${s.active ? '' : ' <small class="muted">· seção oculta</small>'}</summary><div class="form">` +
+          (s.id === 'sobre' ? `<div class="pick"><span class="thumb">${sobre.image_desktop ? `<img src="${esc(ctx.imagem(sobre.image_desktop, 240))}" alt="">` : icon('image', 18)}</span><span class="grow"><b>Acompanha a página Sobre nós</b><small>Foto, título e texto vêm de lá. Escreva abaixo só se quiser um resumo diferente na página inicial; campo vazio volta a acompanhar a Sobre.</small></span>` +
+            `<a class="btn btn--secondary btn--sm" href="#/sobre-pagina">${icon('edit', 14)} Editar a Sobre nós</a></div>` : '') +
           campo('Texto pequeno (acima do título)', `<input data-txt="${i}:kicker" maxlength="60" value="${esc(s.kicker || '')}" placeholder="${esc(t.kicker)}">`) +
           campo('Título', `<input data-txt="${i}:title" maxlength="80" value="${esc(s.title || '')}" placeholder="${esc(t.title)}">`) +
           campo('Parágrafo (opcional)', `<textarea data-txt="${i}:text" maxlength="280" rows="2" placeholder="${esc(t.text || 'Sem parágrafo por padrão')}">${esc(s.text || '')}</textarea>`) +

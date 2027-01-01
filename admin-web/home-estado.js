@@ -5,7 +5,7 @@ import { esc, icon, carregando, confirmar } from './ui.js';
 import { diferencasVitrine, resumoDiferencas, PUBLICAVEL_SOZINHA } from './vitrine-diff.mjs';
 
 // Mesma ordem de server/vitrine-data.mjs → HOME_SECTIONS. Seções vazias não aparecem na loja.
-export const SECOES = [['oferta-tempo', 'Oferta com cronômetro (banner, texto e contagem)'], ['beneficios', 'Barra de benefícios'], ['categorias', 'Compre por modalidade (categorias)'], ['destaques', 'Chuteiras em destaque (seleção da loja)'], ['premium', 'Chuteiras Premium (coleção)'], ['clientes', 'Quem comprou, recebeu (fotos de clientes)'], ['ofertas', 'Ofertas'], ['promocoes-especiais', 'Promoções especiais (brindes e descontos)'], ['mais-vendidos', 'Mais vendidos'], ['novidades', 'Novidades'], ['bolas-acessorios', 'Bolas e acessórios'], ['promo', 'Banners promocionais'], ['editorial', 'Para cada jogo, uma escolha'], ['avaliacoes', 'Avaliações de clientes'], ['confianca', 'Compra segura e políticas'], ['chamada', 'Chamada final para compra']];
+export const SECOES = [['oferta-tempo', 'Oferta com cronômetro (banner, texto e contagem)'], ['beneficios', 'Barra de benefícios'], ['categorias', 'Compre por modalidade (categorias)'], ['destaques', 'Chuteiras em destaque (seleção da loja)'], ['premium', 'Chuteiras Premium (coleção)'], ['clientes', 'Quem comprou, recebeu (fotos de clientes)'], ['ofertas', 'Ofertas'], ['promocoes-especiais', 'Promoções especiais (brindes e descontos)'], ['mais-vendidos', 'Mais vendidos'], ['novidades', 'Novidades'], ['bolas-acessorios', 'Bolas e acessórios'], ['promo', 'Banners promocionais'], ['editorial', 'Para cada jogo, uma escolha'], ['avaliacoes', 'Avaliações de clientes'], ['confianca', 'Compra segura e políticas'], ['chamada', 'Chamada final para compra'], ['sobre', 'Nossa história (resumo da página Sobre nós)']];
 // As 4 modalidades + atalhos de coleção/departamento (só aparecem na loja quando têm produto publicado).
 export const CATS = [['campo', 'Campo', 'Gramado natural'], ['society', 'Society', 'Grama sintética'], ['futsal', 'Futsal', 'Quadra'], ['trava-mista', 'Trava mista', 'Gramado macio'],
   ['premium', 'Linha Premium', 'Alto desempenho'], ['bolas', 'Bolas', 'Campo, society e futsal'], ['bolsas', 'Bolsas e mochilas', 'Leve tudo pro jogo'], ['garrafas', 'Garrafas', 'Hidratação'], ['acessorios', 'Acessórios', 'Caneleiras, meias e mais']];
@@ -76,6 +76,7 @@ export function completar(c) {
   // Seção nova entra logo depois da que a precede na ordem padrão (não no fim da página).
   SECOES.forEach(([id], i) => {
     if (sec.some((s) => s.id === id)) return;
+    if (id === 'sobre') { sec.push({ id, active: true }); return; } // institucional fecha a página, como na loja
     let at = 0;
     for (let j = i - 1; j >= 0; j--) { const k = sec.findIndex((s) => s.id === SECOES[j][0]); if (k >= 0) { at = k + 1; break; } }
     sec.splice(at, 0, { id, active: true });
