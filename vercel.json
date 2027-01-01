@@ -7,7 +7,7 @@
   "regions": ["pdx1"],
   "functions": {
     "api/index.mjs": {
-      "includeFiles": "{server/assets/**,db/migrations/**,db/reverter/**,admin-web/icone-512.png}",
+      "includeFiles": "{server/assets/**,db/migrations/**,db/reverter/**,admin-web/icone-512.png,admin-web/order-bump-card.css}",
       "maxDuration": 30
     }
   },

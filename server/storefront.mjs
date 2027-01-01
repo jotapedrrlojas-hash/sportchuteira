@@ -13,7 +13,7 @@ import {
   categoryGuide, categoryLink, categoryStory, route, categorySample, inlineScriptHashes, trustGrid, benefitsBar, topBar, shortcutGuide,
   withSeo, siteJsonLd, productJsonLd, robotsTxt, sitemapXml, staticSitemapPaths,
   brandKey,
-  aplicarCanal, aplicarConta,
+  aplicarCanal, aplicarConta, displayTitle,
 } from './store-markup.mjs';
 import { shippingCalcBox } from './frete.mjs';
 import { shippingOptions, site, needsConsent, hasAnalytics, analytics, applyPanelPixels, rastrocode, whatsappLink, publicOrigin, cardPayments, payMethodsText } from './store-config.mjs';
@@ -36,7 +36,8 @@ import { ofertaBody, parseQuiz, quizTarget, quizSizes, QUIZ_CATEGORIES } from '.
 import { checkoutThemeCss } from '../admin-web/checkout-textos.mjs';
 import { merchRepository, DEPARTMENTS, departmentLink, collectionLink, campaignLabel, campaignBadge, fecharFrase } from './catalogo-comercial.mjs';
 
-const css = readFileSync(new URL('./assets/store.css', import.meta.url), 'utf8');
+// O card do order bump tem o CSS em admin-web para a prévia do painel ser idêntica à loja.
+const css = readFileSync(new URL('./assets/store.css', import.meta.url), 'utf8') + '\n' + readFileSync(new URL('../admin-web/order-bump-card.css', import.meta.url), 'utf8');
 const storeJs = readFileSync(new URL('./assets/store.js', import.meta.url), 'utf8');
 const uiJs = readFileSync(new URL('./assets/ui.js', import.meta.url), 'utf8');
 const mpCardJs = readFileSync(new URL('./assets/mercadopago-card.js', import.meta.url), 'utf8');
@@ -118,12 +119,6 @@ function hero(banners, products, base) {
   return `<section class="hero${wide ? ' hero--wide' : ''}" aria-label="Destaques" data-hero><div class="hero-track" data-hero-track>${slides.join('')}</div>` +
     (slides.length > 1 ? `<div class="hero-dots" role="tablist" aria-label="Escolher banner">${slides.map((_, i) => `<a href="#banner-${i + 1}" role="tab" aria-label="Banner ${i + 1}"${i === 0 ? ' aria-selected="true"' : ''} data-hero-dot="${i}"></a>`).join('')}</div>` : '') +
     '</section>';
-}
-
-/** Título grande digitado no painel: as duas últimas palavras ganham o destaque de cor, como nos títulos padrão. */
-function displayTitle(text) {
-  const words = String(text).split(' ');
-  return words.length > 2 ? words.slice(0, -2).map(esc).join(' ') + ' <span>' + words.slice(-2).map(esc).join(' ') + '</span>' : esc(text);
 }
 
 /**
@@ -344,6 +339,7 @@ function home({ settings, recent, bestSellers, offers, featured, heroPool = [], 
     avaliacoes: () => reviewsSection(reviews, copy('avaliacoes')),
     confianca: () => trustGrid(copy('confianca')),
     chamada: () => finalCall(copy('chamada')),
+    sobre: () => sobreResumo(settings.about_page ?? {}, base, copy('sobre')),
   };
   const secoes = settings.sections.filter((s) => s.active).map((s) => [s.id, blocks[s.id]?.() ?? '']).filter(([, html]) => html);
   // "Compre por craque" como primeira seção: fica colada no banner principal, antes da faixa de promoção.
@@ -359,8 +355,7 @@ function home({ settings, recent, bestSellers, offers, featured, heroPool = [], 
       (hero(settings.banners, heroProducts, base) || `<h1 class="visually-hidden">${esc(site.name)}: chuteiras de campo, society, futsal e trava mista</h1>`) + coladaNoBanner + '<!--lembrete-carrinho-->' +
       promoMain(settings.promo, base) +
       (conversion.countdown?.places.includes('home') ? countdownBlock(conversion.countdown) : '') +
-      homeSections(secoes) +
-      sobreResumo(settings.about_page ?? {}),
+      homeSections(secoes),
   });
 }
 

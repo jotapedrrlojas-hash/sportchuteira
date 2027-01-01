@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { limparSobre, textosSobre, sobreBtn1Href, sobreBtn2Href, SOBRE_TEXTO_PADRAO } from '../admin-web/sobre-textos.mjs';
+import { limparSobre, textosSobre, resumirSobre, resumoHome, RESUMO_MAX, sobreBtn1Href, sobreBtn2Href, SOBRE_TEXTO_PADRAO } from '../admin-web/sobre-textos.mjs';
 import { sobrePage, sobreResumo } from '../server/sobre.mjs';
-import { normalizeHome, defaultHome } from '../server/vitrine-data.mjs';
+import { normalizeHome, defaultHome, HOME_SECTIONS } from '../server/vitrine-data.mjs';
+import { readFile } from 'node:fs/promises';
+import { diferencasVitrine } from '../admin-web/vitrine-diff.mjs';
+import { siteFooter } from '../server/store-markup.mjs';
 
 test('limparSobre guarda só o que é válido e diferente do padrão', () => {
   const c = limparSobre({
@@ -60,8 +63,57 @@ test('sobrePage com prévia mostra o aviso de rascunho', () => {
   assert.match(sobrePage({}, null, { preview: true }), /preview-flag/);
 });
 
-test('sobreResumo liga para a página completa', () => {
-  const html = sobreResumo({ subtitle: 'O futebol começa nos seus pés' });
-  assert.match(html, /about-strip/);
-  assert.match(html, /href="\/sobre"/);
+const SOBRE = { title: 'O jogo começa aqui.', subtitle: 'Futebol é a nossa paixão.', text: 'Texto da Sobre.', image_desktop: 'banners/a.webp', image_mobile: 'banners/b.webp' };
+const BASE = new URL('https://fotos.exemplo.test/produtos/');
+
+test('seção da home acompanha a Sobre: foto lazy, título, texto e botão para /sobre', () => {
+  const html = sobreResumo(SOBRE, BASE);
+  assert.match(html, /O jogo <span>começa aqui\.<\/span>/);
+  assert.match(html, /Futebol é a nossa paixão\./);
+  assert.match(html, /Texto da Sobre\./);
+  assert.match(html, /href="\/sobre">Conheça nossa história/);
+  assert.match(html, /<img[^>]+\/img\/1000\/banners\/a\.webp[^>]+loading="lazy"/);
+  assert.match(html, /<source media="\(max-width: 699px\)"[^>]+banners\/b\.webp/);
+  assert.doesNotMatch(html, /fetchpriority/);
+  // O hero da própria /sobre continua com prioridade.
+  assert.match(sobrePage(SOBRE, BASE), /fetchpriority="high"/);
+});
+
+test('sem foto a seção continua válida; textos do painel são escapados', () => {
+  const html = sobreResumo({ title: '<b>x</b>' }, BASE);
+  assert.doesNotMatch(html, /<img|has-photo|<b>/);
+});
+
+test('resumo próprio da home troca só o que foi escrito', () => {
+  assert.deepEqual(resumoHome(SOBRE, { text: 'Resumo da home.' }), { kicker: 'Quem somos', title: SOBRE.title, lede: '', text: 'Resumo da home.' });
+  assert.deepEqual(resumoHome(SOBRE, { title: 'Outro' }), { kicker: 'Quem somos', title: 'Outro', lede: SOBRE.subtitle, text: SOBRE.text });
+});
+
+test('resumirSobre corta textos longos no fim de uma frase', () => {
+  assert.equal(resumirSobre('Curto.'), 'Curto.');
+  assert.equal(resumirSobre('A'.repeat(200) + '. ' + 'B'.repeat(150)), 'A'.repeat(200) + '.');
+  const semPonto = resumirSobre('palavra '.repeat(60));
+  assert.ok(semPonto.length <= RESUMO_MAX && semPonto.endsWith('palavra…'));
+});
+
+test('seção "sobre" entra no fim da ordem já publicada e respeita posição e visibilidade do painel', async () => {
+  assert.equal(HOME_SECTIONS.at(-1)[0], 'sobre');
+  const painel = (await readFile(new URL('../admin-web/home-estado.js', import.meta.url), 'utf8')).match(/^export const SECOES = (.*)$/m)[1];
+  assert.deepEqual([...painel.matchAll(/\['([a-z-]+)', '/g)].map((m) => m[1]), HOME_SECTIONS.map(([id]) => id), 'painel e loja com as mesmas seções');
+  const antiga = HOME_SECTIONS.map(([id]) => id).filter((id) => id !== 'sobre').reverse().map((id) => ({ id, active: true }));
+  assert.deepEqual(normalizeHome({ sections: antiga }).sections.at(-1), { id: 'sobre', active: true });
+  const s = normalizeHome({ sections: [{ id: 'sobre', active: false, text: 'Meu resumo' }, ...antiga] }).sections;
+  assert.deepEqual(s[0], { id: 'sobre', active: false, text: 'Meu resumo' });
+});
+
+test('painel avisa quando o rascunho muda a Sobre', () => {
+  assert.deepEqual(diferencasVitrine({ about_page: {} }, { about_page: SOBRE }).map((x) => x.parte), ['about_page']);
+  assert.deepEqual(diferencasVitrine({}, { about_page: {} }), []);
+});
+
+test('rodapé tem a coluna Institucional e mantém os links de antes', () => {
+  const html = siteFooter({});
+  const col = html.match(/<nav aria-label="Institucional">.*?<\/nav>/s)?.[0] ?? '';
+  for (const href of ['/sobre', '/contato', '/faq']) assert.ok(col.includes(`href="${href}"`), href);
+  for (const href of ['/rastrear-pedido', '/trocas-e-devolucoes', '/reembolso', '/entrega', '/privacidade', '/termos', '/cookies', '/guia#tamanhos', '/clientes']) assert.ok(html.includes(`href="${href}"`), href);
 });

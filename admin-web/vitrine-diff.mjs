@@ -5,6 +5,7 @@ import { limparOferta } from './oferta-textos.mjs';
 import { limparConta } from './conta-textos.mjs';
 import { limparCraques } from './craques.mjs';
 import { limparVitrines, FIXAVEIS } from './vitrines-inteligentes.mjs';
+import { limparSobre } from './sobre-textos.mjs';
 import { canalSalvo } from './canal-whatsapp.mjs';
 
 export const PARTES = [
@@ -22,6 +23,7 @@ export const PARTES = [
   ['size_charts', 'Tabelas de medidas'],
   ['offer_page', 'Textos da pré-página /oferta'],
   ['whats_channel', 'Canal do WhatsApp'],
+  ['about_page', 'Página Sobre nós (e o resumo na página inicial)'],
   ['account_page', 'Área do cliente'],
 ];
 const ROTULO = Object.fromEntries(PARTES);
@@ -32,6 +34,7 @@ export const PUBLICAVEL_SOZINHA = ['offer_page'];
 const normal = (k, v) => {
   if (k === 'offer_page') return limparOferta(v ?? {});
   if (k === 'whats_channel') return canalSalvo(v);
+  if (k === 'about_page') return limparSobre(v);
   if (k === 'account_page') return limparConta(v);
   if (k === 'craques') return limparCraques(v);
   if (k === 'vitrines') return limparVitrines(v);

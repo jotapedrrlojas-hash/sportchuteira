@@ -82,7 +82,7 @@ export async function sobrePagina(box, ctx) {
   ctx.sujo = sujo;
 
   box.innerHTML = cabecalho('Página Sobre nós',
-    'Edite o topo (hero) e o conteúdo da página /sobre: título, subtítulo, texto institucional, as fotos de computador e celular e os dois botões. A seção inferior (entrega, trocas e atendimento) usa sozinha os dados reais da loja. O visual de hoje continua até você publicar.',
+    'Edite o topo (hero) e o conteúdo da página /sobre: título, subtítulo, texto institucional, as fotos de computador e celular e os dois botões. A seção inferior (entrega, trocas e atendimento) usa sozinha os dados reais da loja. A seção “Nossa história” da página inicial acompanha a foto, o título e o texto daqui. O visual de hoje continua até você publicar.',
     `<button type="button" class="btn btn--secondary" data-copiar>${icon('copy', 16)} Copiar link</button>` +
     `<a class="btn btn--ghost" href="${esc(linkLoja)}" target="_blank" rel="noopener">${icon('external', 16)} Ver página</a>` +
     `<button type="button" class="btn btn--primary" data-publicar>${icon('check', 16)} Publicar página Sobre</button>`) +
@@ -160,7 +160,7 @@ export async function sobrePagina(box, ctx) {
   };
   const publicar = box.querySelector('[data-publicar]');
   publicar.onclick = () => carregando(publicar, async () => {
-    if (!(await confirmar({ titulo: 'Publicar a página Sobre?', texto: 'O conteúdo da /sobre vai para a loja em até 1 minuto. O resto do rascunho (página inicial, banners) continua esperando.', ok: 'Publicar página Sobre' }))) return;
+    if (!(await confirmar({ titulo: 'Publicar a página Sobre?', texto: 'O conteúdo da /sobre (e a seção “Nossa história” da página inicial) vai para a loja em até 1 minuto. O resto do rascunho (página inicial, banners) continua esperando.', ok: 'Publicar página Sobre' }))) return;
     try {
       if (sujo()) await salvarRascunho();
       await h.publicarParte('about_page');
