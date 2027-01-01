@@ -2147,6 +2147,7 @@ body:has(.card-box) .whatsapp { display: none; }
 @media (max-width: 899px) {
   .cards-premium .products, .cards-premium .grid { gap: 10px; }
   .cards-premium .products--rail { gap: 12px; }
+  .cards-premium .products--rail > .card { display: flex !important; }  /* botões alinhados no rodapé dos cards */
   .cards-premium .card { border-radius: 14px; }
   .cards-premium .card-body { gap: 5px; padding: 12px; }
   .cards-premium .card:has(.card-compare:not([hidden])) .card-body { padding-bottom: 12px; }
@@ -2168,7 +2169,7 @@ body:has(.card-box) .whatsapp { display: none; }
 .craque-media { position: absolute; inset: 0; z-index: -1; }
 .craque-media img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; transition: transform .5s var(--ease); }
 /* Sem foto do jogador: a chuteira num disco claro sobre o azul. */
-.craque:not(.has-photo) .craque-media { inset: 8% 10% auto; aspect-ratio: 1; border-radius: 50%; background: #F4F6F9; overflow: hidden; }
+.craque:not(.has-photo) .craque-media { inset: 6% 18% auto; aspect-ratio: 1; border-radius: 50%; background: #F4F6F9; overflow: hidden; }
 .craque:not(.has-photo) .craque-media img { object-fit: contain; object-position: center; padding: 8%; mix-blend-mode: multiply; }
 .craque.has-photo::after { content: ""; position: absolute; inset: 35% 0 0; z-index: -1; background: linear-gradient(180deg, transparent, rgb(5 7 13 / 92%) 72%); }
 .craque:hover .craque-media img { transform: scale(1.04); }
