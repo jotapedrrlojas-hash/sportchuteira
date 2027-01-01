@@ -80,6 +80,7 @@ export const MIGRACOES = [
   ['078_cartao_pagbank', 'Cartão pelo PagBank identificado no painel', "coalesce(pg_get_functiondef(to_regprocedure('sports.payment_method(sports.payments)')) like '%pagbank%', false)"],
   ['079_cartao_infinitepay', 'Cartão pela InfinitePay (link e códigos da venda)', "exists (select 1 from information_schema.columns where table_schema = 'sports' and table_name = 'payments' and column_name = 'checkout_ref')"],
   ['080_area_cliente', 'Área do cliente: cadastro, endereços, favoritos e solicitações', "to_regclass('sports.conta_solicitacoes') is not null and exists (select 1 from information_schema.columns where table_schema = 'sports' and table_name = 'orders' and column_name = 'loja') and to_regprocedure('public.sc_conta_clientes(text,jsonb)') is not null"],
+  ['082_order_bump', 'Oferta adicional no carrinho (Order Bump)', "to_regprocedure('sports.apply_order_bump(uuid,bigint,text,integer,integer)') is not null and to_regprocedure('public.sc_order_bump(text,jsonb)') is not null"],
 ];
 
 const NOME = /^\d{3}_[a-z0-9_]+$/;

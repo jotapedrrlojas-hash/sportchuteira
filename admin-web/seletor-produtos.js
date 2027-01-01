@@ -122,8 +122,8 @@ export function resumoProdutos(ctx, produtos, { remover = true } = {}) {
  * Campo de formulário "produtos escolhidos": botão que abre o seletor + lista com foto. Substitui a digitação
  * de identificadores. Retorna { slugs() } para ler a escolha no envio do formulário.
  */
-export function ligarCampoProdutos(ctx, el, { publicados = false, max = 200, titulo = 'Escolher produtos', aoMudar = () => {} } = {}) {
-  let escolhidos = [];
+export function ligarCampoProdutos(ctx, el, { publicados = false, max = 200, titulo = 'Escolher produtos', iniciais = [], aoMudar = () => {} } = {}) {
+  let escolhidos = [...iniciais];
   const desenhar = () => {
     el.innerHTML = `<div class="row"><button type="button" class="btn btn--secondary btn--sm" data-sp-abrir>${icon('plus', 16)} ${escolhidos.length ? 'Alterar produtos' : 'Escolher produtos'}</button>` +
       `<span class="muted">${escolhidos.length} escolhido(s)</span></div>` + (escolhidos.length ? resumoProdutos(ctx, escolhidos) : '');

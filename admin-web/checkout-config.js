@@ -4,6 +4,7 @@ import { esc, icon, badge, cabecalho, carregando, campo, confirmar, dataHora } f
 import { CAMPOS_TEXTO, ESTILOS_BOTAO, OPCIONAIS, RESUMO_POSICOES, LAYOUTS, limparCheckout, corValida } from './checkout-textos.mjs';
 import { carregarHome } from './home-estado.js';
 import { biblioteca } from './banners.js';
+import { orderBumpSecao } from './order-bump.js';
 
 // Textos por seção (a chave é a mesma do servidor; o padrão aparece como placeholder em cinza).
 const TEXTOS_SECAO = {
@@ -120,7 +121,8 @@ export async function checkoutConfig(box, ctx) {
           '<small class="field-help">A prévia usa os mesmos componentes da loja, com dados de exemplo. Pagamento aprovado aparece só como exemplo.</small>' +
         '</div></div>' +
       '</div>' +
-    '</div>';
+    '</div><div data-order-bump-secao></div>';
+  orderBumpSecao(box.querySelector('[data-order-bump-secao]'), ctx).catch((e) => ctx.falha(e));
 
   const situacao = box.querySelector('[data-situacao]');
   const previaAviso = box.querySelector('[data-previa-aviso]');

@@ -1,0 +1,61 @@
+/* Card "Complete seu pedido" (order bump). O mesmo arquivo serve a loja (junto do store.css) e a prévia do painel. */
+.order-bump-area { container-type: inline-size; }
+.order-bump-area:empty { display: none; }
+.order-bump { --ob-tinta: #05070D; --ob-suave: #4B5259; --ob-azul: #086BFF; --ob-verde: #22C55E; --ob-verde-2: #16A34A; --ob-verde-texto: #15803D;
+  position: relative; display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 20px; align-items: center; padding: 20px; border: 1px solid #BFDBFE; border-radius: 20px;
+  background: linear-gradient(120deg, #EAF2FF 0%, #F4FAFF 48%, #E9FBF0 100%); color: var(--ob-tinta); text-align: left;
+  font-family: "Inter", "Manrope", "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 16px; line-height: 1.45; }
+.order-bump *, .order-bump *::before { box-sizing: border-box; }
+.order-bump [hidden] { display: none !important; }
+.order-bump form { margin: 0; }
+.order-bump svg { flex: none; }
+.order-bump .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.order-bump__selo { position: absolute; top: 0; left: 0; z-index: 1; padding: 5px 14px 5px 16px; border-radius: 19px 0 14px 0; background: var(--ob-verde); color: var(--ob-tinta); font-size: .7rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.order-bump__fechar { position: absolute; top: 4px; right: 4px; z-index: 1; }
+.order-bump__fechar button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ob-suave); cursor: pointer; }
+.order-bump__fechar button:hover { background: rgb(5 7 13 / 6%); color: var(--ob-tinta); }
+.order-bump__foto { display: grid; place-items: center; aspect-ratio: 1; border-radius: 14px; background: #fff; overflow: hidden; }
+.order-bump__foto img { display: block; width: 100%; height: 100%; object-fit: contain; padding: 6%; }
+.order-bump__corpo { display: grid; gap: 6px; min-width: 0; }
+.order-bump h2 { margin: 0; padding-right: 36px; color: var(--ob-azul); font: 800 .84rem/1.3 inherit; font-family: inherit; font-size: .84rem; font-weight: 800; letter-spacing: 0; text-transform: none; }
+.order-bump p { margin: 0; }
+.order-bump__nome { color: var(--ob-tinta); font-size: 1.1rem; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
+.order-bump__nome small { color: var(--ob-suave); font-size: .8rem; font-weight: 600; }
+.order-bump__texto, .order-bump__variacao { color: var(--ob-suave); font-size: .86rem; }
+.order-bump__nota { display: flex; align-items: center; gap: 4px; font-size: .82rem; font-weight: 700; }
+.order-bump__nota svg { fill: #F59E0B; stroke: #F59E0B; }
+.order-bump__nota span { color: var(--ob-suave); font-weight: 500; }
+.order-bump__preco { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.order-bump__preco s { color: var(--ob-suave); font-size: .86rem; }
+.order-bump__por small { color: var(--ob-suave); font-size: .82rem; }
+.order-bump__por b { font-size: 1.4rem; font-weight: 800; white-space: nowrap; }
+.order-bump__economia { display: inline-flex; align-items: center; align-self: center; gap: 4px; padding: 3px 10px; border-radius: 999px; background: #DCFCE7; color: var(--ob-verde-texto); font-size: .78rem; font-weight: 700; white-space: nowrap; }
+.order-bump__form { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+.order-bump .order-bump__form { margin: 0; }
+.order-bump__campo { flex: 1 1 150px; min-width: 0; margin: 0; }
+.order-bump__campo select { width: 100%; min-height: 46px; padding: 0 36px 0 12px; border: 1.5px solid #CDD0C8; border-radius: 12px; appearance: none;
+  background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 18px center / 6px 6px no-repeat, linear-gradient(135deg, currentColor 50%, transparent 50%) right 12px center / 6px 6px no-repeat, #fff; color: var(--ob-tinta); font: inherit; font-size: .94rem; }
+.order-bump__botao { display: inline-flex; flex: 1 1 150px; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 20px; border: 1.5px solid var(--ob-verde); border-radius: 999px; background: var(--ob-verde); color: var(--ob-tinta); font: inherit; font-size: .94rem; font-weight: 800; cursor: pointer; transition: background-color .2s; }
+.order-bump__botao:hover { background: var(--ob-verde-2); border-color: var(--ob-verde-2); }
+.order-bump__botao--neutro, .order-bump__botao--neutro:hover { background: #fff; border-color: #CDD0C8; }
+.order-bump button:focus-visible, .order-bump select:focus-visible { outline: 3px solid var(--ob-azul); outline-offset: 2px; }
+.order-bump[aria-busy="true"] { opacity: .6; pointer-events: none; }
+.order-bump__acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-top: 4px; }
+.order-bump__ok { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 18px; border-radius: 999px; background: #DCFCE7; color: var(--ob-verde-texto); font-size: .94rem; font-weight: 800; }
+.order-bump__link { min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--ob-suave); font: inherit; font-size: .88rem; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.order-bump__qtd { display: inline-flex; align-items: center; border: 1.5px solid #CDD0C8; border-radius: 999px; background: #fff; }
+.order-bump__qtd button { width: 44px; height: 42px; border: 0; background: none; color: inherit; font: inherit; font-size: 1.1rem; font-weight: 800; cursor: pointer; }
+.order-bump__qtd button:disabled { opacity: .35; cursor: default; }
+.order-bump__qtd b { min-width: 20px; text-align: center; }
+.order-bump--adicionado { border-color: #86EFAC; background: #F1FBF4; }
+.order-bump--adicionado h2 { padding-right: 0; color: var(--ob-verde-texto); }
+.order-bump--perdido { border-color: #E7C25A; background: #FFF8E1; }
+.order-bump--perdido h2 { padding-right: 0; color: #8A5A00; }
+@container (max-width: 520px) {
+  .order-bump { grid-template-columns: 112px minmax(0, 1fr); gap: 4px 14px; padding: 16px 14px 14px; }
+  .order-bump:not(.order-bump--adicionado, .order-bump--perdido) { padding-top: 34px; }
+  .order-bump__foto { align-self: start; }
+  .order-bump__nome { font-size: 1rem; }
+  .order-bump__por b { font-size: 1.25rem; }
+  .order-bump--perdido { grid-template-columns: 72px minmax(0, 1fr); }
+}
