@@ -36,13 +36,16 @@ const cartao = (p, produtos, base, link) => {
 };
 const tituloDe = (cfg) => { const t = textoCraques(cfg, 'title').split(' '); return `${esc(t.slice(0, -1).join(' '))} <span>${esc(t.at(-1))}</span>`; };
 
+/** Colunas no computador (6, 5 ou 4): a que deixa a última linha mais cheia, sem card sozinho. */
+const colunas = (n) => [6, 5, 4].reduce((a, c) => ((n % c || c) / c > (n % a || a) / a ? c : a));
+
 /** Página /craques: todos os jogadores em grade (link do banner e do menu). Sem card, devolve '' (página não existe). */
 export function craquesPagina(cfg, produtos, base) {
   const lista = craquesVisiveis(cfg?.players ?? [], produtos);
   if (!lista.length) return '';
   return '<section class="craques craques--pagina"><div class="wrap"><nav class="crumb" aria-label="Você está em"><a href="/">Início</a><span>/</span><span>Compre por craque</span></nav>' +
     `<p class="kicker">${esc(textoCraques(cfg, 'kicker'))}</p><h1 class="display">${tituloDe(cfg)}</h1><p class="sec-lede">${esc(textoCraques(cfg, 'subtitle'))}</p>` +
-    `<div class="craques-grade">${lista.map((p) => cartao(p, produtos, base, craqueLink)).join('')}</div></div></section>`;
+    `<div class="craques-grade craques-grade--${colunas(lista.length)}">${lista.map((p) => cartao(p, produtos, base, craqueLink)).join('')}</div></div></section>`;
 }
 
 /** Seção editorial da home. link: endereço da página do craque (na prévia do painel, o da prévia). Sem card, não aparece. */
