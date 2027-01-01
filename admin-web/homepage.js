@@ -6,6 +6,7 @@ import { slugify } from './pastas-plano.js';
 import { limparOferta } from './oferta-textos.mjs';
 import { canalWhatsapp, canalSalvo } from './canal-whatsapp.mjs';
 import { TABELA_PADRAO } from './vitrine-diff.mjs';
+import { FIXAVEIS, MAX_FIXOS, familia } from './vitrines-inteligentes.mjs';
 import { carregarHome, barraPublicacao, ligarBarra, SECOES, CATS, TEXTOS, LIMITE, ICONES_VANTAGEM, vantagensPadrao, topoPadrao } from './home-estado.js';
 
 /** Tabela inicial (Adidas), a mesma da loja enquanto nada for salvo: [BR, EUR, US, CM]. */
@@ -26,6 +27,27 @@ export async function homepage(box, ctx) {
   const info = new Map(); // slug → produto da base (nome, foto, categoria, preço)
   const nomeSecao = (id) => SECOES.find((x) => x[0] === id)?.[1] || id;
 
+  // Destaques escolhidos à mão que são só cores do mesmo modelo: avisa, mas respeita a escolha.
+  const coresRepetidas = () => {
+    const vistos = new Map();
+    for (const s of cfg.featured) { const p = info.get(s); if (p) { const f = familia({ product_name: p.nome, brand_name: p.marca, category_slug: p.categoria_slug }); vistos.set(f, [...(vistos.get(f) || []), p.nome]); } }
+    return [...vistos.values()].filter((l) => l.length > 1);
+  };
+  const cartaoVitrines = () => {
+    const v = cfg.vitrines;
+    return `<section class="card"><div class="card-head"><div><h2>Vitrines inteligentes</h2><p>Nas fileiras de chuteiras, cores do mesmo modelo, versão e solado viram um card só, e a loja alterna modelos e marcas. Nada muda no catálogo.</p></div></div><div class="card-body stack">` +
+      `<label class="switch"><input type="checkbox" data-vit="inteligente"${v.inteligente ? ' checked' : ''}> Variar modelos e marcas nas fileiras</label>` +
+      campo('Visual dos cards', `<select class="select" data-vit="cards"><option value="premium"${v.cards === 'premium' ? ' selected' : ''}>Novo (foto maior e botão Comprar)</option><option value="classico"${v.cards === 'classico' ? ' selected' : ''}>Clássico (como era)</option></select>`, 'Vale para a página inicial, o catálogo, a página do produto e os favoritos.') +
+      `<p class="field-help">Produtos fixados entram primeiro na fileira, na ordem escolhida (até ${MAX_FIXOS}). Sem estoque, o produto sai da fileira até ser reposto.${v.inteligente ? '' : ' <b>Só valem com a variedade ligada.</b>'}</p>` +
+      FIXAVEIS.map(([id, nome, ajuda]) => { const l = v.fixos[id] || [];
+        return `<div class="fieldset"><div class="row"><b class="grow">${esc(nome)}</b><span class="muted">${l.length} de ${MAX_FIXOS}</span><button type="button" class="btn btn--secondary btn--sm" data-fixar="${id}">${icon('plus', 14)} Fixar produtos</button></div>` +
+          (ajuda ? `<small class="field-help">${esc(ajuda)}</small>` : '') +
+          (l.length ? `<div class="pick-list">${l.map((slug, i) => { const p = info.get(slug); return `<div class="pick"><span class="muted strong">${i + 1}</span><span class="thumb">${p?.capa ? `<img src="${esc(ctx.imagem(p.capa, 240))}" alt="">` : icon('image', 18)}</span><span class="grow"><b>${esc(p?.nome || slug)}</b></span>` +
+            `<button type="button" class="btn btn--ghost btn--icon btn--sm" data-fixo-subir="${id}:${i}"${i === 0 ? ' disabled' : ''} aria-label="Subir ${esc(p?.nome || slug)}">${icon('up', 16)}</button>` +
+            `<button type="button" class="btn btn--ghost btn--icon btn--sm" data-fixo-tirar="${id}:${i}" aria-label="Desafixar ${esc(p?.nome || slug)}">${icon('close', 16)}</button></div>`; }).join('')}</div>` : '') + '</div>'; }).join('') +
+      '</div></section>';
+  };
+
   const resumoUm = (slug) => { const p = info.get(slug); return `<div class="pick"><span class="thumb">${p?.capa ? `<img src="${esc(ctx.imagem(p.capa, 240))}" alt="">` : icon('image', 18)}</span><span class="grow"><b>${esc(p?.nome || slug)}</b><small>${esc(p?.categoria || '')}</small></span></div>`; };
   const desenhar = () => {
     box.innerHTML = cabecalho('Página inicial', 'Organize as seções da página inicial, escolha os produtos em destaque e ajuste a barra do topo. Salve, confira na prévia e publique.',
@@ -42,7 +64,9 @@ export async function homepage(box, ctx) {
       (cfg.featured.length ? `<div class="pick-list">${cfg.featured.map((slug, i) => { const p = info.get(slug); return `<div class="pick"><span class="muted strong">${i + 1}</span><span class="thumb">${p?.capa ? `<img src="${esc(ctx.imagem(p.capa, 240))}" alt="">` : icon('image', 18)}</span><span class="grow"><b>${esc(p?.nome || slug)}</b><small>${esc(p ? [p.categoria, p.preco ? brl(p.preco) : ''].filter(Boolean).join(' · ') : 'Produto não encontrado na base (removido ou renomeado)')}</small></span>` +
         `<button type="button" class="btn btn--ghost btn--icon btn--sm" data-fmover="${i}:-1"${i === 0 ? ' disabled' : ''} aria-label="Subir">${icon('up', 16)}</button><button type="button" class="btn btn--ghost btn--icon btn--sm" data-fmover="${i}:1"${i === cfg.featured.length - 1 ? ' disabled' : ''} aria-label="Descer">${icon('down', 16)}</button>` +
         `<button type="button" class="btn btn--ghost btn--icon btn--sm" data-ftirar="${i}" aria-label="Remover ${esc(p?.nome || slug)}">${icon('close', 16)}</button></div>`; }).join('')}</div>` : empty({ icone: 'box', titulo: 'Nenhum produto escolhido', texto: 'Toque em “Escolher produtos da loja” e marque os produtos pela foto.' })) +
+      coresRepetidas().map((l) => `<div class="notice notice--warning">${icon('alert', 18)}<div>São cores do mesmo modelo: ${esc(l.join(', '))}. Para mais variedade, deixe só uma.</div></div>`).join('') +
       '</div></section>' +
+      cartaoVitrines() +
       // Textos das seções
       `<section class="card"><div class="card-head"><div><h2>Textos das seções</h2><p>Troque o texto pequeno de cima, o título e o parágrafo de cada seção. Campo vazio usa o texto padrão (mostrado em cinza). Nos títulos grandes, as duas últimas palavras ficam em destaque.</p></div></div><div class="card-body stack">` +
       cfg.sections.filter((s) => TEXTOS[s.id]).map((s) => {
@@ -54,6 +78,9 @@ export async function homepage(box, ctx) {
           (s.id === 'clientes' ? campo('Frase no carrinho e na finalização', `<input data-txt="${i}:checkout" maxlength="120" value="${esc(s.checkout || '')}" placeholder="Automático: Mais de X pedidos entregues em todo o Brasil">`, 'Os mesmos textos acima valem para a página “Quem comprou, recebeu” (/clientes). Vazio = texto automático com o número real de pedidos entregues.') : '') +
           (mudou ? `<button type="button" class="btn btn--ghost btn--sm" data-txt-limpar="${i}">${icon('close', 14)} Voltar ao texto padrão</button>` : '') + '</div></details>';
       }).join('') + '</div></section>' +
+      // "Compre por craque": a ordem e o liga/desliga ficam na lista de seções acima; o conteúdo, em tela própria.
+      `<section class="card"><div class="card-head"><div><h2>Compre por craque</h2><p>Jogadores, fotos, textos e produtos ficam em uma tela própria, com prévia e publicação separada. Para mostrar, ocultar ou mudar de lugar, use “Seções e ordem” acima.</p></div>` +
+      `<a class="btn btn--secondary btn--sm" href="#/craques">${icon('star', 16)} Editar craques</a></div></section>` +
       // A /oferta tem aba própria (Marketing → Pré-página da oferta).
       `<section class="card"><div class="card-head"><div><h2>Pré-página de oferta (/oferta)</h2><p>Os textos do quiz dos anúncios agora ficam em uma aba própria, com prévia e publicação separada.</p></div>` +
       `<a class="btn btn--secondary btn--sm" href="#/oferta">${icon('megaphone', 16)} Abrir a pré-página</a></div></section>` +
@@ -132,6 +159,17 @@ export async function homepage(box, ctx) {
       li.ondragleave = () => li.classList.remove('is-over');
       li.ondrop = (e) => { e.preventDefault(); const alvo = Number(li.dataset.i); if (origem == null || origem === alvo) return; const [it] = cfg.sections.splice(origem, 1); cfg.sections.splice(alvo, 0, it); desenhar(); };
     }
+    for (const el of box.querySelectorAll('[data-vit]')) el.onchange = () => { cfg.vitrines[el.dataset.vit] = el.type === 'checkbox' ? el.checked : el.value; desenhar(); };
+    for (const b of box.querySelectorAll('[data-fixar]')) b.onclick = async () => {
+      const id = b.dataset.fixar, nome = FIXAVEIS.find(([x]) => x === id)[1];
+      const r = await escolherProdutos(ctx, { titulo: 'Fixar em ' + nome, subtitulo: `Marque até ${MAX_FIXOS} produtos publicados. A ordem de marcação é a ordem na loja.`, selecionados: cfg.vitrines.fixos[id] || [], max: MAX_FIXOS, publicados: true });
+      if (!r) return;
+      for (const p of r) info.set(p.slug, { ...info.get(p.slug), ...p });
+      if (r.length) cfg.vitrines.fixos[id] = r.map((p) => p.slug); else delete cfg.vitrines.fixos[id];
+      desenhar();
+    };
+    for (const b of box.querySelectorAll('[data-fixo-tirar]')) b.onclick = () => { const [id, i] = b.dataset.fixoTirar.split(':'); cfg.vitrines.fixos[id].splice(Number(i), 1); if (!cfg.vitrines.fixos[id].length) delete cfg.vitrines.fixos[id]; desenhar(); };
+    for (const b of box.querySelectorAll('[data-fixo-subir]')) b.onclick = () => { const [id, t] = b.dataset.fixoSubir.split(':'), i = Number(t), a = cfg.vitrines.fixos[id]; [a[i - 1], a[i]] = [a[i], a[i - 1]]; desenhar(); };
     for (const inp of box.querySelectorAll('[data-top]')) inp.oninput = inp.onchange = () => { cfg.topbar[inp.dataset.top] = inp.type === 'checkbox' ? inp.checked : inp.value.trim(); marcar(); };
     for (const el of box.querySelectorAll('[data-topo]')) el.oninput = el.onchange = () => { const [i, k] = el.dataset.topo.split(':'); cfg.topbar.items[Number(i)][k] = k === 'icon' ? el.value : el.value.replace(/\s+/g, ' ').trimStart(); marcar(); };
     for (const b of box.querySelectorAll('[data-topo-tirar]')) b.onclick = () => { cfg.topbar.items.splice(Number(b.dataset.topoTirar), 1); desenhar(); marcar(); };
@@ -213,7 +251,7 @@ export async function homepage(box, ctx) {
       try {
         // Mescla com a versão mais recente dos banners (a tela Banners pode ter salvo antes).
         const atual = structuredClone(h.config);
-        await h.salvar({ ...atual, topbar: cfg.topbar, sections: cfg.sections, featured: cfg.featured, categories: cfg.categories, brands: cfg.brands, size_charts: cfg.size_charts, offer_page: limparOferta(cfg.offer_page), whats_channel: canalWhatsapp(cfg.whats_channel), perks: cfg.perks.map((k) => ({ ...k, text: k.text.trim() })).filter((k) => k.text) });
+        await h.salvar({ ...atual, topbar: cfg.topbar, sections: cfg.sections, featured: cfg.featured, vitrines: cfg.vitrines, categories: cfg.categories, brands: cfg.brands, size_charts: cfg.size_charts, offer_page: limparOferta(cfg.offer_page), whats_channel: canalWhatsapp(cfg.whats_channel), perks: cfg.perks.map((k) => ({ ...k, text: k.text.trim() })).filter((k) => k.text) });
         ctx.sujo = null; ctx.aviso('Rascunho salvo. Abra a prévia e publique quando estiver pronto.'); ctx.recarregar();
       } catch (e) { ctx.falha(e); }
     });

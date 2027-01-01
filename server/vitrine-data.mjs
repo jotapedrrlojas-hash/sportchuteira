@@ -10,6 +10,8 @@ import { limparOferta } from '../admin-web/oferta-textos.mjs';
 import { limparCheckout } from '../admin-web/checkout-textos.mjs';
 import { limparSobre } from '../admin-web/sobre-textos.mjs';
 import { limparConta } from '../admin-web/conta-textos.mjs';
+import { limparVitrines } from '../admin-web/vitrines-inteligentes.mjs';
+import { limparCraques } from '../admin-web/craques.mjs';
 import { canalSalvo, CANAL_PADRAO } from '../admin-web/canal-whatsapp.mjs';
 
 const KEY = /^[A-Za-z0-9][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*){0,3}$/;
@@ -36,6 +38,7 @@ export const HOME_SECTIONS = [
   ['oferta-tempo', 'Oferta com cronômetro (banner, texto e contagem)'],
   ['beneficios', 'Barra de benefícios'],
   ['categorias', 'Compre por modalidade (categorias)'],
+  ['craques', 'Compre por craque'],
   ['destaques', 'Chuteiras em destaque'],
   ['premium', 'Chuteiras Premium'],
   ['clientes', 'Quem comprou, recebeu (fotos de clientes)'],
@@ -51,6 +54,9 @@ export const HOME_SECTIONS = [
   ['chamada', 'Chamada final para compra'],
 ];
 
+/** Seções que nascem desligadas: só aparecem quando alguém liga no painel. */
+const DESLIGADAS = new Set(['craques']);
+
 /**
  * Seções novas entram logo depois da seção que as precede na ordem padrão (ex.: "Chuteiras Premium" depois
  * de "Chuteiras em destaque"), respeitando a ordem que o painel já publicou. Elas não aparecem quando vazias.
@@ -63,7 +69,7 @@ export function addMissingSections(sections) {
       const k = sections.findIndex((s) => s.id === HOME_SECTIONS[j][0]);
       if (k >= 0) { at = k + 1; break; }
     }
-    sections.splice(at, 0, { id, active: true });
+    sections.splice(at, 0, { id, active: !DESLIGADAS.has(id) });
   });
   return sections;
 }
@@ -81,7 +87,7 @@ export const defaultHome = () => ({
     image_desktop: '', image_mobile: '', product_slug: '',
   }],
   categories: [...categoryGuide, ...shortcutGuide].map(([slug]) => ({ slug, active: true, image_key: '', product_slug: '', text: '' })),
-  sections: HOME_SECTIONS.map(([id]) => ({ id, active: true })),
+  sections: HOME_SECTIONS.map(([id]) => ({ id, active: !DESLIGADAS.has(id) })),
   featured: [],
   promo_banners: [],
   flash_offer: null,
@@ -91,6 +97,8 @@ export const defaultHome = () => ({
   offer_page: {},
   about_page: {},
   account_page: {},
+  vitrines: limparVitrines(),
+  craques: limparCraques(),
   whats_channel: CANAL_PADRAO,
 });
 
@@ -185,6 +193,10 @@ export function normalizeHome(raw) {
     // Conteúdo da página /sobre (título, subtítulo, texto, imagens e botões; só o que for válido e diferente do padrão).
     about_page: limparSobre(raw.about_page),
     account_page: limparConta(raw.account_page),
+    // Vitrines inteligentes: variedade nas fileiras, visual dos cards e produtos fixados.
+    vitrines: limparVitrines(raw.vitrines),
+    // "Compre por craque": textos da seção e cards dos jogadores (produtos por ID).
+    craques: limparCraques(raw.craques),
     // Canal do WhatsApp: só o endereço oficial de canal (vazio = botão não aparece).
     whats_channel: canalSalvo(raw.whats_channel),
     brands: Array.isArray(raw.brands) ? raw.brands.slice(0, 40).map((b) => ({ key: brandKey(str(b?.key, 80)), name: str(b?.name, 60), image_key: imageKey(b?.image_key) }))

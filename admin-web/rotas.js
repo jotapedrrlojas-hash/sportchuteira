@@ -16,6 +16,7 @@ const homepage = tela('homepage.js', 'homepage');
 const ofertaPagina = tela('oferta-pagina.js', 'ofertaPagina');
 const ofertaCronometro = tela('oferta-cronometro.js', 'ofertaCronometro');
 const checkoutConfig = tela('checkout-config.js', 'checkoutConfig');
+const craquesPagina = tela('craques-pagina.js', 'craquesPagina');
 const sobrePagina = tela('sobre-pagina.js', 'sobrePagina');
 const contaPagina = tela('conta-pagina.js', 'contaPagina');
 const avaliacoes = tela('avaliacoes.js', 'avaliacoes');
@@ -62,7 +63,7 @@ const perfil = (...r) => (c) => r.includes(c.role);
 export const ESQUELETOS = {
   resumo: 'dashboard', relatorios: 'dashboard', trafego: 'dashboard', funil: 'dashboard', financeiro: 'dashboard', socios: 'dashboard',
   banners: 'cartoes', 'clientes-receberam': 'cartoes', avaliacoes: 'cartoes', colecoes: 'cartoes', arquivos: 'cartoes',
-  notificacoes: 'formulario', seguranca: 'formulario', integracoes: 'formulario', 'area-cliente': 'formulario', conversao: 'formulario', vitrine: 'formulario', home: 'formulario', 'oferta-cronometro': 'formulario',
+  notificacoes: 'formulario', seguranca: 'formulario', integracoes: 'formulario', 'area-cliente': 'formulario', conversao: 'formulario', vitrine: 'formulario', home: 'formulario', craques: 'formulario', 'oferta-cronometro': 'formulario',
   ferramentas: 'formulario', 'gerar-pix': 'formulario', 'importar-pastas': 'formulario', importacao: 'formulario', brindes: 'formulario', promocoes: 'formulario', saude: 'formulario',
 };
 
@@ -94,6 +95,7 @@ export const VIEWS = [
   { id: 'clientes-receberam', titulo: 'Clientes que receberam', grupo: 'Aparência da loja', icone: 'image', termos: 'galeria fotos videos clientes entrega prova social quem comprou recebeu depoimento', pode: perfil(...vitrinistas), render: clientesGaleria },
   { id: 'oferta-cronometro', titulo: 'Oferta com cronômetro', grupo: 'Aparência da loja', icone: 'clock', termos: 'timer contagem regressiva banner oferta tempo limitado natal black friday relampago', pode: perfil(...vitrinistas), render: ofertaCronometro },
   { id: 'home', titulo: 'Página inicial', grupo: 'Aparência da loja', icone: 'home', termos: 'vitrines secoes destaques editor home', pode: perfil(...vitrinistas), render: homepage },
+  { id: 'craques', titulo: 'Compre por craque', grupo: 'Aparência da loja', icone: 'star', termos: 'jogador jogadores craque neymar messi cristiano ronaldo mbappe vini yamal colecao secao home', pode: perfil(...vitrinistas), render: craquesPagina },
   { id: 'colecoes', titulo: 'Menu, categorias e coleções', grupo: 'Aparência da loja', icone: 'layers', termos: 'premium colecao menu categoria bolas bolsas garrafas acessorios visibilidade', pode: perfil(...vitrinistas, 'estoque'), render: colecoes },
   { id: 'sobre-pagina', titulo: 'Página Sobre nós', grupo: 'Aparência da loja', icone: 'info', termos: 'sobre nos quem somos institucional pagina sobre historia marca hero /sobre texto imagem botoes rascunho publicar previa', pode: perfil(...vitrinistas), render: sobrePagina },
   { id: 'vitrine', titulo: 'Texto do banner (legado)', grupo: GRUPO_LEGADO, icone: 'text', termos: 'vitrine titulo', pode: tem('vitrine'), render: vitrineTexto },

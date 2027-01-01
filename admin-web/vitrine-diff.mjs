@@ -3,6 +3,8 @@
 // Recebe as configurações já completadas (home-estado.js → completar), para que "padrão" e "salvo igual ao padrão" empatem.
 import { limparOferta } from './oferta-textos.mjs';
 import { limparConta } from './conta-textos.mjs';
+import { limparCraques } from './craques.mjs';
+import { limparVitrines, FIXAVEIS } from './vitrines-inteligentes.mjs';
 import { canalSalvo } from './canal-whatsapp.mjs';
 
 export const PARTES = [
@@ -11,6 +13,8 @@ export const PARTES = [
   ['categories', 'Cards de categorias'],
   ['sections', 'Seções da página inicial'],
   ['featured', 'Chuteiras em destaque'],
+  ['vitrines', 'Vitrines inteligentes'],
+  ['craques', 'Compre por craque'],
   ['promo_banners', 'Banners promocionais'],
   ['flash_offer', 'Oferta com cronômetro'],
   ['perks', 'Vantagens na página do produto'],
@@ -29,6 +33,8 @@ const normal = (k, v) => {
   if (k === 'offer_page') return limparOferta(v ?? {});
   if (k === 'whats_channel') return canalSalvo(v);
   if (k === 'account_page') return limparConta(v);
+  if (k === 'craques') return limparCraques(v);
+  if (k === 'vitrines') return limparVitrines(v);
   if (k === 'size_charts') return Array.isArray(v) ? v : TABELA_PADRAO();
   if (k === 'brands' || k === 'featured' || k === 'promo_banners') return Array.isArray(v) ? v : [];
   return v ?? null;
@@ -74,6 +80,12 @@ function detalhe(k, a, d, nomes) {
   if (k === 'offer_page') {
     const campos = [...new Set([...Object.keys(a), ...Object.keys(d)])].filter((c) => a[c] !== d[c]);
     return campos.length ? plural(campos.length, 'texto', 'textos') + ' (' + campos.map((c) => (CAMPO_OFERTA[c] || c) + (d[c] ? '' : ' volta ao padrão')).join(', ') + ')' : '';
+  }
+  if (k === 'craques') return [['kicker', 'title', 'subtitle'].some((c) => a[c] !== d[c]) && 'textos da seção', lista(a.players, d.players, (p) => p.name, 'jogador', 'jogadores')].filter(Boolean).join('; ');
+  if (k === 'vitrines') {
+    const fixos = FIXAVEIS.filter(([id]) => !igual(a.fixos[id], d.fixos[id])).map(([, nome]) => nome);
+    return [a.inteligente !== d.inteligente && (d.inteligente ? 'variedade ligada' : 'variedade desligada'), a.cards !== d.cards && (d.cards === 'premium' ? 'cards novos' : 'cards clássicos'),
+      fixos.length && 'produtos fixados em ' + fixos.join(', ')].filter(Boolean).join('; ');
   }
   if (k === 'whats_channel') return d ? (a ? 'link trocado' : 'botão aparece na loja') : 'botão some da loja';
   if (k === 'perks') return lista(a, d, (p) => p.text, 'vantagem', 'vantagens');

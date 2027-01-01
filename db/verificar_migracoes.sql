@@ -70,6 +70,7 @@ from (values
   ('077_remetente_login', to_regclass('sports.gmail_conexao_login') is not null),
   ('078_cartao_pagbank', coalesce(pg_get_functiondef(to_regprocedure('sports.payment_method(sports.payments)')) like '%pagbank%', false)),
   ('079_cartao_infinitepay', exists (select 1 from information_schema.columns where table_schema = 'sports' and table_name = 'payments' and column_name = 'checkout_ref')),
-  ('080_area_cliente', to_regclass('sports.conta_solicitacoes') is not null and exists (select 1 from information_schema.columns where table_schema = 'sports' and table_name = 'orders' and column_name = 'loja') and to_regprocedure('public.sc_conta_clientes(text,jsonb)') is not null)
+  ('080_area_cliente', to_regclass('sports.conta_solicitacoes') is not null and exists (select 1 from information_schema.columns where table_schema = 'sports' and table_name = 'orders' and column_name = 'loja') and to_regprocedure('public.sc_conta_clientes(text,jsonb)') is not null),
+  ('083_compre_por_craque', exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'sc_home' and p.prosrc like '%''craques''%'))
 ) as m(migracao, aplicada)
 order by migracao;

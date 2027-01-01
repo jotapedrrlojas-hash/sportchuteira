@@ -1763,3 +1763,24 @@ button, a, summary, label, select { touch-action: manipulation; }
 .sobre-previa__btn--1 { background: var(--blue); color: #fff; }
 .sobre-previa__btn--2 { border: 1px solid rgba(255,255,255,.5); color: #fff; }
 @media (max-width: 900px) { .sobre-aba { grid-template-columns: 1fr; } .sobre-aba__previa { position: static; } }
+
+/* Compre por craque (craques-pagina.js) */
+.craque-edit > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; }
+.craque-edit > summary::-webkit-details-marker { display: none; }
+.craque-edit > summary .thumb { width: 40px; height: 52px; border-radius: 8px; overflow: hidden; flex: none; }
+.craque-edit > summary .thumb img { width: 100%; height: 100%; object-fit: cover; }
+.craque-edit > summary .grow { flex: 1; min-width: 0; }
+.craque-edit > summary .grow b, .craque-edit > summary .grow small { display: block; }
+.craque-edit > summary .grow small { color: var(--muted); }
+.craques-previa { border-radius: var(--radius-lg); background: #05070D; color: #fff; padding: 20px; display: grid; gap: 6px; }
+.craques-previa > small { color: #27A6FF; font-weight: 700; }
+.craques-previa > strong { font-size: 22px; line-height: 1.1; }
+.craques-previa > p { margin: 0; color: rgba(255,255,255,.72); font-size: 13px; }
+.craques-previa__lista { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.craques-previa__card { position: relative; aspect-ratio: 3 / 4; border-radius: 12px; overflow: hidden; background: linear-gradient(165deg, #086BFF, #101B35 78%); display: flex; align-items: flex-end; }
+.craques-previa__card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; }
+.craques-previa__card.sem-foto img { inset: 8% 12% auto; width: 76%; height: auto; aspect-ratio: 1; object-fit: contain; border-radius: 50%; background: #F4F6F9; }
+.craques-previa__card span { position: relative; display: grid; width: 100%; padding: 24px 10px 10px; background: linear-gradient(180deg, transparent, rgba(5,7,13,.9)); }
+.craques-previa__card b { font-size: 13px; line-height: 1.15; }
+.craques-previa__card em { font-style: normal; font-size: 11px; color: rgba(255,255,255,.8); }
+.notice + .craques-aba, .notice + .notice:has(+ .craques-aba) { margin-top: 16px; }

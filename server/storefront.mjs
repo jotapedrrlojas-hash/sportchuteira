@@ -22,6 +22,9 @@ import { registerStorePages, storePageSlugs, storePageMeta } from './store-pages
 import { sobrePage, sobreResumo } from './sobre.mjs';
 import { cartItemCount } from './loja-checkout.mjs';
 import { createPublicTracking } from './rastreio-publico.mjs';
+import { fileirasDaHome } from './vitrines-home.mjs';
+import { craquesSection, craquesVisiveis, produtosDosCraques } from './craques.mjs';
+import { craqueLink } from '../admin-web/craques.mjs';
 import { createImageProxy, imagePath } from './imagens.mjs';
 import { vitrineRepository, parseReviewForm, parsePedidoAvaliacao, isLive } from './vitrine-data.mjs';
 import { isComboPage, comboOwnVariant, comboPicker, comboDialog, registerComboRoutes } from './combo-pagina.mjs';
@@ -201,6 +204,9 @@ function premiumShelf(products, base, extra, c = {}) {
     `<div class="products products--rail">${products.map((p) => productCard(p, base, { rating: extra.ratings?.[p.slug], promo: extra.promos?.[p.slug], tags: extra.tags?.[p.slug] })).join('')}</div></div></section>`;
 }
 
+/** Visual dos cards (painel → Vitrines inteligentes). Só nas páginas de produtos: nunca no carrinho nem na finalização. */
+const cardsClass = (settings) => (settings?.vitrines?.cards === 'classico' ? '' : ' cards-premium');
+
 /** Link da página onde a campanha vale (departamento, categoria, coleção ou produto). */
 function campaignHref(c, firstProduct) {
   if (c.scope === 'department') return departmentLink(c.scope_value);
@@ -308,7 +314,7 @@ function homeSections(rendered, strip) {
   return rendered.map(([, html]) => html).join('');
 }
 
-function home({ settings, recent, bestSellers, offers, featured, heroPool = [], picks, reviews, ratings, promos, tags = {}, premium = [], gear = [], gearDepts = [], campaigns = [], shortcuts = {}, conversion = {}, customersStrip = () => '' }, base, ui = {}, { preview = false } = {}) {
+function home({ settings, recent, bestSellers, offers, featured, heroPool = [], picks, reviews, ratings, promos, tags = {}, premium = [], gear = [], gearDepts = [], campaigns = [], shortcuts = {}, conversion = {}, customersStrip = () => '', newest = recent.products.slice(0, 8), craques = '' }, base, ui = {}, { preview = false } = {}) {
   const heroProducts = [...heroPool, ...featured, ...recent.products];
   const extra = { ratings, promos, tags };
   const hasCollection = (slug) => (ui.menu?.collections ?? []).some((c) => c.slug === slug);
@@ -323,11 +329,12 @@ function home({ settings, recent, bestSellers, offers, featured, heroPool = [], 
       `<div class="rail" data-rail><button type="button" class="rail-btn rail-btn--prev" data-rail-step="-1" aria-label="Categorias anteriores" hidden>${icon('back', 20)}</button>` +
       `<div class="categories categories--circles categories--${Object.keys(shortcuts).length ? 'many' : 'four'}" data-rail-track>${categoryTiles(picks, base, settings, shortcuts)}</div>` +
       `<button type="button" class="rail-btn rail-btn--next" data-rail-step="1" aria-label="Próximas categorias" hidden>${icon('arrow', 20)}</button></div></section>`,
+    craques: () => craques,
     destaques: () => shelf({ id: 'sel-title', ...txt('destaques', { kicker: 'Chuteiras em destaque', title: 'Chuteiras que merecem entrar em campo' }), href: departmentLink('chuteiras'), products: (featured.length ? featured : recent.products).slice(0, 8), base, ...extra }),
     premium: () => premiumShelf(premium, base, extra, copy('premium')),
     clientes: () => customersStrip(copy('clientes')),
     'mais-vendidos': () => shelf({ id: 'mv-title', ...txt('mais-vendidos', { kicker: 'Os preferidos', title: 'Mais vendidos' }), href: hasCollection('mais-vendidos') ? collectionLink('mais-vendidos') : '/catalogo?ordem=mais-vendidos', products: bestSellers, base, ...extra }),
-    novidades: () => shelf({ id: 'new-title', ...txt('novidades', { kicker: 'Acabaram de chegar', title: 'Novidades' }), href: hasCollection('novidades') ? collectionLink('novidades') : '/catalogo?ordem=recentes', products: recent.products.slice(0, 8), base, ...extra }),
+    novidades: () => shelf({ id: 'new-title', ...txt('novidades', { kicker: 'Acabaram de chegar', title: 'Novidades' }), href: hasCollection('novidades') ? collectionLink('novidades') : '/catalogo?ordem=recentes', products: newest, base, ...extra }),
     ofertas: () => shelf({ id: 'off-title', ...txt('ofertas', { kicker: 'Preço especial', title: 'Ofertas' }), href: '/catalogo?promocao=1', linkText: 'Ver ofertas', products: offers, base, ...extra }),
     // Título e link seguem os departamentos que têm produto (nunca levam a uma página vazia).
     'bolas-acessorios': () => shelf({ id: 'gear-title', ...txt('bolas-acessorios', { kicker: 'Complete seu jogo', title: gearDepts.length === 1 ? gearDepts[0].name : 'Bolas e acessórios' }), href: gearDepts[0]?.href ?? '/catalogo', linkText: 'Ver ' + String(gearDepts[0]?.name ?? 'produtos').toLowerCase(), products: gear, base, ...extra, className: 'shelf--gear' }),
@@ -338,18 +345,21 @@ function home({ settings, recent, bestSellers, offers, featured, heroPool = [], 
     confianca: () => trustGrid(copy('confianca')),
     chamada: () => finalCall(copy('chamada')),
   };
+  const secoes = settings.sections.filter((s) => s.active).map((s) => [s.id, blocks[s.id]?.() ?? '']).filter(([, html]) => html);
+  // "Compre por craque" como primeira seção: fica colada no banner principal, antes da faixa de promoção.
+  const coladaNoBanner = secoes[0]?.[0] === 'craques' ? secoes.shift()[1] : '';
   return layout({ cart: ui.cart, topbar: settings.topbar, menu: ui.menu,
     title: 'Chuteiras de campo, society, futsal e trava mista',
     description: `${site.slogan} Chuteiras de campo, society, futsal e trava mista com numeração do 32 ao 46.`,
     jsonLd: preview ? null : siteJsonLd(publicOrigin),
     robots: preview ? 'noindex,nofollow' : null,
     whatsappContext: 'Olá! Vim pelo site da SportsChuteiras e gostaria de tirar uma dúvida.',
-    bodyClass: 'page-home',
+    bodyClass: 'page-home' + cardsClass(settings),
     body: (preview ? '<p class="preview-flag">Pré-visualização do rascunho · não publicado</p>' : '') +
-      (hero(settings.banners, heroProducts, base) || `<h1 class="visually-hidden">${esc(site.name)}: chuteiras de campo, society, futsal e trava mista</h1>`) + '<!--lembrete-carrinho-->' +
+      (hero(settings.banners, heroProducts, base) || `<h1 class="visually-hidden">${esc(site.name)}: chuteiras de campo, society, futsal e trava mista</h1>`) + coladaNoBanner + '<!--lembrete-carrinho-->' +
       promoMain(settings.promo, base) +
       (conversion.countdown?.places.includes('home') ? countdownBlock(conversion.countdown) : '') +
-      homeSections(settings.sections.filter((s) => s.active).map((s) => [s.id, blocks[s.id]?.() ?? ''])) +
+      homeSections(secoes) +
       sobreResumo(settings.about_page ?? {}),
   });
 }
@@ -423,6 +433,8 @@ function catalogView(f, menu, collection) {
 
 function catalog(f, data, meta, base, ui = {}, { ratings = {}, promos = {}, tags = {}, topbar = null, collection = null, flash = null } = {}) {
   const view = catalogView(f, ui.menu, collection);
+  // Página do craque: só as categorias que têm produto dele (nunca uma aba vazia).
+  if (collection?.grupo) view.tabs = view.tabs.filter(([slug]) => !slug || meta.categories.some((c) => c.slug === slug));
   const totalPages = Math.min(maxPage, Math.ceil(data.total / pageSize));
   const invalidRange = f.min !== null && f.max !== null && f.min > f.max;
   const { title, story } = view;
@@ -443,18 +455,19 @@ function catalog(f, data, meta, base, ui = {}, { ratings = {}, promos = {}, tags
       return gap + (n === f.page ? `<span aria-current="page">${n}</span>` : `<a href="${esc(pageHref(f, n))}">${n}</a>`); }).join('');
   };
   const crumbs = '<nav class="crumb" aria-label="Você está em"><a href="/">Início</a><span>/</span>' +
-    (collection ? `<span>Coleções</span><span>/</span><span>${esc(collection.name)}</span>`
+    (collection ? `<span>${esc(collection.grupo ?? 'Coleções')}</span><span>/</span><span>${esc(collection.name)}</span>`
       : f.category ? `<a href="${esc(view.dept?.href ?? '/catalogo')}">${esc(view.deptName || 'Chuteiras')}</a><span>/</span><span>${esc(title)}</span>`
         : `<span>${esc(view.deptName || title)}</span>`) + '</nav>';
   const activeNav = collection ? 'colecao-' + collection.slug : f.category || (f.department ? (view.dept?.categories.length > 1 ? f.department : f.department) : f.sale ? 'ofertas' : '');
   return layout({ cart: ui.cart, topbar, menu: ui.menu,
-    title: view.seoTitle,
+    robots: collection?.robots ?? null,
+    title: collection?.seoTitle ?? view.seoTitle,
     description: collection ? `${collection.name}: ${collection.description || 'seleção da SportsChuteiras'}`.slice(0, 160)
       : story ? `Chuteiras de ${story.title.toLowerCase()} para ${story.surface.toLowerCase()}. ${story.text}` : view.footwear ? 'Chuteiras de campo, society, futsal e trava mista com filtros por marca, numeração e preço.' : `${title} na SportsChuteiras, com estoque real e pagamento via ${payMethodsText}.`,
     active: activeNav,
     bodyClass: 'page-catalog' + (premium ? ' page-premium' : ''),
     analyticsEvent: f.q ? { name: 'search', payload: { search_term: f.q, results: data.total } } : null,
-    body: '<!--lembrete-carrinho-->' + `<section class="catalog-hero${f.category ? ' catalog-hero--' + esc(f.category) : ''}${premium ? ' catalog-hero--premium' : ''}"><div class="wrap">` +
+    body: (collection?.aviso ?? '') + '<!--lembrete-carrinho-->' + `<section class="catalog-hero${f.category ? ' catalog-hero--' + esc(f.category) : ''}${premium ? ' catalog-hero--premium' : ''}${collection?.grupo ? ' catalog-hero--craque' : ''}"><div class="wrap">${collection?.capa ?? ''}` +
       crumbs +
       (premium ? '<p class="kicker">Coleção exclusiva</p>' : '') +
       `<h1 class="display">${premium ? 'CHUTEIRAS <span>PREMIUM.</span>' : esc(title.toUpperCase())}</h1>` +
@@ -954,6 +967,9 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
     }
     // Contador do carrinho no cabeçalho (o cookie do carrinho é HttpOnly; contamos no servidor).
     const inCart = baseUi.cart ? cartItemCount(res.req) : 0;
+    // Cards novos também no catálogo, no produto e nos favoritos (a home já vem com a classe; carrinho e checkout ficam de fora).
+    const comCards = body.match(/<body class="page-(?:catalog|product|favorites)\b/)?.[0];
+    if (comCards) body = body.replace(comCards, comCards + cardsClass(await homeSettings().catch(() => null)));
     if (baseUi.cart) body = body.replace('data-cart-count></b>', `data-cart-count>${inCart || ''}</b>`);
     body = body.replace('<!--lembrete-carrinho-->', inCart > 0 ? cartReminder(inCart) : '');
     // "Entrar / Minha conta" no lugar de "Meus pedidos" (migração 074); sem ela, nada muda.
@@ -1101,6 +1117,11 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
         for (const d of menu.departments) paths.push(d.href, ...d.categories.map((c) => c.href));
         for (const c of menu.collections) paths.push(c.href);
       }
+      const home = await homeSettings();
+      if (home.sections.some((s) => s.id === 'craques' && s.active)) {
+        const produtos = await craquesDoBanco(home.craques.players);
+        paths.push(...craquesVisiveis(home.craques.players, produtos).filter((p) => produtos.get(p.slug)?.length).map((p) => craqueLink(p.slug)));
+      }
       r.type('application/xml').set('Cache-Control', 'public, max-age=3600').send(sitemapXml(publicOrigin, paths));
     } catch (error) { next(error); }
   });
@@ -1181,19 +1202,25 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
     r.set('Cache-Control', 'no-store').redirect(302, quizTarget(quiz));
   });
 
+  // Sem banco ou com erro, a seção some; a página inicial nunca quebra por causa dela.
+  const craquesDoBanco = (players) => produtosDosCraques(db, players).catch((error) => { console.error('craques', error?.code ?? 'SEM_CODIGO'); return new Map(); });
   async function renderHome(res, settings, options) {
-    const [recent, picks, best, offers, featured, reviews] = await Promise.all([
+    const esperto = settings.vitrines.inteligente, vazio = { products: [] };
+    const ligada = (id) => settings.sections.some((s) => s.id === id && s.active);
+    // Com as vitrines inteligentes, as fileiras vêm de fileirasDaHome; desligadas, a montagem de sempre (abaixo).
+    const [recent, picks, best, offers, featured, reviews, produtosCraques] = await Promise.all([
       repo.list(parseCatalogQuery({ ordem: 'recentes' })), categoryPicks(),
-      repo.list(parseCatalogQuery({ ordem: 'mais-vendidos', disponivel: '1' })),
-      repo.list(parseCatalogQuery({ promocao: '1', disponivel: '1', ordem: 'recentes' })),
+      esperto ? vazio : repo.list(parseCatalogQuery({ ordem: 'mais-vendidos', disponivel: '1' })),
+      esperto ? vazio : repo.list(parseCatalogQuery({ promocao: '1', disponivel: '1', ordem: 'recentes' })),
       repo.cards([...settings.featured, ...settings.banners.map((b) => b.product_slug).filter(Boolean)]),
       vitrine.storeReviews(),
+      ligada('craques') ? craquesDoBanco(settings.craques.players) : new Map(),
     ]);
     // "Mais vendidos" só com vendas reais; sem vendas, a seção não aparece.
-    const bestSellers = best.products.filter((p) => Number(p.sold) > 0).slice(0, 8);
+    let bestSellers = best.products.filter((p) => Number(p.sold) > 0).slice(0, 8);
     let selection = featured.filter((p) => settings.featured.includes(p.slug));
     // Sem seleção definida no painel: dois modelos disponíveis de cada modalidade (variedade, não repete "Novidades").
-    if (!selection.length) {
+    if (!selection.length && !esperto) {
       const per = await Promise.all(categoryGuide.map(([slug]) => repo.list(parseCatalogQuery({ categoria: slug, disponivel: '1', ordem: 'mais-vendidos' }))));
       const shown = new Set(recent.products.slice(0, 8).map((p) => p.slug));
       const lists = per.map((d) => d.products.filter((p) => !shown.has(p.slug)));
@@ -1202,15 +1229,24 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
     // Migração 020: vitrine Premium (escolhida no painel), bolas/acessórios e campanhas vigentes.
     const on = (id) => settings.sections.some((s) => s.id === id && s.active);
     const depts = (menuNow?.ready ? menuNow.departments : []).filter((d) => d.key !== 'chuteiras');
-    const [premium, gearLists, campaigns] = await Promise.all([
-      on('premium') ? merch.collectionSlugs('premium', 8).then((s) => repo.cards(s)) : [],
-      on('bolas-acessorios') ? Promise.all(depts.map((d) => repo.list(parseCatalogQuery({ departamento: d.key, disponivel: '1', ordem: 'recentes' })))) : [],
+    let [premium, gearLists, campaigns] = await Promise.all([
+      on('premium') && !esperto ? merch.collectionSlugs('premium', 8).then((s) => repo.cards(s)) : [],
+      on('bolas-acessorios') && !esperto ? Promise.all(depts.map((d) => repo.list(parseCatalogQuery({ departamento: d.key, disponivel: '1', ordem: 'recentes' })))) : [],
       on('promocoes-especiais') ? merch.activeCampaigns() : [],
     ]);
     // Bolas e acessórios: alterna entre departamentos para mostrar variedade (só produtos com estoque).
-    const gear = [];
-    const gearDepts = depts.filter((_, i) => gearLists[i]?.products?.length);
+    let gear = [];
+    let gearDepts = depts.filter((_, i) => gearLists[i]?.products?.length);
     for (let i = 0; gear.length < 8 && i < 8; i++) for (const l of gearLists) if (l.products[i] && gear.length < 8) gear.push(l.products[i]);
+    let newest = recent.products.slice(0, 8), offerList = offers.products.slice(0, 8);
+    if (esperto) {
+      const v = await fileirasDaHome({ settings, repo, merch, featured: selection, depts });
+      const f = (id) => v.fileiras[id] ?? [];
+      // A lista manual de "Chuteiras em destaque" aparece exatamente como foi escolhida.
+      selection = selection.length ? selection : f('destaques');
+      [premium, bestSellers, offerList, newest, gear] = ['premium', 'mais-vendidos', 'ofertas', 'novidades', 'bolas-acessorios'].map(f);
+      gearDepts = v.gearDepts;
+    }
     // Campanha por lista de produtos: o card leva ao primeiro produto publicado da lista.
     for (const c of campaigns) if (c.scope === 'products') c.first_product = (await repo.cards(c.product_slugs ?? []).catch(() => []))[0]?.slug;
     // Atalhos da home: Premium e departamentos que têm produto publicado (foto real de um produto deles).
@@ -1225,17 +1261,20 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
         shortcuts[key] = { href: d.href, product: list[0] };
       }));
     }
-    const all = [...recent.products, ...bestSellers, ...offers.products, ...featured, ...selection, ...premium, ...gear];
+    const all = [...recent.products, ...bestSellers, ...offerList, ...featured, ...selection, ...premium, ...gear, ...newest];
+    const craques = ligada('craques') ? craquesSection(settings.craques, produtosCraques, base, options.preview ? { link: (slug) => `/previa-craque/${res.req.params.token}/${slug}` } : {}) : '';
     const featuredCustomers = await customers.featured(12);
     // Seção "clientes" da página inicial: textos do painel (vazio = padrão).
     const customersStrip = (c) => (featuredCustomers.length ? customerStrip(featuredCustomers, base, { id: 'cv-home-title', kicker: c.kicker || CUSTOMER_TEXTS.kicker, title: c.title || CUSTOMER_TEXTS.title, lede: c.text || '', linkText: 'Ver todos', videoBase }) : '');
-    send(res, home({ customersStrip, settings, recent, bestSellers, offers: offers.products.slice(0, 8), featured: selection, heroPool: featured, picks, reviews, premium, gear, gearDepts, campaigns, shortcuts, conversion: await exp.conversion(), ...(await extras(all)) }, base, uiNow(), options));
+    send(res, home({ customersStrip, settings, recent, bestSellers, offers: offerList, newest, craques, featured: selection, heroPool: featured, picks, reviews, premium, gear, gearDepts, campaigns, shortcuts, conversion: await exp.conversion(), ...(await extras(all)) }, base, uiNow(), options));
   }
   router.get('/', async (_, r) => renderHome(r, await homeSettings(), {}));
   // Pré-visualização do rascunho do editor da home (link gerado no painel; vence em 2 h).
   router.get('/previa-home/:token', async (q, r) => {
     const draft = await vitrine.preview(q.params.token);
     if (!draft) return notFound(r);
+    // Prévia aberta na tela "Compre por craque": mostra a seção mesmo que ela ainda esteja desligada.
+    if (q.query.craques === '1') draft.sections = draft.sections.map((s) => (s.id === 'craques' ? { ...s, active: true } : s));
     return renderHome(r, draft, { preview: true });
   });
   router.get('/catalogo', async (q, r) => {
@@ -1260,6 +1299,26 @@ export function createStorefront({ db, productMediaBaseUrl, videoBaseUrl = null,
     const [data, meta, settings, perks] = await Promise.all([repo.list(f), repo.facets('', f.collection), homeSettings(),
       collection.mode === 'manual' ? merch.activeCampaigns().then((l) => l.filter((c) => c.scope === 'collection' && c.scope_value === collection.slug)) : []]);
     send(r, catalog(f, data, meta, base, { ...uiNow(), collectionCampaigns: perks }, { ...(await extras(data.products)), topbar: settings.topbar, collection }));
+  });
+  // "Compre por craque": página do jogador com os produtos ligados a ele no painel (mesmos filtros do catálogo).
+  async function paginaDoCraque(q, r, settings, previa = '') {
+    const jogador = settings.craques.players.find((p) => p.slug === q.params.slug && (previa || p.active));
+    const slugs = jogador ? ((await craquesDoBanco([jogador])).get(jogador.slug) ?? []).map((p) => p.slug) : [];
+    if (!slugs.length) return notFound(r);
+    const f = { ...parseCatalogQuery(q.query), department: '', collection: '', soldOnly: false, newest: false, slugs, ungrouped: true,
+      basePath: previa ? `${previa}/${jogador.slug}` : craqueLink(jogador.slug) };
+    const [data, meta] = await Promise.all([repo.list(f), repo.facets('', '', slugs)]);
+    const foto = jogador.image_desktop || jogador.image_mobile;
+    const collection = { slug: 'craque-' + jogador.slug, name: jogador.name, grupo: 'Compre por craque', seoTitle: 'Chuteiras ' + jogador.name,
+      description: `Chuteiras escolhidas pela SportsChuteiras para quem acompanha ${jogador.name}. Preço, numeração e estoque reais de cada modelo.`,
+      capa: foto && base ? `<div class="craque-capa">${imageFor({ storage_key: foto, alt_text: jogador.name }, base, { eager: true, sizes: '(min-width: 900px) 260px, 40vw' })}</div>` : '',
+      ...(previa ? { robots: 'noindex,nofollow', aviso: '<p class="preview-flag">Pré-visualização do rascunho · não publicado</p>' } : {}) };
+    return send(r, catalog(f, data, meta, base, uiNow(), { ...(await extras(data.products)), topbar: settings.topbar, collection }));
+  }
+  router.get('/craques/:slug', async (q, r) => paginaDoCraque(q, r, await homeSettings()));
+  router.get('/previa-craque/:token/:slug', async (q, r) => {
+    const draft = await vitrine.preview(q.params.token);
+    return draft ? paginaDoCraque(q, r, draft, '/previa-craque/' + q.params.token) : notFound(r);
   });
   // Favoritos: a lista fica no navegador (ui.js) e vem no endereço; a página mostra os produtos publicados.
   router.get('/favoritos', async (q, r) => {

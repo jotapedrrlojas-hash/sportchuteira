@@ -200,6 +200,7 @@ export async function biblioteca(ctx, h, escolher) {
     for (const p of c.promo_banners) if (p.image_key) chaves.add(p.image_key);
     for (const k of [c.flash_offer?.image_key, c.flash_offer?.image_mobile]) if (k) chaves.add(k);
     for (const k of c.categories) if (k.image_key) chaves.add(k.image_key);
+    for (const j of c.craques?.players ?? []) for (const k of [j.image_desktop, j.image_mobile]) if (k) chaves.add(k);
   }
   try {
     const lista = await ctx.request('/storage/v1/object/list/produtos', { prefix: 'banners', limit: 100, sortBy: { column: 'created_at', order: 'desc' } });
