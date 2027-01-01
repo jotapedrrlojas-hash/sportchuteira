@@ -1763,3 +1763,18 @@ button, a, summary, label, select { touch-action: manipulation; }
 .sobre-previa__btn--1 { background: var(--blue); color: #fff; }
 .sobre-previa__btn--2 { border: 1px solid rgba(255,255,255,.5); color: #fff; }
 @media (max-width: 900px) { .sobre-aba { grid-template-columns: 1fr; } .sobre-aba__previa { position: static; } }
+
+/* Ofertas adicionais (order bump), em Configurações → Checkout. O card da prévia vem de order-bump-card.css. */
+.bump-lista { display: grid; gap: 14px; }
+.bump-item { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.bump-item__topo { display: flex; gap: 14px; align-items: flex-start; }
+.bump-item__topo .grow { min-width: 0; }
+.bump-item__topo small { display: block; margin-top: 2px; color: var(--muted); font-size: 12.5px; }
+.bump-item__topo small.text-danger { color: var(--red); }
+.bump-metricas { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 10px; margin: 0; }
+.bump-metricas dt { color: var(--muted); font-size: 12px; }
+.bump-metricas dd { margin: 0; font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.bump-variacoes { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; max-height: 240px; overflow: auto; }
+.bump-previa { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); }
+.bump-previa__pc { width: 100%; max-width: 760px; }
+.bump-previa__celular { width: 100%; max-width: 358px; }

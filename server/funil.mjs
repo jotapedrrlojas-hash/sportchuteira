@@ -12,7 +12,7 @@ import { rateLimit } from 'express-rate-limit';
 
 export const FUNNEL_EVENTS = ['page_view', 'view_item', 'search', 'add_to_cart', 'begin_checkout'];
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const BOT = /bot|crawl|spider|slurp|preview|headless|lighthouse|pingdom|monitor|curl|wget|python|axios|node-fetch/i;
+export const BOT = /bot|crawl|spider|slurp|preview|headless|lighthouse|pingdom|monitor|curl|wget|python|axios|node-fetch/i;
 
 /** Valida o corpo enviado pelo navegador. Retorna null se não for um evento aceito. */
 export function parseFunnelEvent(raw) {
@@ -30,11 +30,23 @@ export function parseFunnelEvent(raw) {
     utmSource: source && campaign ? source : null, utmCampaign: source && campaign ? campaign : null };
 }
 
+/** Resumo diário e anônimo do visitante (sal do dia + IP + navegador): (pedido) => 16 caracteres. */
+export function visitorHasher(db) {
+  let salt = { day: '', value: '' };
+  return async ({ ip = '', ua = '' } = {}) => {
+    const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+    if (salt.day !== day) {
+      const { rows: [r] } = await db.query('SELECT sports.funnel_salt() AS s');
+      salt = { day, value: r.s };
+    }
+    return createHash('sha256').update(`${salt.value}|${ip}|${ua}`).digest('hex').slice(0, 16);
+  };
+}
+
 export function createFunnel({ db, log = console.error }) {
   const router = express.Router();
   let ready = null; let checkedAt = 0; let utmColumns = false;
-  let salt = { day: '', value: '' };
-  const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  const visitante = visitorHasher(db);
 
   async function isReady() {
     if (ready || Date.now() - checkedAt < 60_000) return Boolean(ready);
@@ -48,18 +60,10 @@ export function createFunnel({ db, log = console.error }) {
     }
     return ready;
   }
-  async function daySalt() {
-    const day = today();
-    if (salt.day !== day) {
-      const { rows: [r] } = await db.query('SELECT sports.funnel_salt() AS s');
-      salt = { day, value: r.s };
-    }
-    return salt.value;
-  }
   /** Grava um evento (usado pelo endpoint e pelos testes). */
   async function record(ev, { ip = '', ua = '' } = {}) {
     if (!ev || !(await isReady())) return false;
-    const visitor = createHash('sha256').update(`${await daySalt()}|${ip}|${ua}`).digest('hex').slice(0, 16);
+    const visitor = await visitante({ ip, ua });
     if (utmColumns && ev.utmCampaign) {
       await db.query('INSERT INTO sports.funnel_events (event, visitor, product_slug, search_term, results, value_cents, utm_source, utm_campaign) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
         [ev.event, visitor, ev.slug, ev.term, ev.results, ev.value, ev.utmSource, ev.utmCampaign]);

@@ -70,6 +70,7 @@ from (values
   ('077_remetente_login', to_regclass('sports.gmail_conexao_login') is not null),
   ('078_cartao_pagbank', coalesce(pg_get_functiondef(to_regprocedure('sports.payment_method(sports.payments)')) like '%pagbank%', false)),
   ('079_cartao_infinitepay', exists (select 1 from information_schema.columns where table_schema = 'sports' and table_name = 'payments' and column_name = 'checkout_ref')),
-  ('080_area_cliente', to_regclass('sports.conta_solicitacoes') is not null and exists (select 1 from information_schema.columns where table_schema = 'sports' and table_name = 'orders' and column_name = 'loja') and to_regprocedure('public.sc_conta_clientes(text,jsonb)') is not null)
+  ('080_area_cliente', to_regclass('sports.conta_solicitacoes') is not null and exists (select 1 from information_schema.columns where table_schema = 'sports' and table_name = 'orders' and column_name = 'loja') and to_regprocedure('public.sc_conta_clientes(text,jsonb)') is not null),
+  ('082_order_bump', to_regprocedure('sports.apply_order_bump(uuid,bigint,text,integer,integer)') is not null and to_regprocedure('public.sc_order_bump(text,jsonb)') is not null)
 ) as m(migracao, aplicada)
 order by migracao;

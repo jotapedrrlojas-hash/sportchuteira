@@ -33,7 +33,8 @@ import { ofertaBody, parseQuiz, quizTarget, quizSizes, QUIZ_CATEGORIES } from '.
 import { checkoutThemeCss } from '../admin-web/checkout-textos.mjs';
 import { merchRepository, DEPARTMENTS, departmentLink, collectionLink, campaignLabel, campaignBadge, fecharFrase } from './catalogo-comercial.mjs';
 
-const css = readFileSync(new URL('./assets/store.css', import.meta.url), 'utf8');
+// O card do order bump tem o CSS em admin-web para a prévia do painel ser idêntica à loja.
+const css = readFileSync(new URL('./assets/store.css', import.meta.url), 'utf8') + '\n' + readFileSync(new URL('../admin-web/order-bump-card.css', import.meta.url), 'utf8');
 const storeJs = readFileSync(new URL('./assets/store.js', import.meta.url), 'utf8');
 const uiJs = readFileSync(new URL('./assets/ui.js', import.meta.url), 'utf8');
 const mpCardJs = readFileSync(new URL('./assets/mercadopago-card.js', import.meta.url), 'utf8');

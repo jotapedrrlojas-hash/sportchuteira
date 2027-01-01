@@ -292,6 +292,35 @@ if (withSamples) {
     await como('lancar', { id: randomUUID(), tipo: 'reembolso', despesa, valor_cents: 5000, dia: m.passado + '-18' });
   }
 }
+if (withSamples) {
+  // Migração 082 (exemplo local): produto fictício, promoção de duas chuteiras e a oferta adicional que ela libera.
+  const arte = (rotulo) => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="900" height="900"><defs><radialGradient id="g" cx=".5" cy=".55" r=".6"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#07142b"/></radialGradient></defs>
+    <rect width="900" height="900" fill="url(#g)"/><ellipse cx="450" cy="690" rx="270" ry="62" fill="#0b1220"/><ellipse cx="450" cy="672" rx="230" ry="44" fill="none" stroke="#7dd3fc" stroke-width="12"/><ellipse cx="450" cy="480" rx="150" ry="22" fill="#7dd3fc" opacity=".35"/>
+    <text x="450" y="400" font-family="Arial" font-size="58" font-weight="700" fill="#fff" text-anchor="middle">${rotulo}</text><text x="450" y="850" font-family="Arial" font-size="34" fill="#cbd5e1" text-anchor="middle">imagem fictícia do ambiente local</text></svg>`)).webp().toBuffer();
+  enviados.set('banners/exemplo-local-expositor.webp', await arte('EXEMPLO LOCAL'));
+  await db.exec(`
+    INSERT INTO sports.products (category_id, slug, name, description, published_at)
+      SELECT id, 'exemplo-local-expositor', 'Expositor LED de levitação (exemplo local)', 'Produto fictício do ambiente local.', now() FROM sports.categories WHERE slug = 'acessorios' OR department = 'acessorios' LIMIT 1;
+    INSERT INTO sports.variants (product_id, sku, size_label, color_label, price_cents, unlimited_stock)
+      SELECT id, 'EXEMPLO-EXPOSITOR', 'Único', 'Preto', 23200, true FROM sports.products WHERE slug = 'exemplo-local-expositor';
+    INSERT INTO sports.product_images (product_id, storage_key, position, alt_text)
+      SELECT id, 'banners/exemplo-local-expositor.webp', 0, 'Exemplo local' FROM sports.products WHERE slug = 'exemplo-local-expositor';
+    INSERT INTO sports.campaigns (name, headline, benefit, value, scope, product_slugs, min_quantity, starts_at, ends_at)
+      SELECT 'Exemplo local: Promoção dos Craques', 'Exemplo local: dupla de craques com 30% off', 'percent', 30, 'products', array_agg(slug), 2, now() - interval '1 hour', now() + interval '7 days'
+      FROM (SELECT p.slug FROM sports.products p JOIN sports.categories c ON c.id = p.category_id WHERE p.published_at IS NOT NULL AND c.department = 'chuteiras' ORDER BY p.slug LIMIT 6) x;
+    INSERT INTO sports.order_bumps (name, title, description, product_id, price_mode, price_value, trigger_scope, trigger_values, min_quantity, max_quantity, priority, starts_at, active)
+      SELECT 'Exemplo local: expositor para a dupla', 'Complete seu pedido', 'Sua dupla de craques em destaque na estante.', (SELECT id FROM sports.products WHERE slug = 'exemplo-local-expositor'), 'price', 11600, 'campaign', ARRAY[id::text], 2, 2, 10, now() - interval '1 hour', true
+      FROM sports.campaigns WHERE name = 'Exemplo local: Promoção dos Craques';
+    -- Um pedido pago com o adicional, para ver a marca no pedido e a receita da oferta.
+    WITH o AS (INSERT INTO sports.orders (status, subtotal_cents, shipping_cents) VALUES ('confirmed', 41400, 0) RETURNING id, total_cents),
+      i AS (INSERT INTO sports.order_items (order_id, variant_id, sku_snapshot, product_snapshot, size_snapshot, color_snapshot, quantity, unit_price_cents)
+        SELECT o.id, v.id, v.sku, p.name, v.size_label, v.color_label, 1, CASE WHEN v.sku = 'EXEMPLO-EXPOSITOR' THEN 11600 ELSE 14900 END FROM o, sports.variants v JOIN sports.products p ON p.id = v.product_id
+        WHERE v.sku IN ('EXEMPLO-EXPOSITOR', 'SC-campo-adidas-adipure-11pro-branca-azul-preta-41', 'SC-campo-adidas-f50-41')),
+      l AS (INSERT INTO sports.order_bump_lines (order_id, bump_id, bump_name, variant_id, quantity, normal_price_cents, charged_price_cents)
+        SELECT o.id, b.id, b.name, v.id, 1, 23200, 11600 FROM o, sports.order_bumps b, sports.variants v WHERE v.sku = 'EXEMPLO-EXPOSITOR')
+    INSERT INTO sports.payments (order_id, provider, provider_charge_id, idempotency_key, amount_cents, status, expires_at, paid_at, method)
+      SELECT id, 'manual', 'local-bump-' || id, gen_random_uuid(), total_cents, 'paid', now(), now(), 'pix' FROM o;`);
+}
 app.get('/img/:w/*key', async (req, res) => {
   const width = Number(req.params.w);
   const key = imageKey(req.params.key);

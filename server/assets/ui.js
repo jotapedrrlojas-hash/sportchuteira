@@ -322,6 +322,71 @@
     }).observe(cartGo);
   }
 
+  /* Oferta adicional do carrinho (order bump): adiciona/remove sem recarregar. O servidor refaz a tela e daqui só trocamos o
+     card, as linhas do resumo e os totais. Sem fetch ou com erro, o formulário é enviado normalmente. */
+  var bumpVisto = {};
+  var ligarBump = function () {
+    var card = $('[data-order-bump][data-estado="oferta"]');
+    if (!card) return;
+    var id = card.getAttribute('data-order-bump');
+    var visto = function () {
+      if (bumpVisto[id] || !navigator.sendBeacon) return;
+      bumpVisto[id] = true;
+      navigator.sendBeacon('/carrinho/adicional/visto', new URLSearchParams({ oferta: id }));
+    };
+    if (!('IntersectionObserver' in window)) return visto();
+    var io = new IntersectionObserver(function (es) { if (es.some(function (e) { return e.isIntersecting; })) { io.disconnect(); visto(); } }, { threshold: 0.5 });
+    io.observe(card);
+  };
+  ligarBump();
+  document.addEventListener('change', function (e) {
+    var sel = e.target && e.target.closest ? e.target.closest('[data-bump-variacao]') : null;
+    var op = sel && sel.selectedOptions[0];
+    if (!op || !op.value) return;
+    var card = sel.closest('[data-order-bump]'), de = Number(op.getAttribute('data-de')), por = Number(op.getAttribute('data-por'));
+    $('[data-bump-por]', card).textContent = brl(por);
+    var aPartir = $('.order-bump__por small', card);
+    if (aPartir) aPartir.hidden = de <= por; else aPartir = null;
+    if (aPartir && de > por) aPartir.textContent = 'por';
+    $('[data-bump-de]', card).textContent = 'De ' + brl(de);
+    $('[data-bump-de]', card).hidden = de <= por;
+    $('[data-bump-economia] span', card).textContent = 'Economize ' + brl(de - por);
+    $('[data-bump-economia]', card).hidden = de <= por;
+  });
+  document.addEventListener('submit', function (e) {
+    var f = e.target, area = f.closest ? f.closest('[data-bump-area]') : null;
+    // "Manter pelo preço normal" muda a lista de produtos: recarrega a página inteira.
+    if (!area || !window.fetch || !window.DOMParser || !$('.checkout-summary') || f.elements.acao.value === 'manter') return;
+    e.preventDefault();
+    var corpo = new URLSearchParams(new FormData(f));
+    if (e.submitter && e.submitter.name) corpo.set(e.submitter.name, e.submitter.value);
+    var card = $('[data-order-bump]', area);
+    if (card) card.setAttribute('aria-busy', 'true');
+    fetch('/carrinho/adicional', { method: 'POST', body: corpo, credentials: 'same-origin', headers: { 'X-Sem-Recarregar': '1' } })
+      .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(function (d) { return fetch(d.volta, { credentials: 'same-origin', cache: 'no-store' }); })
+      .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.text(); })
+      .then(function (html) {
+        var nova = new DOMParser().parseFromString(html, 'text/html');
+        if (!$('[data-bump-area]', nova) || !$('.checkout-summary', nova)) return window.location.reload();
+        area.innerHTML = $('[data-bump-area]', nova).innerHTML;
+        ['.checkout-summary .summary-lines', '.checkout-summary .totals', '[data-cart-qtd]', '[data-cart-count]'].forEach(function (sel) {
+          var de = $(sel, nova), para = $(sel);
+          if (de && para) para.innerHTML = de.innerHTML;
+        });
+        var antes = $('.checkout-summary .summary-saving'), depois = $('.checkout-summary .summary-saving', nova);
+        if (antes) antes.remove();
+        if (depois) $('.checkout-summary .totals').insertAdjacentElement('afterend', document.importNode(depois, true));
+        var valor = $('.checkout-summary .total dd'), barra = $('[data-cartbar-total]');
+        if (valor && barra) barra.textContent = valor.textContent;
+        var foco = $('.order-bump__acoes button:not([disabled]), .order-bump__form select, .order-bump__form button', area);
+        if (foco) foco.focus({ preventScroll: true });
+        ligarBump();
+      })
+      // O pedido pode ter chegado ao servidor: recarregar mostra a situação real, sem repetir a ação.
+      .catch(function () { window.location.reload(); });
+  });
+
   /* Contagem regressiva somente quando a campanha tem data real de término. */
   $$('[data-ends]').forEach(function (el) {
     var end = Date.parse(el.getAttribute('data-ends'));
