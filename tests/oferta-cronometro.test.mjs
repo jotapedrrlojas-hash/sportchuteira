@@ -63,10 +63,12 @@ test('flash offer: shows on home and offers page while live, and nowhere after i
     const banner = { active: true, title: 'Kit completo', text_visible: false, image_desktop: 'banners/d.webp', image_mobile: 'banners/em-pe.webp', cta1: { label: 'Ver', href: '/catalogo' } };
     banners = [banner];
     const [antiga] = await paginas(null, '/');
-    assert.match(antiga, /class="hero hero--wide"/); assert.match(antiga, /banners\/d\.webp/); assert.doesNotMatch(antiga, /em-pe\.webp/);
+    assert.match(antiga, /class="hero hero--wide hero--arte"/); assert.match(antiga, /banners\/d\.webp/); assert.doesNotMatch(antiga, /em-pe\.webp/);
     banners = [banner, { ...banner, image_phone: 'banners/cel.webp' }];
     const [nova] = await paginas(null, '/');
-    assert.match(nova, /class="hero"/);
+    assert.match(nova, /class="hero hero--arte"/);
+    banners = [banner, { ...banner, text_visible: true }];
+    assert.match((await paginas(null, '/'))[0], /class="hero"/, 'com banner de texto no carrossel, a altura é a dele');
     assert.match(nova, /is-image-only has-phone"[^>]*><picture class="hero-photo"><source media="\(max-width: 699px\)" srcset="\/img\/720\/banners\/cel\.webp/);
   } finally { await db.close(); }
 });

@@ -93,6 +93,8 @@ function hero(banners, products, base) {
   if (!active.length) return '';
   // Celular: 3:2. Se todos os banners são artes prontas ainda sem versão de celular, usa a proporção do desktop (sem faixas).
   const wide = active.every((b) => base && b.image_desktop && b.text_visible === false && !b.image_phone);
+  // Computador: só artes prontas, o carrossel segue a proporção delas (1920×900) e nada é cortado.
+  const arte = active.every((b) => base && b.image_desktop && b.text_visible === false);
   const slides = active.map((b, i) => {
     const product = products.find((p) => p.slug === b.product_slug) ?? products[i % Math.max(products.length, 1)];
     const photo = bannerPicture(b, base, i === 0);
@@ -116,7 +118,7 @@ function hero(banners, products, base) {
         `<span class="hero-tag"><small>${esc([product.category_name, product.brand_name].filter(Boolean).join(' · '))}</small><b>${esc(product.product_name)}</b><em>${esc(brl(product.price))}</em></span></a>` : '') +
       '</div></article>';
   });
-  return `<section class="hero${wide ? ' hero--wide' : ''}" aria-label="Destaques" data-hero><div class="hero-track" data-hero-track>${slides.join('')}</div>` +
+  return `<section class="hero${wide ? ' hero--wide' : ''}${arte ? ' hero--arte' : ''}" aria-label="Destaques" data-hero><div class="hero-track" data-hero-track>${slides.join('')}</div>` +
     (slides.length > 1 ? `<div class="hero-dots" role="tablist" aria-label="Escolher banner">${slides.map((_, i) => `<a href="#banner-${i + 1}" role="tab" aria-label="Banner ${i + 1}"${i === 0 ? ' aria-selected="true"' : ''} data-hero-dot="${i}"></a>`).join('')}</div>` : '') +
     '</section>';
 }

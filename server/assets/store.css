@@ -1211,7 +1211,10 @@ body:has(.card-box) .whatsapp { display: none; }
 .nav-group { position: static; }
 .nav-group.is-current > .nav-top::after { bottom: 0; left: 14px; right: 14px; background: var(--cyan); height: 3px; }
 .nav-perks { display: flex; gap: 18px; list-style: none; margin: 0; padding: 0; font-size: .78rem; font-weight: 600; color: rgb(255 255 255 / 72%); white-space: nowrap; }
-.nav-perks li { display: inline-flex; align-items: center; gap: 6px; }
+/* Só aparecem as vantagens que cabem ao lado do menu: a que não cabe quebra para a linha de baixo, escondida. */
+.navbar-inner > .nav { flex: none; }
+.navbar-inner > .nav-perks { flex: 1 1 0; min-width: 0; gap: 0 12px; margin-left: -8px; font-size: .74rem; flex-wrap: wrap; justify-content: flex-end; height: 24px; overflow: hidden; }
+.nav-perks li { display: inline-flex; align-items: center; gap: 6px; height: 24px; }
 .nav-perks svg { color: var(--cyan); }
 /* Mega menu: painel na largura da página, abaixo da faixa do menu. */
 .mega { position: absolute; left: 0; right: 0; top: 100%; z-index: 70; background: var(--white); color: var(--ink); border-top: 3px solid var(--blue); box-shadow: 0 30px 60px -30px rgb(5 7 13 / 55%);
@@ -1277,6 +1280,13 @@ body:has(.card-box) .whatsapp { display: none; }
   .head-fav .head-label { display: none; }
   .head-link { padding: 10px; }
   .fav-count { left: auto; right: 0; top: 2px; }
+}
+
+/* Banner principal no computador: arte pronta (1920×900, texto na própria imagem) aparece inteira, sem cortar os lados. */
+@media (min-width: 700px) {
+  .hero--arte .hero-slide { aspect-ratio: 32 / 15; min-height: 0; max-height: 780px; }
+  /* Junto com banner de texto, a altura é a dele: a arte cabe inteira, com faixa escura. */
+  .hero:not(.hero--arte) .hero-slide.is-image-only .hero-photo img { object-fit: contain; }
 }
 
 /* Banner principal no celular: baixo e em paisagem (3:2, arte 1080×720), para as ofertas aparecerem logo na primeira tela. */
