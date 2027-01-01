@@ -2124,3 +2124,91 @@ main:has(> .about-story:last-child) + .foot { margin-top: 0; }
 .mnav-conta b { display: block; }
 .mnav-conta small { color: rgb(255 255 255 / 70%); }
 @media (max-width: 1240px) { .head-conta span { display: none; } }
+
+/* ================================================================ Cards premium (body.cards-premium)
+   Painel → Página inicial → Vitrines inteligentes → "Visual dos cards". Em "clássico" a classe não entra e nada daqui vale. */
+.card-cta { display: none; }
+.card-sep { font-style: normal; }
+.cards-premium .products, .cards-premium .grid { gap: 20px; }
+.cards-premium .card { border-color: #E6E9EE; border-radius: 18px; }
+.cards-premium .card:hover { border-color: var(--blue); box-shadow: 0 22px 44px -28px rgb(8 107 255 / 45%); }
+.cards-premium .card-media { aspect-ratio: 8 / 7; background: linear-gradient(180deg, #F7F8FA, #EEF1F5); }
+.cards-premium .card-media img { padding: 0; }
+.cards-premium .card-flags { z-index: 2; right: 56px; }
+.cards-premium .card-flags .badge { font-size: .68rem; }
+.cards-premium .card-body { gap: 6px; padding: 16px 18px 18px; }
+.cards-premium .card-body .eyebrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; letter-spacing: 0; min-width: 0; }
+.cards-premium .card-brand { font: 800 .74rem/1.2 var(--font); letter-spacing: .1em; text-transform: uppercase; color: var(--ink); white-space: nowrap; }
+.cards-premium .card-cat { font: 600 .72rem/1.2 var(--font); text-transform: none; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cards-premium .card-sep { display: none; }
+.cards-premium .card-body h3 { font: 600 1.02rem/1.3 var(--display); letter-spacing: -.015em; }
+.cards-premium .card-sizes { margin: 2px 0 0; }
+.cards-premium .card-sizes span { border-color: #DDE2EA; background: #F7F8FA; color: var(--ink); }
+.cards-premium .price { padding-top: 10px; }
+.cards-premium .price b { font-size: 1.42rem; letter-spacing: -.03em; }
+.cards-premium .card-save { margin: 0; }
+.cards-premium .card-pay { margin: 0; }
+/* Ordem de leitura: marca, modelo, cor, nota, numerações, preço, botão. */
+.cards-premium .card-body .price { order: 2; }
+.cards-premium .card-body .card-save { order: 3; }
+.cards-premium .card-body .card-pay { order: 4; }
+.cards-premium .card-cta { order: 5; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; margin-top: 8px; border-radius: 999px; background: var(--go); color: var(--ink); font: 800 .92rem/1 var(--font); transition: background .2s; }
+.cards-premium .card:hover .card-cta { background: #1FB457; }
+.cards-premium .card.is-out .card-cta { background: none; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.cards-premium .card-body:focus-visible { outline: 3px solid var(--blue); outline-offset: -3px; border-radius: 18px; }
+/* Comparar: ícone abaixo do coração, sem ocupar o rodapé do card. */
+.cards-premium .card-compare { top: 56px; right: 10px; bottom: auto; width: 38px; height: 38px; min-height: 0; padding: 0; display: grid; place-items: center; border: 0; border-radius: 999px; background: rgb(255 255 255 / 92%); color: var(--ink); box-shadow: var(--shadow-sm); z-index: 3; }
+.cards-premium .card-compare[hidden] { display: none; }
+.cards-premium .card-compare span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.cards-premium .card-compare[aria-pressed="true"] { background: var(--blue); color: var(--white); }
+.cards-premium .card:hover .card-compare { opacity: 1; pointer-events: auto; }
+.cards-premium .card:has(.card-compare:not([hidden])) .card-body { padding-bottom: 18px; }
+@media (max-width: 899px) {
+  .cards-premium .products, .cards-premium .grid { gap: 10px; }
+  .cards-premium .products--rail { gap: 12px; }
+  .cards-premium .products--rail > .card { display: flex !important; }  /* botões alinhados no rodapé dos cards */
+  .cards-premium .card { border-radius: 14px; }
+  .cards-premium .card-body { gap: 5px; padding: 12px; }
+  .cards-premium .card:has(.card-compare:not([hidden])) .card-body { padding-bottom: 12px; }
+  .cards-premium .card-body h3 { font-size: .92rem; }
+  .cards-premium .price b { font-size: 1.2rem; }
+  .cards-premium .card-cta { min-height: 44px; font-size: .88rem; }
+  .cards-premium .card-flags { top: 8px; left: 8px; right: 48px; }
+  .cards-premium .card-compare { width: 34px; height: 34px; top: 50px; right: 8px; }
+}
+
+/* ================================================================ Compre por craque */
+.craques { background: var(--ink); color: var(--white); padding-block: 64px; overflow: hidden; }
+.craques .kicker, .craques .display span { color: var(--blue-light); }
+.craques .sec-lede { color: rgb(255 255 255 / 72%); }
+.craques-lista { display: flex; gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+.craques-lista::-webkit-scrollbar { display: none; }
+.craque { position: relative; flex: 1 0 180px; max-width: 320px; aspect-ratio: 3 / 4; display: flex; align-items: flex-end; overflow: hidden; isolation: isolate; border-radius: 18px; scroll-snap-align: start; color: var(--white); text-decoration: none;
+  background: linear-gradient(165deg, var(--blue) 0%, #0647B0 42%, var(--navy) 78%); }
+.craque-media { position: absolute; inset: 0; z-index: -1; }
+.craque-media img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; transition: transform .5s var(--ease); }
+/* Sem foto do jogador: a chuteira num disco claro sobre o azul. */
+.craque:not(.has-photo) .craque-media { inset: 6% 18% auto; aspect-ratio: 1; border-radius: 50%; background: #F4F6F9; overflow: hidden; }
+.craque:not(.has-photo) .craque-media img { object-fit: contain; object-position: center; padding: 8%; mix-blend-mode: multiply; }
+.craque.has-photo::after { content: ""; position: absolute; inset: 35% 0 0; z-index: -1; background: linear-gradient(180deg, transparent, rgb(5 7 13 / 92%) 72%); }
+.craque:hover .craque-media img { transform: scale(1.04); }
+.craque:focus-visible { outline: 3px solid var(--blue-light); outline-offset: -3px; }
+.craque-body { display: grid; gap: 4px; width: 100%; padding: 16px; }
+.craque-body small { font-size: .76rem; color: rgb(255 255 255 / 78%); }
+.craque-body b { font: 800 clamp(1.25rem, 1.7vw, 1.5rem)/1.05 var(--display); letter-spacing: -.02em; }
+.craque-cta { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-size: .88rem; font-weight: 700; color: var(--white); }
+.craque-cta svg { color: var(--blue-light); transition: transform .2s var(--ease); }
+.craque:hover .craque-cta svg { transform: translateX(4px); }
+.craques .rail-btn { top: 50%; }
+@media (max-width: 899px) {
+  .craques { padding-block: 44px; }
+  .craques-lista { gap: 10px; margin-inline: -16px; padding-inline: 16px; scroll-padding-inline: 16px; }
+  .craque { flex: 0 0 58%; border-radius: 14px; }
+}
+/* Página do craque */
+.catalog-hero--craque .wrap { position: relative; }
+.craque-capa { position: absolute; right: 20px; bottom: 0; width: 190px; aspect-ratio: 3 / 4; border-radius: 14px; overflow: hidden; }
+.craque-capa img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; }
+@media (max-width: 899px) {
+  .craque-capa { position: static; float: right; width: 96px; margin: 0 0 8px 14px; }
+}

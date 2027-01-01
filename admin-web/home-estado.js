@@ -2,10 +2,14 @@
 // Fluxo: tudo é salvo no RASCUNHO (com link de prévia de 2 h); a loja só muda ao PUBLICAR.
 // A loja revalida tudo no servidor (server/vitrine-data.mjs → normalizeHome): links só internos, imagens seguras.
 import { esc, icon, carregando, confirmar } from './ui.js';
+import { limparCraques } from './craques.mjs';
+import { limparVitrines } from './vitrines-inteligentes.mjs';
 import { diferencasVitrine, resumoDiferencas, PUBLICAVEL_SOZINHA } from './vitrine-diff.mjs';
 
 // Mesma ordem de server/vitrine-data.mjs → HOME_SECTIONS. Seções vazias não aparecem na loja.
-export const SECOES = [['oferta-tempo', 'Oferta com cronômetro (banner, texto e contagem)'], ['beneficios', 'Barra de benefícios'], ['categorias', 'Compre por modalidade (categorias)'], ['destaques', 'Chuteiras em destaque (seleção da loja)'], ['premium', 'Chuteiras Premium (coleção)'], ['clientes', 'Quem comprou, recebeu (fotos de clientes)'], ['ofertas', 'Ofertas'], ['promocoes-especiais', 'Promoções especiais (brindes e descontos)'], ['mais-vendidos', 'Mais vendidos'], ['novidades', 'Novidades'], ['bolas-acessorios', 'Bolas e acessórios'], ['promo', 'Banners promocionais'], ['editorial', 'Para cada jogo, uma escolha'], ['avaliacoes', 'Avaliações de clientes'], ['confianca', 'Compra segura e políticas'], ['chamada', 'Chamada final para compra'], ['sobre', 'Nossa história (resumo da página Sobre nós)']];
+export const SECOES = [['oferta-tempo', 'Oferta com cronômetro (banner, texto e contagem)'], ['beneficios', 'Barra de benefícios'], ['categorias', 'Compre por modalidade (categorias)'], ['craques', 'Compre por craque (jogadores)'], ['destaques', 'Chuteiras em destaque (seleção da loja)'], ['premium', 'Chuteiras Premium (coleção)'], ['clientes', 'Quem comprou, recebeu (fotos de clientes)'], ['ofertas', 'Ofertas'], ['promocoes-especiais', 'Promoções especiais (brindes e descontos)'], ['mais-vendidos', 'Mais vendidos'], ['novidades', 'Novidades'], ['bolas-acessorios', 'Bolas e acessórios'], ['promo', 'Banners promocionais'], ['editorial', 'Para cada jogo, uma escolha'], ['avaliacoes', 'Avaliações de clientes'], ['confianca', 'Compra segura e políticas'], ['chamada', 'Chamada final para compra'], ['sobre', 'Nossa história (resumo da página Sobre nós)']];
+/** Seções que nascem desligadas (iguais às de server/vitrine-data.mjs). */
+const DESLIGADAS = ['craques'];
 // As 4 modalidades + atalhos de coleção/departamento (só aparecem na loja quando têm produto publicado).
 export const CATS = [['campo', 'Campo', 'Gramado natural'], ['society', 'Society', 'Grama sintética'], ['futsal', 'Futsal', 'Quadra'], ['trava-mista', 'Trava mista', 'Gramado macio'],
   ['premium', 'Linha Premium', 'Alto desempenho'], ['bolas', 'Bolas', 'Campo, society e futsal'], ['bolsas', 'Bolsas e mochilas', 'Leve tudo pro jogo'], ['garrafas', 'Garrafas', 'Hidratação'], ['acessorios', 'Acessórios', 'Caneleiras, meias e mais']];
@@ -50,7 +54,7 @@ const padrao = () => ({
   topbar: { active: true, items: topoPadrao() },
   banners: [{ active: true, name: 'Banner padrão', eyebrow: 'Coleção de campo, society e futsal', title: 'SEU PRÓXIMO JOGO COMEÇA AQUI.', subtitle: 'Encontre a chuteira ideal para seu estilo de jogo.', cta1: { label: 'Explorar chuteiras', href: '/catalogo' }, cta2: { label: 'Encontre seu modelo', href: '/guia' }, image_desktop: '', image_mobile: '', product_slug: '', text_visible: true, starts_at: '', ends_at: '' }],
   categories: CATS.map(([slug]) => ({ slug, active: true, image_key: '', product_slug: '', text: '' })),
-  sections: SECOES.map(([id]) => ({ id, active: true })),
+  sections: SECOES.map(([id]) => ({ id, active: !DESLIGADAS.includes(id) })),
   featured: [], promo_banners: [], perks: vantagensPadrao(),
 });
 export const novoBanner = () => ({ active: true, name: '', eyebrow: '', title: '', subtitle: '', cta1: { label: 'Ver chuteiras', href: '/catalogo' }, cta2: { label: '', href: '' }, image_desktop: '', image_mobile: '', image_phone: '', product_slug: '', text_visible: true, starts_at: '', ends_at: '' });
@@ -79,9 +83,11 @@ export function completar(c) {
     if (id === 'sobre') { sec.push({ id, active: true }); return; } // institucional fecha a página, como na loja
     let at = 0;
     for (let j = i - 1; j >= 0; j--) { const k = sec.findIndex((s) => s.id === SECOES[j][0]); if (k >= 0) { at = k + 1; break; } }
-    sec.splice(at, 0, { id, active: true });
+    sec.splice(at, 0, { id, active: !DESLIGADAS.includes(id) });
   });
   c.sections = sec;
+  c.vitrines = limparVitrines(c.vitrines);
+  c.craques = limparCraques(c.craques);
   c.featured = Array.isArray(c.featured) ? c.featured : [];
   c.promo_banners = (Array.isArray(c.promo_banners) ? c.promo_banners : []).map((p) => ({ ...novoPromo(), ...p }));
   c.flash_offer = c.flash_offer && typeof c.flash_offer === 'object' ? { ...novaOferta(), ...c.flash_offer } : null;
@@ -109,8 +115,8 @@ export async function carregarHome(ctx) {
       return r;
     },
     async publicar() { const r = await call('publicar', { revisao: h.revisao }); h.revisao = r.revisao; h.temRascunho = false; h.publicadoEm = new Date().toISOString(); return r; },
-    /** Publica só uma parte (ex.: 'offer_page'); o resto do rascunho continua esperando (migração 055). */
-    async publicarParte(parte) { const r = await call('publicar_parte', { revisao: h.revisao, partes: [parte] }); h.revisao = r.revisao; return r; },
+    /** Publica só uma ou mais partes (ex.: 'offer_page'); o resto do rascunho continua esperando (migração 055). */
+    async publicarParte(...partes) { const r = await call('publicar_parte', { revisao: h.revisao, partes }); h.revisao = r.revisao; return r; },
     async descartar() { const r = await call('descartar', { revisao: h.revisao }); h.revisao = r.revisao; return r; },
     linkPrevia: () => (h.previa ? ctx.loja + '/previa-home/' + h.previa : ''),
   };

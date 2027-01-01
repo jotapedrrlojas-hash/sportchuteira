@@ -86,14 +86,18 @@ export function catalogRepository(db) {
     async list(filters) {
       const hasModels = await models();
       const collapse = hasModels && !filters.model && !filters.ungrouped;
+      // `limit` e `slugs` só vêm do servidor (fileiras da home e páginas dos craques), nunca do endereço.
+      const perPage = filters.limit ?? pageSize;
       const args = [filters.q, filters.category, filters.brand, filters.size, filters.pitch,
-        filters.min, filters.max, filters.available, filters.sale, pageSize, (filters.page - 1) * pageSize];
+        filters.min, filters.max, filters.available, filters.sale, perPage, (filters.page - 1) * perPage];
       // Filtros da migração 020 entram só quando usados (o SQL base funciona sem ela).
       const extra = [];
       if (filters.department) { args.push(filters.department); extra.push(`AND category_slug IN (SELECT slug FROM sports.categories WHERE department = $${args.length})`); }
       if (filters.collection) { args.push(filters.collection); extra.push(`AND product_id IN (SELECT product_id FROM sports.public_collection_products WHERE collection_slug = $${args.length})`); }
       if (filters.color) { args.push(colorStem(filters.color)); extra.push(`AND position($${args.length} in lower(coalesce(color_label, ''))) > 0`); }
       if (filters.model && hasModels) { args.push(filters.model); extra.push(`AND product_id IN (SELECT product_id FROM sports.catalog_models WHERE model_key = $${args.length})`); }
+      if (filters.slugs) { args.push(filters.slugs); extra.push(`AND slug = ANY($${args.length}::text[])`); }
+      const slugsArg = args.length;
       const modelJoin = hasModels ? 'LEFT JOIN (SELECT product_id AS model_product, model_key FROM sports.catalog_models) cm ON cm.model_product = catalog_items.product_id' : '';
       const modelCol = hasModels ? `, coalesce(cm.model_key, 'produto-' || catalog_items.slug)` : '';
       // Ordenação por avaliação: junta a média só quando pedida (a view é da migração 017).
@@ -102,7 +106,9 @@ export function catalogRepository(db) {
       // Novidades: os 24 modelos publicados mais recentemente.
       if (filters.newest) extra.push('AND published_at >= (SELECT min(published_at) FROM (SELECT published_at FROM sports.catalog_items GROUP BY product_id, published_at ORDER BY published_at DESC LIMIT 24) n)');
       const having = filters.soldOnly ? 'HAVING sum(units_sold) > 0' : '';
-      const ordering = sortOrders.get(filters.order) ?? sortOrders.get('relevancia');
+      // Lista escolhida no painel: sem busca nem outra ordenação, vale a ordem do painel.
+      const ordering = filters.slugs && !filters.q && filters.order === 'relevancia' ? `array_position($${slugsArg}::text[], slug)`
+        : sortOrders.get(filters.order) ?? sortOrders.get('relevancia');
       const { rows } = await db.query(`
         WITH grouped AS (
           SELECT product_id, slug, product_name, category_name, brand_name, category_slug${modelCol ? modelCol + ' AS model_key' : ''},
@@ -145,13 +151,13 @@ export function catalogRepository(db) {
       return rows[0];
     },
     /** Cards de produtos escolhidos (seleção da loja), na ordem pedida. Só produtos publicados. */
-    async cards(slugs) {
-      const list = [...new Set(slugs)].filter((s) => slugPattern.test(s)).slice(0, 24);
+    async cards(slugs, max = 24) {
+      const list = [...new Set(slugs)].filter((s) => slugPattern.test(s)).slice(0, max);
       if (!list.length) return [];
       const hasModels = await models();
       const { rows } = await db.query(`
         SELECT m.*, i.storage_key, i.alt_text, colors.color_count,
-          CASE WHEN colors.color_count = 1 THEN colors.first_label END AS color_label, ${CARD_EXTRAS('m')}${hasModels ? ', ' + MODEL_COLORS('m') : ''}
+          CASE WHEN colors.color_count = 1 THEN colors.first_label END AS color_label, ${CARD_EXTRAS('m')}${hasModels ? ', ' + MODEL_COLORS('m') + `, (SELECT mk.model_key FROM sports.catalog_models mk WHERE mk.product_id = m.product_id LIMIT 1) AS model_key` : ''}
         FROM (
           SELECT product_id, slug, product_name, category_name, brand_name, category_slug, published_at,
             min(current_price_cents) AS price, min(price_cents) FILTER (WHERE sale_price_cents IS NOT NULL) AS list_price,
@@ -169,11 +175,12 @@ export function catalogRepository(db) {
       return list.map((s) => bySlug.get(s)).filter(Boolean);
     },
     /** Opções de filtro. Com departamento (migração 020), só as do departamento (ex.: numerações de chuteira). */
-    async facets(department = '', collection = '') {
+    async facets(department = '', collection = '', slugs = null) {
       const args = [];
       const conds = [];
       if (department) { args.push(department); conds.push(`category_slug IN (SELECT slug FROM sports.categories WHERE department = $${args.length})`); }
       if (collection) { args.push(collection); conds.push(`product_id IN (SELECT product_id FROM sports.public_collection_products WHERE collection_slug = $${args.length})`); }
+      if (slugs) { args.push(slugs); conds.push(`slug = ANY($${args.length}::text[])`); }
       const scope = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
       const and = scope ? scope + ' AND' : 'WHERE';
       const { rows } = await db.query(`

@@ -759,7 +759,7 @@
   /* ---------- Funil próprio e anônimo: sem cookie e sem dados pessoais (server/funil.mjs) ----------
      Também deixa os eventos no window.dataLayer, no formato do GA4, para um gerenciador de tags futuro. */
   var beacon = function (data) {
-    if (/^\/previa-home\//.test(location.pathname)) return;
+    if (/^\/previa-(?:home|craque)\//.test(location.pathname)) return;
     try {
       var body = JSON.stringify(data);
       if (navigator.sendBeacon) navigator.sendBeacon('/e', new Blob([body], { type: 'text/plain' }));

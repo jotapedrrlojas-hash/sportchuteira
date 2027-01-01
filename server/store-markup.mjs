@@ -537,7 +537,7 @@ export function productCard(p, base, { local = false, eager = false, href = null
     (out ? '<span class="badge badge--out card-out">Esgotado</span>' : '') +
     `<button type="button" class="card-fav" data-fav="${esc(p.slug)}" data-fav-name="${esc(p.product_name)}" aria-pressed="false" aria-label="Salvar ${esc(p.product_name)} nos favoritos" hidden>${icon('heart', 18)}</button>` +
     (out ? '' : `<a class="card-quick" href="${link}#comprar" tabindex="-1">${shoeSizes.length ? (shoe ? 'Escolher numeração' : 'Escolher tamanho') : 'Ver opções'} ${icon('arrow', 16)}</a>`) +
-    `</div><a class="card-body" href="${link}"><p class="eyebrow">${esc([p.brand_name, p.category_name].filter(Boolean).join(' · '))}</p>` +
+    `</div><a class="card-body" href="${link}"><p class="eyebrow">${[p.brand_name && `<span class="card-brand">${esc(p.brand_name)}</span>`, p.category_name && `<span class="card-cat">${esc(p.category_name)}</span>`].filter(Boolean).join('<i class="card-sep"> · </i>')}</p>` +
     `<h3>${esc(p.product_name)}</h3>` +
     (color ? `<p class="card-color">${esc(color)}</p>` : '') +
     (rating?.count ? `<p class="card-rating">${stars(rating.avg, { size: 12 })}<span>${esc(String(rating.avg).replace('.', ','))} (${rating.count})</span></p>` : '') +
@@ -546,7 +546,8 @@ export function productCard(p, base, { local = false, eager = false, href = null
     `<p class="card-pay">${icon('pix', 13)} ${cardPayments ? 'Pix ou cartão de crédito' : 'Pagamento via Pix'}</p>` +
     (shoeSizes.length && !out ? `<p class="card-sizes" aria-label="${shoe ? 'Numerações' : 'Tamanhos'} disponíveis: ${esc(shoeSizes.join(', '))}">${shoeSizes.slice(0, 6).map((x) => `<span>${esc(x)}</span>`).join('')}${shoeSizes.length > 6 ? `<span>+${shoeSizes.length - 6}</span>` : ''}</p>`
       : `<p class="card-stock ${out ? 'is-out' : 'is-ok'}">${out ? 'Sem estoque no momento' : 'Disponível'}</p>`) +
-    '</a>' +
+    // Botão do card novo (body.cards-premium em store.css); no visual clássico fica escondido. O card inteiro já é o link.
+    `<span class="card-cta" aria-hidden="true">${out ? 'Ver produto' : 'Comprar'} ${icon('arrow', 16)}</span></a>` +
     // Comparar: só aparece com JavaScript (ui.js); a lista fica no próprio navegador.
     `<button type="button" class="card-compare" data-compare="${esc(p.slug)}" data-compare-name="${esc(p.product_name)}" aria-pressed="false" hidden>${icon('swap', 16)}<span>Comparar</span></button>` +
     '</article>';
@@ -686,7 +687,7 @@ export function productJsonLd(p, { origin, price, inStock, image, rating = null 
 export function robotsTxt({ origin, index }) {
   if (!index) return 'User-agent: *' + NL + 'Disallow: /' + NL;
   return ['User-agent: *', 'Allow: /', 'Disallow: /admin', 'Disallow: /carrinho', 'Disallow: /checkout', 'Disallow: /rastreio/',
-    'Disallow: /catalogo/sugestoes', 'Disallow: /previa-home/', origin ? 'Sitemap: ' + new URL('/sitemap.xml', origin).href : ''].filter(Boolean).join(NL) + NL;
+    'Disallow: /catalogo/sugestoes', 'Disallow: /previa-home/', 'Disallow: /previa-craque/', origin ? 'Sitemap: ' + new URL('/sitemap.xml', origin).href : ''].filter(Boolean).join(NL) + NL;
 }
 
 export function sitemapXml(origin, paths) {
