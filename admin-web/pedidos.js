@@ -77,8 +77,10 @@ async function detalhe(p, ctx) {
   const d = painelLateral({ titulo: 'Pedido #' + p.numero, subtitulo: esc(dataHora(p.criado)) + ' · ' + badgePedido(p.status), largura: 'md' });
   d.corpo.innerHTML = skeleton('detalhe');
   let info;
-  let comprador = null, fila = null;
-  try { [info, comprador, fila] = await Promise.all([ctx.rpc('detalhe_pedido', { numero: p.numero }), compradorDoPedido(ctx, p.numero), detalheFila(ctx, p.numero)]); }
+  let comprador = null, fila = null, extra = null;
+  try { [info, comprador, fila, extra] = await Promise.all([ctx.rpc('detalhe_pedido', { numero: p.numero }), compradorDoPedido(ctx, p.numero), detalheFila(ctx, p.numero),
+    // Oferta adicional do carrinho (migração 082); sem ela, nada aparece.
+    ctx.request('/rest/v1/rpc/sc_order_bump', { acao: 'pedido', dados: { numero: p.numero } }).catch(() => null)]); }
   catch (e) { d.corpo.innerHTML = empty({ icone: 'alert', titulo: 'Não foi possível carregar o pedido', texto: esc(e.message) }); return; }
   const [pagT, pagTom] = pagamentoDoPedido(p.status);
   const podeEnviar = ctx.pode('pedidos') && ['confirmed', 'preparing', 'shipped'].includes(p.status);
@@ -96,7 +98,7 @@ async function detalhe(p, ctx) {
       '<p class="muted">Cliente pagou e o pedido não saiu de “Aguardando pagamento”? Consulte a cobrança direto no gateway (Mercado Pago, Stripe ou Pix). Só consulta: não gera cobrança nova. O pedido só é confirmado se o gateway disser que está pago, com o valor certo.</p>' +
       `<div class="row"><button type="button" class="btn btn--primary btn--sm" data-conferir>${icon('refresh', 15)} Consultar pagamento</button></div><div data-conferir-resultado></div></div></section>` : '') +
     `<section class="card"><div class="card-head"><h3>${icon('box', 18)} Produtos (${info.itens.length})</h3></div><div class="card-body"><div class="items">` +
-    info.itens.map((v) => `<div class="item"><div><b>${esc(v.nome)}</b><small>BR ${esc(v.tamanho)} · ${esc(v.cor)} · <span class="mono">${esc(v.sku)}</span></small></div><div class="text-right"><b>${esc(brl(v.unitario * v.quantidade))}</b><small>${esc(v.quantidade)} × ${esc(brl(v.unitario))}</small></div></div>`).join('') +
+    info.itens.map((v) => `<div class="item"><div><b>${esc(v.nome)}</b><small>BR ${esc(v.tamanho)} · ${esc(v.cor)} · <span class="mono">${esc(v.sku)}</span></small>${extra?.sku === v.sku ? `<small>${badge('Oferta adicional', 'info')} ${extra.desconto ? 'Preço normal ' + esc(brl(extra.preco_normal)) + ' · desconto de ' + esc(brl(extra.desconto)) : esc(extra.oferta)}</small>` : ''}</div><div class="text-right"><b>${esc(brl(v.unitario * v.quantidade))}</b><small>${esc(v.quantidade)} × ${esc(brl(v.unitario))}</small></div></div>`).join('') +
     '</div></div></section>' +
     `<section class="card"><div class="card-head"><h3>${icon('money', 18)} Valores</h3></div><div class="card-body"><div class="totals"><div><span>Subtotal</span><span>${esc(brl(info.subtotal))}</span></div>` +
     (info.desconto ? `<div><span>Desconto</span><span class="text-success">− ${esc(brl(info.desconto))}</span></div>` : '') +
