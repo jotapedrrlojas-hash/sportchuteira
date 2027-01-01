@@ -2,7 +2,7 @@
 // prévia ao vivo e publicação separada. Usa o mesmo rascunho da Página inicial (sc_home): a posição e o liga/desliga da
 // seção continuam lá, em "Seções e ordem". Migração 083 (sem ela, publica junto com a página inicial).
 import { esc, icon, badge, cabecalho, carregando, campo, confirmar } from './ui.js';
-import { CRAQUES_TEXTOS, CTA_PADRAO, LIMITE_CRAQUES, limparCraques, textoCraques, slugCraque, craqueLink, sugerirProdutos } from './craques.mjs';
+import { CRAQUES_TEXTOS, CTA_PADRAO, LIMITE_CRAQUES, limparCraques, textoCraques, slugCraque, craqueLink, CRAQUES_LINK, sugerirProdutos } from './craques.mjs';
 import { carregarHome } from './home-estado.js';
 import { seletorImagem, campoImagem } from './sobre-pagina.js';
 import { baseProdutos, escolherProdutos, resumoProdutos } from './seletor-produtos.js';
@@ -64,11 +64,15 @@ export async function craquesPagina(box, ctx) {
     box.innerHTML = cabecalho('Compre por craque', 'Escolha os jogadores, as fotos e as chuteiras de cada coleção. Nada muda na loja até publicar.',
       `<a class="btn btn--secondary" href="#/home">${icon('home', 16)} Posição na página inicial</a>` +
       `<button type="button" class="btn btn--primary" data-publicar>${icon('check', 16)} Publicar craques</button>`) +
-      (ligada ? '' : `<div class="notice notice--warning">${icon('alert', 18)}<div>A seção está desligada na página inicial. Para mostrar, ligue “Compre por craque” em <a href="#/home">Página inicial → Seções e ordem</a> e escolha a posição.</div></div>`) +
+      (ligada ? '' : `<div class="notice notice--warning">${icon('alert', 18)}<div>A seção está desligada na página inicial. Para mostrar, ligue “Compre por craque” em <a href="#/home">Página inicial → Seções e ordem</a> e escolha a posição. Os links abaixo funcionam mesmo com ela desligada.</div></div>`) +
       (secoesMudaram && !levaSecoes ? `<div class="notice notice--warning">${icon('alert', 18)}<div>Há outras mudanças de seções no rascunho da página inicial. Publicar aqui leva só os jogadores; ligar ou mover a seção vai junto quando você publicar a <a href="#/home">Página inicial</a>.</div></div>` : '') +
       '<div class="sobre-aba craques-aba"><div class="sobre-aba__form">' +
       '<section class="card"><div class="card-head"><div><h2>Textos da seção</h2><p>Campo vazio usa o texto padrão.</p></div><span data-situacao></span></div><div class="card-body form">' +
       Object.entries(CRAQUES_TEXTOS).map(([k, [rotulo, max, padrao]]) => campo(rotulo, `<input data-texto="${k}" maxlength="${max}" value="${esc(cfg[k] || '')}" placeholder="${esc(padrao)}">`)).join('') + '</div></section>' +
+      '<section class="card"><div class="card-head"><div><h2>Links para banner e menu</h2><p>Cole em Banners → Botão principal · link. Valem depois de publicar.</p></div></div><div class="card-body form">' +
+      `<label class="switch"><input type="checkbox" data-menu${cfg.menu === false ? '' : ' checked'}> Mostrar em Coleções, no menu da loja</label><ul class="craques-links">` +
+      [[CRAQUES_LINK, 'Todos os craques'], ...cfg.players.filter((p) => p.name && p.slug && !motivo(p)).map((p) => [p.href || craqueLink(p.slug), p.name])].map(([link, nome]) =>
+        `<li><span><b>${esc(nome)}</b><span class="mono">${esc(link)}</span></span><button type="button" class="btn btn--secondary btn--sm" data-copiar-link="${esc(link)}" aria-label="Copiar link: ${esc(nome)}">${icon('copy', 14)} Copiar</button></li>`).join('') + '</ul></div></section>' +
       `<section class="card"><div class="card-head"><div><h2>Jogadores</h2><p>A ordem aqui é a ordem dos cards. O card aparece quando tem produto publicado ou link próprio.</p></div></div><div class="card-body stack">` +
       cfg.players.map(jogador).join('') +
       (cfg.players.length < LIMITE_CRAQUES.jogadores ? `<div class="row"><button type="button" class="btn btn--secondary" data-novo>${icon('plus', 16)} Adicionar jogador</button></div>` : '') + '</div></section>' +
@@ -104,6 +108,10 @@ export async function craquesPagina(box, ctx) {
 
   const ligar = () => {
     for (const el of box.querySelectorAll('[data-texto]')) el.oninput = () => { const v = el.value.trim(); if (v) cfg[el.dataset.texto] = v; else delete cfg[el.dataset.texto]; atualizar(); };
+    box.querySelector('[data-menu]').onchange = (e) => { if (e.target.checked) delete cfg.menu; else cfg.menu = false; atualizar(); };
+    for (const b of box.querySelectorAll('[data-copiar-link]')) b.onclick = async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copiarLink); ctx.aviso(`Link copiado: ${b.dataset.copiarLink}`); } catch { ctx.aviso(`Copie o link: ${b.dataset.copiarLink}`); }
+    };
     for (const el of box.querySelectorAll('[data-j]')) el.oninput = () => {
       const [i, k] = el.dataset.j.split(':'), p = cfg.players[Number(i)], caixa = el.closest('[data-jogador]');
       const seguia = k === 'name' && (!p.slug || p.slug === slugCraque(p.name)) && !salvo.players.some((x) => x.slug === p.slug);

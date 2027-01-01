@@ -84,7 +84,7 @@ function detalhe(k, a, d, nomes) {
     const campos = [...new Set([...Object.keys(a), ...Object.keys(d)])].filter((c) => a[c] !== d[c]);
     return campos.length ? plural(campos.length, 'texto', 'textos') + ' (' + campos.map((c) => (CAMPO_OFERTA[c] || c) + (d[c] ? '' : ' volta ao padrão')).join(', ') + ')' : '';
   }
-  if (k === 'craques') return [['kicker', 'title', 'subtitle'].some((c) => a[c] !== d[c]) && 'textos da seção', lista(a.players, d.players, (p) => p.name, 'jogador', 'jogadores')].filter(Boolean).join('; ');
+  if (k === 'craques') return [['kicker', 'title', 'subtitle'].some((c) => a[c] !== d[c]) && 'textos da seção', a.menu !== d.menu && 'menu Coleções', lista(a.players, d.players, (p) => p.name, 'jogador', 'jogadores')].filter(Boolean).join('; ');
   if (k === 'vitrines') {
     const fixos = FIXAVEIS.filter(([id]) => !igual(a.fixos[id], d.fixos[id])).map(([, nome]) => nome);
     return [a.inteligente !== d.inteligente && (d.inteligente ? 'variedade ligada' : 'variedade desligada'), a.cards !== d.cards && (d.cards === 'premium' ? 'cards novos' : 'cards clássicos'),

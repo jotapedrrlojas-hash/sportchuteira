@@ -36,6 +36,8 @@ export async function colecoes(box, ctx) {
       `<td><label class="switch"><input type="checkbox" data-vis-col${c.visivel ? ' checked' : ''}${dis}> ${c.visivel ? 'Sim' : 'Não'}</label></td>` +
       `<td class="actions-col">${c.modo === 'manual' ? `<button type="button" class="btn btn--primary btn--sm" data-produtos>${icon('box', 15)} Produtos</button>` : ''}` +
       `${podeEditar ? ` <button type="button" class="btn btn--secondary btn--sm" data-editar-col>Editar</button>` : ''}</td></tr>`).join('') +
+    `<tr><td class="cell-first"><b>Compre por craque</b><br><small class="muted">Página /craques, com os jogadores publicados</small></td><td>Jogadores e produtos escolhidos no painel</td><td class="num">—</td><td><small class="muted">Na tela dos craques</small></td>` +
+      `<td class="actions-col"><a class="btn btn--secondary btn--sm" href="#/craques">Editar craques</a></td></tr>` +
     '</tbody></table></div></section>' +
     porDep.map(([d, lista]) => `<section class="card mt-3"><div class="card-head"><h2>${esc(DEPARTAMENTOS[d])}</h2></div><div class="table-wrap"><table class="table"><thead><tr><th>Categoria</th><th>Departamento</th><th class="num">Publicados</th><th>Nome no menu</th><th>Ordem</th><th>Menu</th><th></th></tr></thead><tbody>` +
       lista.map(linhaCat).join('') + '</tbody></table></div></section>').join('');

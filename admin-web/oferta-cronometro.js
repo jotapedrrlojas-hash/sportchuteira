@@ -3,7 +3,7 @@
 // A loja revalida tudo (server/vitrine-data.mjs → normalizeFlashOffer) e tira a seção do ar na data de término.
 import { esc, icon, badge, cabecalho, campo, carregando, confirmar } from './ui.js';
 import { carregarHome, barraPublicacao, ligarBarra, novaOferta, paraLocal, deLocal } from './home-estado.js';
-import { biblioteca, DESTINOS } from './banners.js';
+import { biblioteca, destinosCom } from './banners.js';
 import { resumoDiferencas } from './vitrine-diff.mjs';
 
 const LINK = /^\/(?!\/)[^\s<>"'\\]*$/;
@@ -49,7 +49,7 @@ export async function ofertaCronometro(box, ctx) {
     '<section class="card"><div class="card-head"><div><h2>Texto e link</h2></div></div><div class="card-body form">' +
     campo('Título', `<input data-campo="title" maxlength="60" value="${esc(o.title)}" placeholder="Ofertas por tempo limitado 🚨">`, 'Aparece em maiúsculas, acima do cronômetro.') +
     campo('Texto (opcional)', `<textarea data-campo="text" maxlength="160" rows="2">${esc(o.text)}</textarea>`) +
-    `<datalist id="oferta-destinos">${DESTINOS.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('')}</datalist><div class="form-grid">` +
+    `<datalist id="oferta-destinos">${destinosCom(h.config).map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('')}</datalist><div class="form-grid">` +
     campo('Ao tocar, abrir', `<input data-campo="href" list="oferta-destinos" maxlength="300" value="${esc(o.href)}" placeholder="/catalogo?promocao=1">`, 'Página da loja, começando com “/”.') +
     campo('Botão (opcional)', `<input data-campo="label" maxlength="32" value="${esc(o.label)}" placeholder="Ver ofertas">`, 'Vazio = sem botão.') + '</div></div></section>' +
     '<section class="card"><div class="card-head"><div><h2>Cronômetro</h2><p>Use a data em que a oferta termina de verdade. Sem data, a seção aparece sem contagem.</p></div></div><div class="card-body form">' +

@@ -23,6 +23,8 @@ export const craquesIniciais = () => INICIAIS.map(([slug, name]) => ({ slug, nam
 
 /** "Vini Jr." → "vini-jr" (endereço da página do craque). */
 export const slugCraque = (nome) => String(nome ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '');
+/** Página com todos os craques: o link para banner, menu e anúncio. */
+export const CRAQUES_LINK = '/craques';
 export const craqueLink = (slug) => '/craques/' + encodeURIComponent(slug);
 
 /** Valida o que veio do painel: links só internos, imagens do próprio Storage, produtos por ID (e identificador). Nunca lança. */
@@ -30,6 +32,7 @@ export function limparCraques(raw) {
   const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const out = {};
   for (const [k, [, max, padrao]] of Object.entries(CRAQUES_TEXTOS)) { const s = str(r[k], max); if (s && s !== padrao) out[k] = s; }
+  if (r.menu === false) out.menu = false; // padrão: aparece em Coleções, no menu da loja
   const usados = new Set();
   out.players = (Array.isArray(r.players) ? r.players : craquesIniciais()).slice(0, LIMITE_CRAQUES.jogadores).map((p) => {
     const name = str(p?.name, 40), slug = SLUG.test(str(p?.slug, 60)) ? str(p.slug, 60) : slugCraque(name);
