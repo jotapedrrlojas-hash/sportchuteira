@@ -8,6 +8,7 @@ import type {
   TemplateId,
   TemplateSalvo,
 } from "../../compartilhado/tipos.ts";
+import { cabeInteira } from "../foto.ts";
 import { api, useLoja } from "../loja.tsx";
 import { Confirmar, Vazio } from "../pecas.tsx";
 
@@ -55,6 +56,19 @@ export const Criar: React.FC = () => {
       mudar((s) => ({ criativos: [r.criativo, ...s.criativos] }));
       location.hash = `#/editor/${r.criativo.id}`;
     });
+  /** Foto de produto nasce inteira; a que encosta na borda segue preenchendo a tela. */
+  const montar = async (nome: string, dados: Dados) => {
+    const porId = new Map(takes.map((t) => [t.id, t]));
+    const prontos = await Promise.all(
+      dados.takes.map(async (t) => {
+        const fonte = porId.get(t.takeId);
+        return fonte && (await cabeInteira(fonte))
+          ? { ...t, inteira: true }
+          : t;
+      }),
+    );
+    await criar(nome, { ...dados, takes: prontos });
+  };
   const escolha = (
     valor: string,
     aoMudar: (v: string) => void,
@@ -98,7 +112,7 @@ export const Criar: React.FC = () => {
           onSubmit={(e) => {
             e.preventDefault();
             const nome = tpl === "comparacao" ? `${A} × ${B}` : A;
-            void criar(
+            void montar(
               `${TEMPLATES[tpl].nome} · ${nome}`,
               novoCriativo(
                 tpl,

@@ -87,6 +87,8 @@ export const TakeUsadoSchema = z.object({
   ...enquadramento,
   rotulo: texto(60),
   lado: z.enum(["A", "B"]),
+  /** A foto aparece toda, com o fundo dela continuando até a borda. Sem isto, ela preenche a tela e perde as laterais. */
+  inteira: z.boolean().optional(),
 });
 export type TakeUsado = z.infer<typeof TakeUsadoSchema>;
 
@@ -111,12 +113,16 @@ export const DadosSchema = z.object({
         z.object({
           rotulo: texto(20),
           centavos: z.number().int().min(0).max(99_999_999),
+          /** Quantos pares este preço compra; só nos preços puxados da loja. */
+          pares: z.number().int().min(1).max(3).optional(),
         }),
       )
       .max(3),
     freteGratis: z.boolean(),
     etiqueta: z.boolean(),
     duracao: z.number().min(1).max(8),
+    /** Produto da loja de onde vieram os preços; conferido antes de renderizar. */
+    loja: texto(160).optional(),
   }),
   trilha: z.object({
     takeId: texto(40).nullable(),
@@ -153,7 +159,11 @@ export type Trabalho = {
   id: string;
   nome: string;
   composicao: string;
+  tipo: "video" | "imagem";
+  /** Largura x altura do PNG; nulo nos vídeos. */
+  formato: string | null;
   criativoId: string | null;
+  imagemId: string | null;
   status: StatusTrabalho;
   etapa: string;
   progresso: number;

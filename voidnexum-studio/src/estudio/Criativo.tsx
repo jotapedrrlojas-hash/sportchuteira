@@ -7,7 +7,7 @@ import {
   Sequence,
   useCurrentFrame,
 } from "remotion";
-import { linhaDoTempo } from "../../compartilhado/montagem.ts";
+import { encaixe, linhaDoTempo } from "../../compartilhado/montagem.ts";
 import { FPS } from "../../compartilhado/tipos.ts";
 import type {
   PropsCriativo,
@@ -27,6 +27,59 @@ const tamanho = (texto: string, max: number, largura = 940) => {
   const palavra = Math.max(1, ...texto.split(/\s+/).map((p) => p.length));
   const linhas3 = Math.sqrt((largura * 3) / (0.42 * Math.max(1, texto.length)));
   return Math.round(Math.min(max, largura / (palavra * 0.5), linhas3 * 11));
+};
+
+/** A foto toda, com a beirada dela esticada até o fim do quadro: o fundo continua sem emenda. */
+const FotoInteira: React.FC<{ take: TakeResolvido; altura: number }> = ({
+  take,
+  altura,
+}) => {
+  const c = encaixe(take, altura);
+  const img = (estilo: React.CSSProperties) => (
+    <Img
+      src={take.url}
+      style={{ position: "absolute", maxWidth: "none", ...estilo }}
+    />
+  );
+  const faixa = (onde: React.CSSProperties, foto: React.CSSProperties) => (
+    <div style={{ position: "absolute", overflow: "hidden", ...onde }}>
+      {img(foto)}
+    </div>
+  );
+  const acima = Math.ceil(c.top) + 1;
+  const abaixo = Math.ceil(altura - c.top - c.height) + 1;
+  const antes = Math.ceil(c.left) + 1;
+  const depois = Math.ceil(1080 - c.left - c.width) + 1;
+  const { left, top, width, height } = c;
+  return (
+    <>
+      {acima > 1
+        ? faixa(
+            { left: 0, right: 0, top: 0, height: acima },
+            { left, width, top: 0, height: acima * 200 },
+          )
+        : null}
+      {abaixo > 1
+        ? faixa(
+            { left: 0, right: 0, bottom: 0, height: abaixo },
+            { left, width, bottom: 0, height: abaixo * 200 },
+          )
+        : null}
+      {antes > 1
+        ? faixa(
+            { top: 0, bottom: 0, left: 0, width: antes },
+            { top, height, left: 0, width: antes * 200 },
+          )
+        : null}
+      {depois > 1
+        ? faixa(
+            { top: 0, bottom: 0, right: 0, width: depois },
+            { top, height, right: 0, width: depois * 200 },
+          )
+        : null}
+      {img(c)}
+    </>
+  );
 };
 
 /** Recorte 9:16 do take; `altura` menor que 1920 mostra só a faixa central. */
@@ -61,7 +114,11 @@ const TakeEstudio: React.FC<{
         <AbsoluteFill
           style={{ scale: interpolate(frame, [0, duracao], [1, 1.06]) }}
         >
-          <Img src={take.url} style={style} />
+          {take.inteira ? (
+            <FotoInteira take={take} altura={altura} />
+          ) : (
+            <Img src={take.url} style={style} />
+          )}
         </AbsoluteFill>
       )}
     </AbsoluteFill>

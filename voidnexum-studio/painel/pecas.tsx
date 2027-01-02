@@ -7,6 +7,8 @@ const TRACOS = {
   biblioteca: "M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z",
   criar: "M12 5v14M5 12h14",
   criativos: "M7 3h10v18H7zM10.5 9l4 3-4 3z",
+  imagens: "M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01",
+  loja: "M4 9l2-5h12l2 5M5 9v11h14V9M4 9h16M9.5 20v-6h5v6",
   fila: "M4 6h16M4 12h10M4 18h6M17 14v6l4-3z",
   prontas: "M4 7l8-4 8 4-8 4zM4 12l8 4 8-4M4 17l8 4 8-4",
   baixar: "M12 4v11M7 11l5 5 5-5M5 20h14",

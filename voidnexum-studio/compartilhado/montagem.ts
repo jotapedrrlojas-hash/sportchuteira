@@ -144,6 +144,29 @@ export const resolver = (
   };
 };
 
+/** Foto mais larga que a tela em pé: preencher corta as laterais. */
+export const fotoLarga = (m: {
+  tipo: string;
+  largura: number;
+  altura: number;
+}) => m.tipo === "imagem" && m.largura * 16 > m.altura * 9;
+
+/** Onde fica a foto inteira num quadro de 1080 por `altura`: cabe toda no zoom 1. */
+export const encaixe = (
+  t: { largura: number; altura: number; zoom: number; px: number; py: number },
+  altura: number,
+) => {
+  const k = Math.min(1080 / t.largura, altura / t.altura) * t.zoom;
+  const width = t.largura * k;
+  const height = t.altura * k;
+  return {
+    left: t.px * (1080 - width),
+    top: t.py * (altura - height),
+    width,
+    height,
+  };
+};
+
 const RITMOS = [
   { k: 1, nome: "" },
   { k: 0.8, nome: "ritmo rápido" },

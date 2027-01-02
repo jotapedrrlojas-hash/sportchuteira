@@ -1,11 +1,15 @@
 import { existsSync } from "node:fs";
-import { rename, rm, stat } from "node:fs/promises";
+import { open, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import {
   makeCancelSignal,
+  openBrowser,
   renderMedia,
+  renderStill,
   selectComposition,
 } from "@remotion/renderer";
+import { FORMATOS } from "../compartilhado/imagens.ts";
+import type { Formato, PropsImagem } from "../compartilhado/imagens.ts";
 import type { PropsCriativo } from "../compartilhado/tipos.ts";
 import {
   agora,
@@ -29,8 +33,10 @@ const mudar = (id: string, dados: Parameters<typeof atualizar>[2]) => {
   atualizar("trabalhos", id, dados);
   publicar(id);
 };
-export const caminhoRender = (id: string) =>
-  path.join(PASTAS.renders, `${id}.mp4`);
+type Tipo = "video" | "imagem";
+const extensao = (tipo: Tipo) => (tipo === "imagem" ? "png" : "mp4");
+export const caminhoRender = (id: string, tipo: Tipo = "video") =>
+  path.join(PASTAS.renders, `${id}.${extensao(tipo)}`);
 
 /** Guarda uma cópia das propriedades: editar o criativo depois não muda o que está na fila. */
 export const enfileirar = (
@@ -53,8 +59,26 @@ export const enfileirar = (
   return id;
 };
 
-const conferirMidias = (p: Partial<PropsCriativo>) => {
-  for (const url of [...(p.takes ?? []).map((t) => t.url), p.trilha?.url]) {
+/** Um PNG por formato, na mesma fila dos vídeos. */
+export const enfileirarImagem = (
+  nome: string,
+  props: PropsImagem,
+  imagemId: string,
+) => {
+  const id = novoId();
+  inserir("trabalhos", {
+    ...{ id, nome, composicao: "imagem", tipo: "imagem", imagemId },
+    formato: props.formato,
+    props: JSON.stringify(props),
+    criadoEm: agora(),
+  });
+  publicar(id);
+  void girar();
+  return id;
+};
+
+const conferirMidias = (urls: (string | null | undefined)[]) => {
+  for (const url of urls) {
     if (!url) continue;
     const arquivo = arquivoDaUrl(url);
     if (!arquivo || !existsSync(arquivo))
@@ -62,7 +86,85 @@ const conferirMidias = (p: Partial<PropsCriativo>) => {
   }
 };
 
-const renderizar = async (id: string, composicao: string, props: string) => {
+/** Confere assinatura e medidas no próprio arquivo, não no que foi pedido. */
+const medirPng = async (arquivo: string) => {
+  const f = await open(arquivo);
+  try {
+    const { buffer } = await f.read(Buffer.alloc(24), 0, 24, 0);
+    if (buffer.toString("latin1", 1, 4) !== "PNG")
+      throw new Error("O arquivo gerado não é um PNG.");
+    return `${buffer.readUInt32BE(16)}x${buffer.readUInt32BE(20)}`;
+  } finally {
+    await f.close();
+  }
+};
+
+let navegador: ReturnType<typeof openBrowser> | null = null;
+/** Um navegador só enquanto houver imagens seguidas: abrir outro a cada PNG leva mais que o PNG. */
+const abrirNavegador = () => (navegador ??= openBrowser("chrome"));
+const fecharNavegador = async () => {
+  const n = navegador;
+  navegador = null;
+  await n?.then((b) => b.close({ silent: true })).catch(() => {});
+};
+
+type Abertura = {
+  serveUrl: string;
+  inputProps: Record<string, unknown>;
+  logLevel: "error";
+};
+const exportarPng = async (
+  id: string,
+  comum: Abertura,
+  parcial: string,
+  cancelSignal: ReturnType<typeof makeCancelSignal>["cancelSignal"],
+  cancelado: () => boolean,
+) => {
+  const { formato, produtos } = comum.inputProps as unknown as PropsImagem;
+  conferirMidias(produtos.map((p) => p.foto));
+  const puppeteerInstance = await abrirNavegador();
+  const c = await selectComposition({
+    ...comum,
+    puppeteerInstance,
+    id: "imagem",
+  });
+  if (cancelado()) throw new Error("cancelado");
+  mudar(id, { etapa: "Gerando o PNG", totalQuadros: 1 });
+  await renderStill({
+    ...comum,
+    puppeteerInstance,
+    composition: c,
+    output: parcial,
+    imageFormat: "png",
+    overwrite: true,
+    cancelSignal,
+  });
+  const medida = await medirPng(parcial);
+  const f = FORMATOS[formato as Formato];
+  if (medida !== `${f.largura}x${f.altura}`)
+    throw new Error(`O PNG saiu com ${medida}, e não ${formato}.`);
+  const { size } = await stat(parcial);
+  const mini = await miniatura(parcial, 0, `r-${id}`);
+  await rename(parcial, caminhoRender(id, "imagem"));
+  mudar(id, {
+    status: "concluido",
+    etapa: "Pronto",
+    progresso: 1,
+    quadros: 1,
+    arquivo: `${id}.png`,
+    tamanho: size,
+    mini: `${mini}?v=${Date.now()}`,
+    aprovacao: "pendente",
+    terminadoEm: agora(),
+  });
+};
+
+const renderizar = async (
+  id: string,
+  composicao: string,
+  props: string,
+  tipo: Tipo,
+) => {
   const { cancelSignal, cancel } = makeCancelSignal();
   let cancelado = false;
   atual = {
@@ -72,7 +174,7 @@ const renderizar = async (id: string, composicao: string, props: string) => {
       cancel();
     },
   };
-  const parcial = path.join(PASTAS.tmp, `${id}.mp4`);
+  const parcial = path.join(PASTAS.tmp, `${id}.${extensao(tipo)}`);
   rodar("UPDATE trabalhos SET tentativas = tentativas + 1 WHERE id = ?", id);
   mudar(id, {
     status: "processando",
@@ -85,13 +187,18 @@ const renderizar = async (id: string, composicao: string, props: string) => {
   });
   try {
     const inputProps = JSON.parse(props) as Record<string, unknown>;
-    conferirMidias(inputProps as Partial<PropsCriativo>);
     await rm(parcial, { force: true });
     const comum = {
       serveUrl: `${servidor}/pacote/`,
       inputProps,
       logLevel: "error" as const,
     };
+    if (tipo === "imagem") {
+      await exportarPng(id, comum, parcial, cancelSignal, () => cancelado);
+      return;
+    }
+    const v = inputProps as Partial<PropsCriativo>;
+    conferirMidias([...(v.takes ?? []).map((t) => t.url), v.trilha?.url]);
     const c = await selectComposition({ ...comum, id: composicao });
     if (cancelado) throw new Error("cancelado");
     mudar(id, { etapa: "Renderizando", totalQuadros: c.durationInFrames });
@@ -143,6 +250,8 @@ const renderizar = async (id: string, composicao: string, props: string) => {
     });
   } catch (e) {
     await rm(parcial, { force: true }).catch(() => {});
+    // Depois de uma falha, a próxima imagem começa com um navegador limpo.
+    if (tipo === "imagem") await fecharNavegador();
     const erro = e instanceof Error ? e.message : String(e);
     mudar(
       id,
@@ -161,23 +270,27 @@ const renderizar = async (id: string, composicao: string, props: string) => {
 };
 
 let girando = false;
-/** Um vídeo por vez: o Remotion já usa vários núcleos dentro de cada render. */
+/** Um trabalho por vez: o Remotion já usa vários núcleos dentro de cada render. */
 const girar = async () => {
   if (girando || !servidor || motor.estado !== "pronto") return;
   girando = true;
   try {
     for (;;) {
       const t = um(
-        "SELECT id, composicao, props FROM trabalhos WHERE status = 'fila' ORDER BY ordem LIMIT 1",
+        "SELECT id, composicao, props, tipo FROM trabalhos WHERE status = 'fila' ORDER BY ordem LIMIT 1",
       );
       if (!t) break;
+      // O MP4 abre o próprio navegador; este ficaria só ocupando memória.
+      if (t.tipo !== "imagem") await fecharNavegador();
       await renderizar(
         t.id as string,
         t.composicao as string,
         t.props as string,
+        t.tipo as Tipo,
       );
     }
   } finally {
+    await fecharNavegador();
     girando = false;
   }
 };
@@ -217,17 +330,20 @@ export const repetir = (id: string) => {
   void girar();
 };
 
-/** Tira do histórico. O MP4 vai para a lixeira do estúdio, não é apagado. */
+/** Tira do histórico. O arquivo vai para a lixeira do estúdio, não é apagado. */
 export const excluir = async (id: string) => {
   const t = buscarTrabalho(id);
   if (!t) throw new ErroUsuario("Trabalho não encontrado.", 404);
   if (t.status === "fila" || t.status === "processando")
     throw new ErroUsuario("Cancele o trabalho antes de excluir.", 409);
-  const arquivo = caminhoRender(id);
+  const arquivo = caminhoRender(id, t.tipo);
   if (existsSync(arquivo))
-    await rename(arquivo, path.join(PASTAS.lixeira, `${id}.mp4`)).catch(() => {
+    await rename(
+      arquivo,
+      path.join(PASTAS.lixeira, path.basename(arquivo)),
+    ).catch(() => {
       throw new ErroUsuario(
-        "O vídeo está aberto em algum lugar. Feche e tente de novo.",
+        "O arquivo está aberto em algum lugar. Feche e tente de novo.",
         409,
       );
     });
