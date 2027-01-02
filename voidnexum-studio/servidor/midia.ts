@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
-import { readdir, copyFile, rename, rm, stat } from "node:fs/promises";
+import { open, readdir, copyFile, rename, rm, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -32,6 +32,21 @@ const EXTENSOES: Record<string, Midia["tipo"]> = {
   ".m4a": "audio",
   ".aac": "audio",
 };
+/** Foto salva da web costuma vir com a extensão trocada (WebP como .jpg): vale o conteúdo. */
+const extensaoReal = async (arquivo: string) => {
+  const f = await open(arquivo);
+  try {
+    const b = Buffer.alloc(12);
+    await f.read(b, 0, 12, 0);
+    if (b.readUIntBE(0, 3) === 0xffd8ff) return ".jpg";
+    if (b.readUInt32BE(0) === 0x89504e47) return ".png";
+    if (b.toString("latin1", 0, 4) + b.toString("latin1", 8) === "RIFFWEBP")
+      return ".webp";
+    return null;
+  } finally {
+    await f.close();
+  }
+};
 const LIMITE = 2 * 1024 ** 3;
 
 const ff = (bin: "ffmpeg" | "ffprobe", args: string[]) =>
@@ -52,7 +67,36 @@ type Sonda = {
   altura: number;
   duracao: number;
 };
+/** O ffprobe embutido no Remotion não lê WebP: as medidas vêm do cabeçalho do arquivo. */
+const sondarWebp = async (arquivo: string): Promise<Sonda> => {
+  const f = await open(arquivo);
+  try {
+    const b = Buffer.alloc(30);
+    await f.read(b, 0, 30, 0);
+    const { size } = await f.stat();
+    const bloco = b.toString("latin1", 12, 16);
+    const bits = b.readUInt32LE(21);
+    const [largura, altura] =
+      b.readUInt32LE(4) + 8 > size
+        ? [0, 0] // download interrompido
+        : bloco === "VP8X"
+          ? [b.readUIntLE(24, 3) + 1, b.readUIntLE(27, 3) + 1]
+          : bloco === "VP8L"
+            ? [(bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1]
+            : bloco === "VP8 "
+              ? [b.readUInt16LE(26) & 0x3fff, b.readUInt16LE(28) & 0x3fff]
+              : [0, 0];
+    return {
+      ...{ video: "webp", audio: false, pixel: "", duracao: 0 },
+      ...{ largura, altura },
+    };
+  } finally {
+    await f.close();
+  }
+};
 export const sondar = async (arquivo: string): Promise<Sonda> => {
+  if (path.extname(arquivo).toLowerCase() === ".webp")
+    return sondarWebp(arquivo);
   const { stdout } = await ff("ffprobe", [
     ...["-v", "error", "-show_streams", "-show_format", "-of", "json", arquivo],
   ]);
@@ -157,7 +201,12 @@ export const registrarMidia = async (
     tipo,
     nome,
     url,
-    mini: tipo === "imagem" ? await miniatura(arquivo, 0, `m-${id}`) : null,
+    mini:
+      tipo !== "imagem"
+        ? null
+        : s.video === "webp"
+          ? url // o ffmpeg embutido também não lê WebP; o arquivo serve de miniatura
+          : await miniatura(arquivo, 0, `m-${id}`),
     largura: s.largura,
     altura: s.altura,
     duracao: tipo === "imagem" ? 0 : s.duracao,
@@ -175,7 +224,7 @@ export const importar = async (
   nomeOriginal: string,
   ficha: Pick<Ficha, "tipo" | "marca" | "modelo">,
 ) => {
-  const ext = path.extname(nomeOriginal).toLowerCase();
+  let ext = path.extname(nomeOriginal).toLowerCase();
   const tipo = EXTENSOES[ext];
   if (!tipo)
     throw new ErroUsuario(
@@ -183,7 +232,7 @@ export const importar = async (
       415,
     );
   const chave = novoId();
-  const tmp = path.join(PASTAS.tmp, `${chave}${ext}`);
+  let tmp = path.join(PASTAS.tmp, `${chave}${ext}`);
   const resumo = createHash("sha256");
   let recebido = 0;
   let destino: string | null = null;
@@ -208,6 +257,13 @@ export const importar = async (
         `Este arquivo já está na biblioteca como “${repetida.nome}”.`,
         409,
       );
+    const real = tipo === "imagem" ? await extensaoReal(tmp) : null;
+    if (real && real !== ext) {
+      const certo = path.join(PASTAS.tmp, `${chave}${real}`);
+      await rename(tmp, certo);
+      tmp = certo;
+      ext = real;
+    }
     const s = await sondar(tmp).catch(() => null);
     const valido =
       s &&

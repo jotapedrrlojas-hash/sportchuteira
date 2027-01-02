@@ -36,6 +36,7 @@ const campanhasUtm = tela('marketing.js', 'campanhasUtm');
 const importacao = tela('importacao.js', 'importacao');
 const importarPastas = tela('importar-pastas.js', 'importarPastas');
 const editarLote = tela('editar-lote.js', 'editarLote');
+const fabrica = tela('fabrica.js', 'fabrica');
 const ferramentas = tela('ferramentas.js', 'ferramentas');
 const funil = tela('funil.js', 'funil');
 const leads = tela('leads.js', 'leads');
@@ -62,7 +63,7 @@ const perfil = (...r) => (c) => r.includes(c.role);
 // Formato do esqueleto de carregamento de cada tela (padrão: tabela).
 export const ESQUELETOS = {
   resumo: 'dashboard', relatorios: 'dashboard', trafego: 'dashboard', funil: 'dashboard', financeiro: 'dashboard', socios: 'dashboard',
-  banners: 'cartoes', 'clientes-receberam': 'cartoes', avaliacoes: 'cartoes', colecoes: 'cartoes', arquivos: 'cartoes',
+  banners: 'cartoes', fabrica: 'cartoes', 'clientes-receberam': 'cartoes', avaliacoes: 'cartoes', colecoes: 'cartoes', arquivos: 'cartoes',
   notificacoes: 'formulario', seguranca: 'formulario', integracoes: 'formulario', 'area-cliente': 'formulario', conversao: 'formulario', vitrine: 'formulario', home: 'formulario', craques: 'formulario', 'oferta-cronometro': 'formulario',
   ferramentas: 'formulario', 'gerar-pix': 'formulario', 'importar-pastas': 'formulario', importacao: 'formulario', brindes: 'formulario', promocoes: 'formulario', saude: 'formulario',
 };
@@ -103,6 +104,7 @@ export const VIEWS = [
   { id: 'trafego', titulo: 'Tráfego pago (ROAS e lucro)', grupo: 'Marketing', icone: 'money', termos: 'tiktok ads anuncios roas cpa lucro margem utmfy campanha conjunto gasto custo trafego', pode: perfil(...vitrinistas), render: trafego },
   { id: 'funil', titulo: 'Funil e conversão', grupo: 'Marketing', icone: 'chart', termos: 'conversao carrinho abandono ticket medio receita visitante busca', pode: perfil(...vitrinistas), render: funil },
   { id: 'oferta', titulo: 'Pré-página da oferta', grupo: 'Marketing', icone: 'megaphone', termos: 'oferta pre pagina quiz anuncio landing page /oferta piso numeracao tiktok trafego', pode: perfil(...vitrinistas), render: ofertaPagina },
+  { id: 'fabrica', titulo: 'Fábrica de Criativos', grupo: 'Marketing', icone: 'image', termos: 'criativo criativos anuncio video imagem studio estudio voidnexum lote aprovar baixar render remotion producao', pode: perfil(...vitrinistas), render: fabrica },
   { id: 'promocoes', titulo: 'Promoções', grupo: 'Marketing', icone: 'percent', termos: 'oferta desconto campanha preco', pode: perfil(...vitrinistas), render: promocoes },
   { id: 'brindes', titulo: 'Brindes e descontos', grupo: 'Marketing', icone: 'sparkle', termos: 'brinde garrafa bolsa compre ganhe desconto carrinho campanha premium', pode: perfil(...vitrinistas), render: brindes },
   { id: 'conversao', titulo: 'Contador e urgência', grupo: 'Marketing', icone: 'clock', termos: 'contador regressivo urgencia escassez ultimas unidades gatilho mensagem', pode: perfil(...vitrinistas), render: conversao },

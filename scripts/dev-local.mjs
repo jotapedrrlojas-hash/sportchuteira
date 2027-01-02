@@ -55,6 +55,12 @@ const withSamples = !process.argv.includes('--sem-exemplos');
 
 const db = new PGlite();
 await db.exec("create role anon; create role authenticated; create schema auth; create function auth.uid() returns uuid language sql as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;");
+// Storage do Supabase, só o que as regras usam: a Fábrica de Criativos (084) roda aqui com a mesma RLS da produção.
+await db.exec(`create schema storage; grant usage on schema auth, storage to anon, authenticated;
+  create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+  create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets(id), name text, metadata jsonb, unique (bucket_id, name));
+  alter table storage.objects enable row level security; grant select, insert, delete on storage.objects to anon, authenticated;
+  create function storage.foldername(name text) returns text[] language sql immutable as $$ select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1] $$;`);
 const dir = new URL('db/migrations/', root);
 for (const nome of (await readdir(dir)).filter((s) => s.endsWith('.sql')).sort()) await db.exec(await readFile(new URL(nome, dir), 'utf8'));
 for (const extra of ['db/checkout-supabase.sql', 'catalogo-supabase/catalogo.sql']) {
@@ -436,7 +442,9 @@ api.delete('/auth/v1/factors/:id', (req, res) => {
 });
 api.post('/rest/v1/rpc/:fn', async (req, res) => {
   const fn = req.params.fn;
-  const sessao = sessaoDe(req);
+  // O Studio (Fábrica de Criativos) chama sem sessão, só com a chave pública: vira anon, como no Supabase.
+  const anon = fn === 'sc_estudio' && !req.get('authorization') && req.get('apikey') === 'local';
+  const sessao = anon ? {} : sessaoDe(req);
   if (!/^sc_[a-z0-9_]+$/.test(fn) || !sessao) return res.status(401).json({ message: 'Sessão local inválida.' });
   const entries = Object.entries(req.body ?? {});
   if (!entries.every(([k]) => /^[a-z_]+$/.test(k))) return res.status(400).end();
@@ -445,8 +453,8 @@ api.post('/rest/v1/rpc/:fn', async (req, res) => {
   try {
     const result = await db.transaction(async (tx) => {
       await tx.query("select set_config('request.jwt.claim.sub', $1, true), set_config('request.jwt.claims', $2, true), set_config('request.path', $3, true)",
-        [adminId, JSON.stringify(sessao), '/rpc/' + fn]);
-      await tx.query('set local role authenticated');
+        [anon ? '' : adminId, JSON.stringify(sessao), '/rpc/' + fn]);
+      await tx.query('set local role ' + (anon ? 'anon' : 'authenticated'));
       await tx.query('select public.sc_pre_request()'); // como o db_pre_request do PostgREST (migração 049)
       return (await tx.query(`select to_jsonb(public.${fn}(${args})) as r`, values)).rows[0].r;
     });
@@ -474,6 +482,38 @@ app.post('/local-supabase/storage/v1/object/produtos/*name', express.raw({ type:
   enviados.set(key, req.body);
   res.json({ Key: 'produtos/' + key });
 });
+// Bucket privado "criativos" (migração 084): quem decide é a RLS de storage.objects, com o papel de quem chama.
+const criativos = new Map();
+const comoStorage = (req, fn) => {
+  const sessao = sessaoDe(req);
+  if (req.get('authorization') && !sessao) throw Object.assign(Error('sessão'), { code: '42501' });
+  return db.transaction(async (tx) => {
+    await tx.query("select set_config('request.jwt.claim.sub', $1, true), set_config('request.jwt.claims', $2, true)", [sessao ? adminId : '', JSON.stringify(sessao ?? {})]);
+    await tx.query('set local role ' + (sessao ? 'authenticated' : 'anon'));
+    return fn(tx);
+  });
+};
+const rotaCriativo = (fn) => async (req, res) => {
+  try { await fn(req, res, req.params.name.join('/')); }
+  catch (e) { res.status(400).json({ statusCode: e.code === '42501' ? '403' : e.code === '23505' ? '409' : '500', message: e.message }); }
+};
+app.post('/local-supabase/storage/v1/object/criativos/*name', express.raw({ type: ['image/png', 'image/jpeg', 'video/mp4'], limit: '50mb' }), rotaCriativo(async (req, res, nome) => {
+  if (!Buffer.isBuffer(req.body)) return res.status(400).json({ statusCode: '415', message: 'mime type not supported' });
+  await comoStorage(req, (tx) => tx.query("insert into storage.objects (bucket_id, name, metadata) values ('criativos', $1, $2)", [nome, JSON.stringify({ size: req.body.length })]));
+  criativos.set(nome, { corpo: req.body, tipo: req.get('content-type') });
+  res.json({ Key: 'criativos/' + nome });
+}));
+app.get('/local-supabase/storage/v1/object/authenticated/criativos/*name', rotaCriativo(async (req, res, nome) => {
+  const { rows } = await comoStorage(req, (tx) => tx.query("select 1 from storage.objects where bucket_id = 'criativos' and name = $1", [nome]));
+  if (!rows.length) return res.status(400).json({ statusCode: '404', message: 'Object not found' });
+  res.type(criativos.get(nome).tipo).set('Cache-Control', 'no-store').send(criativos.get(nome).corpo);
+}));
+app.delete('/local-supabase/storage/v1/object/criativos/*name', rotaCriativo(async (req, res, nome) => {
+  const { rows } = await comoStorage(req, (tx) => tx.query("delete from storage.objects where bucket_id = 'criativos' and name = $1 returning 1", [nome]));
+  if (!rows.length) return res.status(400).json({ statusCode: '404', message: 'Object not found' });
+  criativos.delete(nome);
+  res.json({ message: 'Successfully deleted' });
+}));
 // Galeria de clientes (migração 033): remover arquivo e servir vídeo enviado (no Supabase, o bucket público serve direto).
 app.delete('/local-supabase/storage/v1/object/produtos/*name', (req, res) => {
   const key = imageKey(req.params.name);

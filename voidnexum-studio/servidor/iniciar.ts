@@ -1,8 +1,17 @@
-import { existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { z } from "zod";
+import {
+  gerarVariacoesImagem,
+  IDS_FORMATO,
+  ImagemSchema,
+  loteCraques,
+  pendencia,
+  VariacoesImagemSchema,
+} from "../compartilhado/imagens.ts";
+import type { DadosImagem, Imagem } from "../compartilhado/imagens.ts";
 import {
   gerarVariacoes,
   linhaDoTempo,
@@ -18,9 +27,11 @@ import {
   agora,
   atualizar,
   buscarCriativo,
+  buscarImagem,
   buscarTrabalho,
   inserir,
   listarCriativos,
+  listarImagens,
   listarTakes,
   listarTemplates,
   listarTrabalhos,
@@ -31,12 +42,13 @@ import {
   transacao,
   um,
 } from "./banco.ts";
-import { PASTAS } from "./caminhos.ts";
+import { arquivoDaUrl, PASTAS } from "./caminhos.ts";
 import { ouvir } from "./eventos.ts";
 import {
   cancelar,
   caminhoRender,
   enfileirar,
+  enfileirarImagem,
   excluir,
   iniciarFila,
   repetir,
@@ -50,7 +62,27 @@ import {
   removerTake,
   validarCorte,
 } from "./midia.ts";
+import {
+  abrirItem,
+  atualizarSeVelho,
+  baixarFoto,
+  conferirImagens,
+  estado as estadoCatalogo,
+  exigirLoja,
+  exigirLojaNoVideo,
+  iniciarSincronizacao,
+  linhasDoVideo,
+  listarCatalogo,
+} from "./catalogo.ts";
 import { motor, preparar } from "./pacote.ts";
+import {
+  conectar,
+  desconectar,
+  estadoLoja,
+  iniciarLoja,
+  listarEnvios,
+  mandarParaLoja,
+} from "./painel-loja.ts";
 import { semear } from "./semear.ts";
 
 const PORTA = Number(process.env.PORTA ?? process.env.PORT ?? 3200);
@@ -190,6 +222,48 @@ const propsParaFila = (d: Dados) => {
   }
 };
 
+const acharImagem = (id: string) => {
+  const i = buscarImagem(id);
+  if (!i) throw new ErroUsuario("Imagem não encontrada.", 404);
+  return i;
+};
+const gravarImagem = (
+  n: string,
+  dados: DadosImagem,
+  lote: string | null = null,
+) => {
+  const id = novoId();
+  const t = agora();
+  inserir("imagens", {
+    ...{ id, nome: n, lote, dados: JSON.stringify(dados) },
+    ...{ criadoEm: t, atualizadoEm: t },
+  });
+  return id;
+};
+const conferirImagem = (i: Pick<Imagem, "nome" | "dados">) => {
+  const falta = pendencia(i.dados);
+  if (falta) throw new ErroUsuario(`${i.nome}: ${falta}`);
+  for (const p of i.dados.produtos) {
+    const arquivo = arquivoDaUrl(p.foto);
+    if (!arquivo || !existsSync(arquivo))
+      throw new ErroUsuario(
+        `${i.nome}: a foto de ${p.nome} não está mais no estúdio.`,
+        409,
+      );
+  }
+};
+const FormatosSchema = z
+  .array(z.enum(IDS_FORMATO))
+  .min(1)
+  .transform((l) => [...new Set(l)]);
+const exportarImagem = (i: Imagem, formatos: z.infer<typeof FormatosSchema>) =>
+  formatos.map(
+    (formato) =>
+      buscarTrabalho(
+        enfileirarImagem(`${i.nome} ${formato}`, { ...i.dados, formato }, i.id),
+      )!,
+  );
+
 type Rota = (c: {
   req: IncomingMessage;
   res: ServerResponse;
@@ -206,8 +280,79 @@ const ROTAS: Record<string, Rota> = {
     takes: listarTakes(),
     criativos: listarCriativos(),
     templates: listarTemplates(),
+    imagens: listarImagens(),
     trabalhos: listarTrabalhos(),
+    catalogo: estadoCatalogo,
+    loja: estadoLoja,
+    envios: listarEnvios(),
   }),
+
+  // Fábrica de Criativos no painel da loja. A chave entra aqui e nunca volta para o navegador.
+  "POST /api/loja/conectar": async ({ req }) => {
+    const { codigo } = z
+      .object({ codigo: z.string().max(3000) })
+      .parse(await lerJson(req));
+    await conectar(codigo);
+    return { loja: estadoLoja, envios: listarEnvios() };
+  },
+  "POST /api/loja/desconectar": () => {
+    desconectar();
+    return { loja: estadoLoja, envios: listarEnvios() };
+  },
+  "POST /api/trabalhos/:id/loja": ({ id }) => {
+    mandarParaLoja(id);
+    return { trabalho: buscarTrabalho(id), envios: listarEnvios() };
+  },
+
+  // Catálogo da loja: só leitura. Nenhuma rota daqui escreve no site.
+  "GET /api/catalogo": () => ({ itens: listarCatalogo() }),
+  "POST /api/catalogo/sincronizar": async ({ req }) => {
+    const { completa } = z
+      .object({ completa: z.boolean().default(false) })
+      .parse(await lerJson(req));
+    iniciarSincronizacao(completa);
+    return { catalogo: estadoCatalogo };
+  },
+  /** Relê o produto na loja e copia a foto escolhida para o estúdio. */
+  "POST /api/catalogo/:id/usar": async ({ req, id }) => {
+    const { foto } = z
+      .object({ foto: z.number().int().min(0).default(0) })
+      .parse(await lerJson(req));
+    const item = await abrirItem(id);
+    if (!item.centavos)
+      throw new ErroUsuario("Este produto está esgotado na loja.", 409);
+    const caminho = item.fotos[foto];
+    if (!caminho)
+      throw new ErroUsuario("Este produto não tem essa foto na loja.", 409);
+    return { item, foto: (await baixarFoto(caminho)).url };
+  },
+  "POST /api/catalogo/:id/precos": async ({ id }) => ({
+    linhas: linhasDoVideo(await abrirItem(id)),
+  }),
+  /** Leva as fotos do produto para a Biblioteca, para usar nos vídeos. */
+  "POST /api/catalogo/:id/biblioteca": async ({ id }) => {
+    const item = await abrirItem(id);
+    let novas = 0;
+    for (const [i, f] of item.fotos.entries()) {
+      const { arquivo } = await baixarFoto(f);
+      try {
+        await importar(
+          createReadStream(arquivo),
+          `${item.nome} ${item.cor} ${i + 1}`.slice(0, 80) + ".webp",
+          {
+            tipo: "foto",
+            marca: item.marca.slice(0, 40),
+            modelo: item.nome.slice(0, 80),
+          },
+        );
+        novas++;
+      } catch (e) {
+        // 409: esta foto já está na biblioteca.
+        if (!(e instanceof ErroUsuario && e.status === 409)) throw e;
+      }
+    }
+    return { novas, takes: listarTakes() };
+  },
   "POST /api/motor/refazer": async () => {
     if (motor.estado === "erro" && (await preparar())) await iniciarFila(base);
     return { motor };
@@ -258,6 +403,19 @@ const ROTAS: Record<string, Rota> = {
         409,
       );
     const t = mapaTakes().get(id);
+    const emImagem =
+      t &&
+      listarImagens().find((i) =>
+        i.dados.produtos.some((p) => p.foto === t.midia.url),
+      );
+    if (
+      emImagem &&
+      listarTakes().filter((x) => x.midia.id === t.midia.id).length === 1
+    )
+      throw new ErroUsuario(
+        `Esta foto é usada na imagem “${emImagem.nome}”. Troque a foto antes de remover.`,
+        409,
+      );
     const pendente =
       t &&
       todos(
@@ -309,6 +467,7 @@ const ROTAS: Record<string, Rota> = {
     const props = lista.map((v) =>
       renderizar ? propsParaFila(v.dados) : null,
     );
+    if (renderizar) await exigirLojaNoVideo(c.dados);
     const lote = novoId();
     const criativos = transacao(() =>
       lista.map(
@@ -340,6 +499,96 @@ const ROTAS: Record<string, Rota> = {
     return { templates: listarTemplates() };
   },
 
+  "POST /api/imagens": async ({ req }) => {
+    const c = z.object({ nome, dados: ImagemSchema }).parse(await lerJson(req));
+    return { imagem: buscarImagem(gravarImagem(c.nome, c.dados)) };
+  },
+  /** Diz o que difere da loja e devolve a peça com os preços certos, sem gravar. */
+  "POST /api/imagens/conferir": async ({ req }) => {
+    const { dados } = z
+      .object({ dados: ImagemSchema })
+      .parse(await lerJson(req));
+    return (await conferirImagens([dados]))[0];
+  },
+  "POST /api/imagens/lote-craques": async () => {
+    const pecas = loteCraques();
+    // Nasce com o preço de agora. Sem a loja, nasce igual e a exportação confere depois.
+    const certas = await conferirImagens(pecas.map((x) => x.dados)).catch(
+      () => null,
+    );
+    const lote = novoId();
+    return {
+      lote,
+      imagens: transacao(() =>
+        pecas.map(
+          (x, i) =>
+            buscarImagem(
+              gravarImagem(x.nome, certas?.[i].corrigida ?? x.dados, lote),
+            )!,
+        ),
+      ),
+    };
+  },
+  "PUT /api/imagens/:id": async ({ req, id }) => {
+    acharImagem(id);
+    const c = z.object({ nome, dados: ImagemSchema }).parse(await lerJson(req));
+    atualizar("imagens", id, {
+      nome: c.nome,
+      dados: JSON.stringify(c.dados),
+      atualizadoEm: agora(),
+    });
+    return { imagem: buscarImagem(id) };
+  },
+  "POST /api/imagens/:id/duplicar": ({ id }) => {
+    const i = acharImagem(id);
+    return {
+      imagem: buscarImagem(
+        gravarImagem(`${i.nome} (cópia)`.slice(0, 100), i.dados),
+      ),
+    };
+  },
+  "DELETE /api/imagens/:id": ({ id }) => {
+    acharImagem(id);
+    rodar("DELETE FROM imagens WHERE id = ?", id);
+    return { ok: true };
+  },
+  "POST /api/imagens/:id/variacoes": async ({ req, id }) => {
+    const base = acharImagem(id);
+    const { formatos, ...o } = VariacoesImagemSchema.extend({
+      formatos: z.array(z.enum(IDS_FORMATO)),
+    }).parse(await lerJson(req));
+    const lista = gerarVariacoesImagem(base.dados, o);
+    if (lista.length < o.quantidade)
+      throw new ErroUsuario(
+        `Estas opções só rendem ${lista.length} variação(ões) diferente(s). Acrescente títulos, CTAs ou produtos.`,
+      );
+    const nomes = lista.map((_, i) => `${base.nome.slice(0, 90)} · V${i + 1}`);
+    if (formatos.length) {
+      const pecas = lista.map((v, i) => ({ nome: nomes[i], dados: v.dados }));
+      pecas.forEach(conferirImagem);
+      await exigirLoja(pecas);
+    }
+    const lote = novoId();
+    const imagens = transacao(() =>
+      lista.map((v, i) => buscarImagem(gravarImagem(nomes[i], v.dados, lote))!),
+    );
+    for (const i of imagens) exportarImagem(i, [...new Set(formatos)]);
+    return { lote, imagens };
+  },
+  /** Exporta uma ou várias: confere todas antes, para não deixar lote pela metade. */
+  "POST /api/imagens/exportar": async ({ req }) => {
+    const { ids, formatos } = z
+      .object({
+        ids: z.array(z.string()).min(1).max(100),
+        formatos: FormatosSchema,
+      })
+      .parse(await lerJson(req));
+    const lista = [...new Set(ids)].map(acharImagem);
+    lista.forEach(conferirImagem);
+    await exigirLoja(lista);
+    return { trabalhos: lista.flatMap((i) => exportarImagem(i, formatos)) };
+  },
+
   "POST /api/trabalhos": async ({ req }) => {
     const p = z
       .union([
@@ -354,6 +603,7 @@ const ROTAS: Record<string, Rota> = {
         ),
       };
     const c = acharCriativo(p.criativoId);
+    await exigirLojaNoVideo(c.dados);
     return {
       trabalho: buscarTrabalho(
         enfileirar(c.nome, "criativo", propsParaFila(c.dados), c.id),
@@ -364,7 +614,21 @@ const ROTAS: Record<string, Rota> = {
     cancelar(id);
     return { trabalho: buscarTrabalho(id) };
   },
-  "POST /api/trabalhos/:id/repetir": ({ id }) => {
+  "POST /api/trabalhos/:id/repetir": async ({ id }) => {
+    const t = um(
+      "SELECT nome, tipo, composicao, props FROM trabalhos WHERE id = ?",
+      id,
+    );
+    // O pedido pode ser antigo: o preço é conferido de novo.
+    if (t?.tipo === "imagem")
+      await exigirLoja([
+        {
+          nome: t.nome as string,
+          dados: JSON.parse(t.props as string) as DadosImagem,
+        },
+      ]);
+    else if (t?.composicao === "criativo")
+      await exigirLojaNoVideo(JSON.parse(t.props as string) as Dados);
     repetir(id);
     return { trabalho: buscarTrabalho(id) };
   },
@@ -373,7 +637,7 @@ const ROTAS: Record<string, Rota> = {
       .object({ aprovacao: z.enum(["pendente", "aprovado", "reprovado"]) })
       .parse(await lerJson(req));
     if (buscarTrabalho(id)?.status !== "concluido")
-      throw new ErroUsuario("Só dá para aprovar um vídeo já renderizado.", 409);
+      throw new ErroUsuario("Só dá para aprovar o que já foi exportado.", 409);
     atualizar("trabalhos", id, { aprovacao });
     return { trabalho: buscarTrabalho(id) };
   },
@@ -381,10 +645,13 @@ const ROTAS: Record<string, Rota> = {
     await excluir(id);
     return { ok: true };
   },
-  "GET /api/trabalhos/:id/video": ({ req, res, id, url }) => {
-    const t = um("SELECT nome, status FROM trabalhos WHERE id = ?", id);
+  "GET /api/trabalhos/:id/arquivo": ({ req, res, id, url }) => {
+    const t = um("SELECT nome, status, tipo FROM trabalhos WHERE id = ?", id);
     if (t?.status !== "concluido")
-      throw new ErroUsuario("Este vídeo ainda não está pronto.", 404);
+      throw new ErroUsuario("Este arquivo ainda não está pronto.", 404);
+    const arquivo = path.basename(
+      caminhoRender(id, t.tipo as "video" | "imagem"),
+    );
     const limpo =
       (t.nome as string)
         .normalize("NFD")
@@ -396,16 +663,19 @@ const ROTAS: Record<string, Rota> = {
       req,
       res,
       PASTAS.renders,
-      path.basename(caminhoRender(id)),
+      arquivo,
       url.searchParams.has("baixar")
         ? {
-            "Content-Disposition": `attachment; filename="${limpo}-${id.slice(0, 4)}.mp4"`,
+            "Content-Disposition": `attachment; filename="${limpo}-${id.slice(0, 4)}${path.extname(arquivo)}"`,
           }
         : {},
     );
     return res;
   },
 };
+
+// O endereço antigo dos vídeos continua valendo.
+ROTAS["GET /api/trabalhos/:id/video"] = ROTAS["GET /api/trabalhos/:id/arquivo"];
 
 const ESTATICOS: [string, string][] = [
   ["/midia/", PASTAS.midias],
@@ -518,7 +788,9 @@ servidor.listen(PORTA, "127.0.0.1", async () => {
   } catch (e) {
     console.error("Não consegui catalogar a mídia da fábrica:", e);
   }
+  void iniciarLoja();
   await iniciarFila(base);
+  atualizarSeVelho();
   console.log(
     motor.estado === "pronto"
       ? "Motor de renderização pronto."

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Trabalho } from "../../compartilhado/tipos.ts";
 import { api, useLoja } from "../loja.tsx";
+import type { Tudo } from "../loja.tsx";
 import { Confirmar, Icone, megas, Modal, segundos, Vazio } from "../pecas.tsx";
 import { ROTULO } from "./Criativos.tsx";
 
@@ -31,13 +32,9 @@ const passou = (de: string, ate: number) => {
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 };
 
-const Item: React.FC<{ t: Trabalho; agora: number; aoVer: () => void }> = ({
-  t,
-  agora,
-  aoVer,
-}) => {
+const useAcao = (t: Trabalho) => {
   const { mudar, tentar } = useLoja();
-  const acao = (rota: string, corpo: unknown = {}) =>
+  return (rota: string, corpo: unknown = {}) =>
     tentar(async () => {
       const r = await api<{ trabalho: Trabalho }>(
         "POST",
@@ -48,19 +45,232 @@ const Item: React.FC<{ t: Trabalho; agora: number; aoVer: () => void }> = ({
         trabalhos: s.trabalhos.map((x) => (x.id === t.id ? r.trabalho : x)),
       }));
     });
-  const pronto = t.status === "concluido";
+};
+
+/** Aprovar, reprovar e baixar: as mesmas ações na fila, na aba Imagens e na visualização. */
+const Decisao: React.FC<{ t: Trabalho }> = ({ t }) => {
+  const acao = useAcao(t);
   const aprovar = (a: Trabalho["aprovacao"]) =>
     void acao("aprovacao", { aprovacao: t.aprovacao === a ? "pendente" : a });
+  return (
+    <>
+      <button
+        className="pequeno aprova"
+        aria-pressed={t.aprovacao === "aprovado"}
+        onClick={() => aprovar("aprovado")}
+      >
+        <Icone nome="certo" />
+        {t.aprovacao === "aprovado" ? "Aprovado" : "Aprovar"}
+      </button>
+      <button
+        className="pequeno reprova"
+        aria-pressed={t.aprovacao === "reprovado"}
+        onClick={() => aprovar("reprovado")}
+      >
+        <Icone nome="x" />
+        {t.aprovacao === "reprovado" ? "Reprovado" : "Reprovar"}
+      </button>
+      <a
+        className="botao pequeno"
+        href={`/api/trabalhos/${t.id}/arquivo?baixar`}
+        download
+      >
+        <Icone nome="baixar" />{" "}
+        {t.tipo === "imagem" ? "Baixar PNG" : "Baixar MP4"}
+      </a>
+    </>
+  );
+};
+
+export const Ver: React.FC<{ id: string; aoFechar: () => void }> = ({
+  id,
+  aoFechar,
+}) => {
+  const t = useLoja().trabalhos.find((x) => x.id === id);
+  if (!t) return null;
+  const url = `/api/trabalhos/${t.id}/arquivo?v=${t.terminadoEm}`;
+  return (
+    <Modal titulo={t.nome} aoFechar={aoFechar}>
+      {t.tipo === "imagem" ? (
+        <img className="assistir" src={url} alt={t.nome} />
+      ) : (
+        <video className="assistir" src={url} controls autoPlay playsInline />
+      )}
+      <footer>
+        <Decisao t={t} />
+      </footer>
+    </Modal>
+  );
+};
+
+const SITUACAO: Record<Tudo["loja"]["situacao"], string> = {
+  desligado: "Não conectado à loja",
+  conectando: "Conectando à loja…",
+  online: "Conectado à loja",
+  offline: "Loja fora de alcance",
+  recusado: "Conexão desligada",
+};
+/** Ligação com a aba Fábrica de Criativos do painel da loja. */
+const ConexaoLoja: React.FC = () => {
+  const { loja, mudar, tentar, avisar } = useLoja();
+  const [aberto, setAberto] = useState(false);
+  const [codigo, setCodigo] = useState("");
+  const [ocupado, setOcupado] = useState(false);
+  const ligado = loja.situacao !== "desligado" && loja.situacao !== "recusado";
+  const fazer = async (rota: string, corpo: object, texto: string) => {
+    setOcupado(true);
+    await tentar(async () => {
+      const r = await api<Pick<Tudo, "loja" | "envios">>(
+        "POST",
+        `loja/${rota}`,
+        corpo,
+      );
+      mudar(() => r);
+      setCodigo("");
+      setAberto(false);
+      avisar(texto);
+    });
+    setOcupado(false);
+  };
+  return (
+    <>
+      <button className="ligacao" onClick={() => setAberto(true)}>
+        <i data-situacao={loja.situacao} />
+        {SITUACAO[loja.situacao]}
+        {loja.situacao === "online" && loja.enviando
+          ? ` · enviando ${loja.enviando}`
+          : ""}
+      </button>
+      {aberto ? (
+        <Modal titulo="Painel da loja" aoFechar={() => setAberto(false)}>
+          {loja.erro ? <p className="ruim">{loja.erro}</p> : null}
+          {ligado ? (
+            <>
+              <p>
+                Este estúdio aparece no painel como <b>{loja.nome}</b>. As novas
+                exportações são enviadas sozinhas.
+              </p>
+              <p className="quieto">
+                {loja.sincronizadoEm
+                  ? `Última conversa com a loja: ${quando(loja.sincronizadoEm)}.`
+                  : "Ainda sem resposta da loja."}{" "}
+                Sem internet, o estúdio segue normal e envia depois.
+              </p>
+              <footer>
+                <small className="quieto">
+                  Para invalidar a chave, desconecte também no painel da loja.
+                </small>
+                <button
+                  className="perigo"
+                  disabled={ocupado}
+                  onClick={() =>
+                    void fazer("desconectar", {}, "Estúdio desconectado.")
+                  }
+                >
+                  Desconectar
+                </button>
+              </footer>
+            </>
+          ) : (
+            <form
+              className="formulario"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void fazer("conectar", { codigo }, "Conectado à loja.");
+              }}
+            >
+              <p className="quieto">
+                No painel da loja, abra Marketing, Fábrica de Criativos, toque
+                em Conectar Studio e cole o código aqui.
+              </p>
+              <label>
+                Código de conexão
+                <input
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={codigo}
+                  onChange={(e) => setCodigo(e.target.value)}
+                />
+              </label>
+              <footer>
+                <button
+                  className="principal"
+                  disabled={!codigo.trim() || ocupado}
+                >
+                  {ocupado ? "Conectando…" : "Conectar"}
+                </button>
+              </footer>
+            </form>
+          )}
+        </Modal>
+      ) : null}
+    </>
+  );
+};
+
+const NaLoja: React.FC<{ t: Trabalho }> = ({ t }) => {
+  const { loja, envios, mudar, tentar } = useLoja();
+  if (t.status !== "concluido" || loja.situacao === "desligado") return null;
+  const e = envios.find((x) => x.id === t.id);
+  const mandar = (rotulo: string) => (
+    <button
+      className="texto"
+      disabled={loja.situacao === "recusado"}
+      onClick={() =>
+        void tentar(async () => {
+          const r = await api<Pick<Tudo, "envios">>(
+            "POST",
+            `trabalhos/${t.id}/loja`,
+            {},
+          );
+          mudar(() => ({ envios: r.envios }));
+        })
+      }
+    >
+      {rotulo}
+    </button>
+  );
+  return (
+    <small className={e?.situacao === "erro" ? "ruim" : ""}>
+      {!e ? (
+        mandar("Enviar ao painel da loja")
+      ) : e.situacao === "removida" ? (
+        <>Removida no painel da loja. {mandar("Enviar de novo")}</>
+      ) : e.situacao === "erro" ? (
+        <>
+          {e.erro} {mandar("Tentar agora")}
+        </>
+      ) : (
+        {
+          enviado: "No painel da loja",
+          enviando: "Enviando ao painel da loja…",
+          esperando: "Na fila para o painel da loja",
+        }[e.situacao]
+      )}
+    </small>
+  );
+};
+
+const Item: React.FC<{ t: Trabalho; agora: number; aoVer: () => void }> = ({
+  t,
+  agora,
+  aoVer,
+}) => {
+  const { mudar, tentar } = useLoja();
+  const acao = useAcao(t);
+  const pronto = t.status === "concluido";
+  const imagem = t.tipo === "imagem";
   return (
     <li className="trabalho" data-status={t.status}>
       <button
         className="linha-capa"
         disabled={!pronto}
         onClick={aoVer}
-        aria-label={`Assistir ${t.nome}`}
+        aria-label={`${imagem ? "Ver" : "Assistir"} ${t.nome}`}
       >
         {t.mini ? <img src={t.mini} alt="" /> : null}
-        {pronto ? <Icone nome="tocar" /> : null}
+        {pronto && !imagem ? <Icone nome="tocar" /> : null}
       </button>
       <div className="linha-nome">
         <strong>{t.nome}</strong>
@@ -77,12 +287,17 @@ const Item: React.FC<{ t: Trabalho; agora: number; aoVer: () => void }> = ({
             .filter(Boolean)
             .join(" · ")}
         </small>
+        <NaLoja t={t} />
         {t.status === "processando" ? (
           <div className="andamento">
-            <progress value={t.progresso} aria-label="Progresso" />
+            <progress
+              value={imagem ? undefined : t.progresso}
+              aria-label="Progresso"
+            />
             <small>
-              {Math.round(t.progresso * 100)}% · {t.etapa}
-              {t.totalQuadros
+              {imagem ? "" : `${Math.round(t.progresso * 100)}% · `}
+              {t.etapa}
+              {t.totalQuadros && !imagem
                 ? ` · quadro ${t.quadros} de ${t.totalQuadros}`
                 : ""}
               {t.iniciadoEm ? ` · ${passou(t.iniciadoEm, agora)}` : ""}
@@ -101,31 +316,7 @@ const Item: React.FC<{ t: Trabalho; agora: number; aoVer: () => void }> = ({
       </div>
       <div className="acoes">
         {pronto ? (
-          <>
-            <button
-              className="pequeno aprova"
-              aria-pressed={t.aprovacao === "aprovado"}
-              onClick={() => aprovar("aprovado")}
-            >
-              <Icone nome="certo" />
-              {t.aprovacao === "aprovado" ? "Aprovado" : "Aprovar"}
-            </button>
-            <button
-              className="pequeno reprova"
-              aria-pressed={t.aprovacao === "reprovado"}
-              onClick={() => aprovar("reprovado")}
-            >
-              <Icone nome="x" />
-              {t.aprovacao === "reprovado" ? "Reprovado" : "Reprovar"}
-            </button>
-            <a
-              className="botao pequeno"
-              href={`/api/trabalhos/${t.id}/video?baixar`}
-              download
-            >
-              <Icone nome="baixar" /> Baixar MP4
-            </a>
-          </>
+          <Decisao t={t} />
         ) : t.status === "erro" || t.status === "cancelado" ? (
           <>
             <span className={`selo s-${t.status}`}>{ROTULO[t.status]}</span>
@@ -169,7 +360,7 @@ const Item: React.FC<{ t: Trabalho; agora: number; aoVer: () => void }> = ({
 export const Fila: React.FC = () => {
   const { trabalhos } = useLoja();
   const [aba, setAba] = useState<Aba>("todos");
-  const [vendo, setVendo] = useState<Trabalho | null>(null);
+  const [vendo, setVendo] = useState<string | null>(null);
   const [agora, setAgora] = useState(Date.now());
   const rodando = trabalhos.some((t) => t.status === "processando");
   useEffect(() => {
@@ -181,7 +372,8 @@ export const Fila: React.FC = () => {
   return (
     <section className="tela">
       <header className="topo">
-        <h1>Fila e vídeos</h1>
+        <h1>Fila e exportações</h1>
+        <ConexaoLoja />
       </header>
       <div className="abas" role="group" aria-label="Filtrar">
         {(Object.keys(ABAS) as Aba[]).map((a) => (
@@ -194,25 +386,17 @@ export const Fila: React.FC = () => {
       {lista.length ? (
         <ul className="linhas">
           {lista.map((t) => (
-            <Item key={t.id} t={t} agora={agora} aoVer={() => setVendo(t)} />
+            <Item key={t.id} t={t} agora={agora} aoVer={() => setVendo(t.id)} />
           ))}
         </ul>
       ) : (
         <Vazio titulo="Nada por aqui">
-          <span>Renderize um criativo ou uma composição pronta.</span>
+          <span>
+            Renderize um criativo, uma imagem ou uma composição pronta.
+          </span>
         </Vazio>
       )}
-      {vendo ? (
-        <Modal titulo={vendo.nome} aoFechar={() => setVendo(null)}>
-          <video
-            className="assistir"
-            src={`/api/trabalhos/${vendo.id}/video?v=${vendo.terminadoEm}`}
-            controls
-            autoPlay
-            playsInline
-          />
-        </Modal>
-      ) : null}
+      {vendo ? <Ver id={vendo} aoFechar={() => setVendo(null)} /> : null}
     </section>
   );
 };

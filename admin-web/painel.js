@@ -146,6 +146,24 @@ async function apagarArquivoCliente(nome) {
   return Boolean(res?.ok);
 }
 
+// Fábrica de Criativos (migração 084): bucket privado "criativos", lido e apagado com a sessão do painel. Quem envia é o Studio.
+const CHAVE_FABRICA = /^[0-9a-f-]{36}\/[0-9a-f]{64}\.(png|jpg|mp4)$/;
+async function arquivoFabrica(chave) {
+  await tokenValido();
+  if (!CHAVE_FABRICA.test(chave)) throw Error('Arquivo inválido.');
+  let res;
+  try { res = await fetch(endpoint + '/storage/v1/object/authenticated/criativos/' + chave, { headers: { apikey: key, Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(180000) }); if (res.ok) return await res.blob(); }
+  catch { throw Error('Sem conexão (ou download lento demais). Tente de novo.'); }
+  throw Error(res.status === 400 || res.status === 404 ? 'Este arquivo não está mais na loja.' : 'Não foi possível abrir o arquivo.');
+}
+/** true quando o arquivo não existe mais (apagado agora ou antes). */
+async function apagarArquivoFabrica(chave) {
+  await tokenValido();
+  if (!CHAVE_FABRICA.test(chave)) return false;
+  const res = await fetch(endpoint + '/storage/v1/object/criativos/' + chave, { method: 'DELETE', headers: { apikey: key, Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(20000) }).catch(() => null);
+  return Boolean(res) && (res.ok || res.status === 404 || (res.status === 400 && /not.?found/i.test(await res.text().catch(() => ''))));
+}
+
 // Memória curta (cache-painel.mjs): números de agora, usados no Dashboard e nos contadores do menu, e os períodos já abertos.
 const cacheAgora = criarCache(), cachePeriodos = criarCache();
 const AGORA = {
@@ -157,7 +175,7 @@ const AGORA = {
 
 /** Contexto entregue a cada tela. */
 const ctx = {
-  request, enviarFoto, enviarArquivoCliente, apagarArquivoCliente, loja, chamarLoja, arquivoLoja, servidor,
+  request, enviarFoto, enviarArquivoCliente, apagarArquivoCliente, arquivoFabrica, apagarArquivoFabrica, conexao: { url: endpoint, apikey: key }, loja, chamarLoja, arquivoLoja, servidor,
   rpc: (acao, dados = {}) => request('/rest/v1/rpc/sc_painel', { acao, dados }),
   operacao: (acao, dados = {}) => request('/rest/v1/rpc/sc_operacao', { acao, dados }),
   v2: (acao, dados = {}) => request('/rest/v1/rpc/sc_painel_v2', { acao, dados }),

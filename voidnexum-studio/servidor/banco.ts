@@ -1,6 +1,7 @@
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
+import type { DadosImagem, Imagem } from "../compartilhado/imagens.ts";
 import type {
   Criativo,
   Dados,
@@ -44,7 +45,28 @@ CREATE TABLE IF NOT EXISTS trabalhos (
 );
 CREATE INDEX IF NOT EXISTS trabalhos_status ON trabalhos(status, ordem);
 CREATE TABLE IF NOT EXISTS ajustes (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS imagens (
+  id TEXT PRIMARY KEY, nome TEXT NOT NULL, lote TEXT, dados TEXT NOT NULL,
+  criadoEm TEXT NOT NULL, atualizadoEm TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS catalogo (
+  id TEXT PRIMARY KEY, dados TEXT NOT NULL, craques TEXT NOT NULL DEFAULT '[]', ordem INTEGER NOT NULL DEFAULT 0
+);
 `);
+/** Colunas novas em bancos que já existem. Só acrescenta: nada é refeito nem apagado. */
+const colunas = new Set(
+  db
+    .prepare("PRAGMA table_info(trabalhos)")
+    .all()
+    .map((c) => c.name),
+);
+for (const [nome, tipo] of [
+  ["tipo", "TEXT NOT NULL DEFAULT 'video'"],
+  ["formato", "TEXT"],
+  ["imagemId", "TEXT REFERENCES imagens(id) ON DELETE SET NULL"],
+])
+  if (!colunas.has(nome))
+    db.exec(`ALTER TABLE trabalhos ADD COLUMN ${nome} ${tipo}`);
 
 type Linha = Record<string, SQLInputValue>;
 export const todos = (sql: string, ...p: SQLInputValue[]) =>
@@ -108,13 +130,26 @@ export const buscarCriativo = (id: string) => {
   const l = um("SELECT * FROM criativos WHERE id = ?", id);
   return l ? comDados<Criativo>(l) : null;
 };
+const comImagem = (l: Linha) =>
+  ({
+    ...l,
+    dados: JSON.parse(l.dados as string) as DadosImagem,
+  }) as unknown as Imagem;
+export const listarImagens = () =>
+  todos("SELECT * FROM imagens ORDER BY criadoEm DESC, rowid DESC").map(
+    comImagem,
+  );
+export const buscarImagem = (id: string) => {
+  const l = um("SELECT * FROM imagens WHERE id = ?", id);
+  return l ? comImagem(l) : null;
+};
 export const listarTemplates = () =>
   todos("SELECT * FROM templates ORDER BY criadoEm DESC").map((l) =>
     comDados<TemplateSalvo>(l),
   );
 
 const CAMPOS =
-  "id,nome,composicao,criativoId,status,etapa,progresso,quadros,totalQuadros,tentativas,erro,tamanho,duracao,mini,aprovacao,criadoEm,iniciadoEm,terminadoEm";
+  "id,nome,composicao,tipo,formato,criativoId,imagemId,status,etapa,progresso,quadros,totalQuadros,tentativas,erro,tamanho,duracao,mini,aprovacao,criadoEm,iniciadoEm,terminadoEm";
 export const listarTrabalhos = () =>
   todos(`SELECT ${CAMPOS} FROM trabalhos ORDER BY ordem DESC`).map(
     (l) => ({ ...l }) as unknown as Trabalho,

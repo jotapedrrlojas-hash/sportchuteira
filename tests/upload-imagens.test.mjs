@@ -40,7 +40,7 @@ test('migration 045: uploads checked by extension per folder, bucket limits set,
   await db.exec(`create role anon; create role authenticated; create schema auth;
     create function auth.uid() returns uuid language sql as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
     create schema storage; create table storage.objects (bucket_id text, name text); alter table storage.objects enable row level security;
-    create table storage.buckets (id text primary key, file_size_limit bigint, allowed_mime_types text[]);
+    create table storage.buckets (id text primary key, file_size_limit bigint, allowed_mime_types text[], name text, public boolean);
     insert into storage.buckets values ('produtos', null, null), ('outro', null, null);
     grant usage on schema storage to authenticated; grant insert, select on storage.objects to authenticated;
     create function storage.foldername(name text) returns text[] language sql as $$ select string_to_array(name, '/') $$;`);

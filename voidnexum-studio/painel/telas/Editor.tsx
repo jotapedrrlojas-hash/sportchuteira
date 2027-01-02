@@ -5,6 +5,7 @@ import {
   ajustarDuracao,
   disponivel,
   duracaoTotal,
+  fotoLarga,
   gerarVariacoes,
   linhaDoTempo,
   resolver,
@@ -19,7 +20,8 @@ import type {
   TemplateSalvo,
 } from "../../compartilhado/tipos.ts";
 import { Criativo } from "../../src/estudio/Criativo.tsx";
-import { api, useLoja } from "../loja.tsx";
+import { cabeInteira } from "../foto.ts";
+import { api, useCatalogo, useLoja } from "../loja.tsx";
 import {
   filtrar,
   Filtros,
@@ -30,6 +32,7 @@ import {
   Vazio,
 } from "../pecas.tsx";
 import { CartaoTake } from "./Biblioteca.tsx";
+import { Vitrine } from "./Catalogo.tsx";
 
 const Escolher: React.FC<{
   aoEscolher: (t: Take) => void;
@@ -258,6 +261,10 @@ const Mesa: React.FC<{ criativo: TCriativo }> = ({ criativo }) => {
   const [sel, setSel] = useState<string | null>(d.takes[0]?.uid ?? null);
   const [escolher, setEscolher] = useState<"novo" | "troca" | null>(null);
   const [lote, setLote] = useState(false);
+  const [puxar, setPuxar] = useState(false);
+  const itensLoja = useCatalogo();
+  const daLoja = itensLoja?.find((i) => i.id === d.oferta.loja);
+  const nomeLoja = daLoja ? `${daLoja.nome} (${daLoja.cor})` : d.oferta.loja;
   const [estado, setEstado] = useState<"salvo" | "editando" | "erro">("salvo");
   const player = useRef<PlayerRef>(null);
   const tpl = TEMPLATES[d.template];
@@ -330,8 +337,10 @@ const Mesa: React.FC<{ criativo: TCriativo }> = ({ criativo }) => {
     const k = props.takes.findIndex((t) => t.uid === uid);
     if (k >= 0) player.current?.seekTo(tempo.takes[k].de);
   };
-  const colocar = (t: Take) => {
+  const colocar = async (t: Take) => {
+    const inteira = (await cabeInteira(t)) || undefined;
     const campos = {
+      inteira,
       takeId: t.id,
       inicio: t.inicio,
       zoom: t.zoom,
@@ -553,6 +562,18 @@ const Mesa: React.FC<{ criativo: TCriativo }> = ({ criativo }) => {
                     />
                   ) : null}
                 </div>
+                {fotoLarga(fonte.midia) ? (
+                  <label className="caixa">
+                    <input
+                      type="checkbox"
+                      checked={!!atual.inteira}
+                      onChange={(e) =>
+                        take(atual.uid, { inteira: e.target.checked })
+                      }
+                    />
+                    Mostrar a foto inteira
+                  </label>
+                ) : null}
                 <Faixa
                   rotulo="Zoom"
                   min={1}
@@ -736,9 +757,33 @@ const Mesa: React.FC<{ criativo: TCriativo }> = ({ criativo }) => {
                   <Icone nome="criar" /> Adicionar preço
                 </button>
               ) : null}
-              <small className="quieto">
-                Use o preço que está no site para este modelo.
-              </small>
+              <button type="button" onClick={() => setPuxar(true)}>
+                <Icone nome="loja" /> Puxar preços da loja
+              </button>
+              {d.oferta.loja ? (
+                <small className="quieto">
+                  Preços de {nomeLoja}, conferidos antes de renderizar.{" "}
+                  <button
+                    type="button"
+                    className="texto"
+                    onClick={() =>
+                      oferta({
+                        loja: undefined,
+                        linhas: d.oferta.linhas.map(({ rotulo, centavos }) => ({
+                          rotulo,
+                          centavos,
+                        })),
+                      })
+                    }
+                  >
+                    Desvincular
+                  </button>
+                </small>
+              ) : (
+                <small className="quieto">
+                  Preço digitado não é conferido com a loja.
+                </small>
+              )}
             </>
           ) : null}
           {d.oferta.ativa ? (
@@ -823,6 +868,27 @@ const Mesa: React.FC<{ criativo: TCriativo }> = ({ criativo }) => {
 
       {escolher ? (
         <Escolher aoEscolher={colocar} aoFechar={() => setEscolher(null)} />
+      ) : null}
+      {puxar ? (
+        <Modal
+          titulo="Puxar preços da loja"
+          aoFechar={() => setPuxar(false)}
+          largo
+        >
+          <Vitrine
+            aoClicar={(i) =>
+              void tentar(async () => {
+                const r = await api<{ linhas: Dados["oferta"]["linhas"] }>(
+                  "POST",
+                  `catalogo/${i.id}/precos`,
+                  {},
+                );
+                oferta({ loja: i.id, linhas: r.linhas });
+                setPuxar(false);
+              })
+            }
+          />
+        </Modal>
       ) : null}
       {lote ? (
         <Lote

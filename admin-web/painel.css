@@ -1803,3 +1803,43 @@ button, a, summary, label, select { touch-action: manipulation; }
 .bump-previa { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); }
 .bump-previa__pc { width: 100%; max-width: 760px; }
 .bump-previa__celular { width: 100%; max-width: 358px; }
+/* Fábrica de Criativos */
+.chips--fab:not(:empty) { margin: 16px 0 24px; }
+.fab-estado { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 14px; }
+.fab-estado i { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+.fab-lote { margin-bottom: 32px; }
+.fab-lote > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.fab-lote h2 { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.fab-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; align-items: start; }
+.fab-peca { overflow: hidden; }
+.fab-midia { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: 0; border: 0; background: var(--surface-2); color: var(--faint); cursor: pointer; }
+.fab-midia:disabled { cursor: default; }
+.fab-midia:focus-visible { outline: 3px solid var(--blue); outline-offset: -3px; }
+.fab-midia img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.fab-play { position: relative; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: rgb(5 7 13 / 70%); color: #fff; }
+.fab-info { display: grid; gap: 6px; padding: 14px; }
+.fab-info b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fab-info .acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fab-info .acoes [data-remover] { margin-left: auto; }
+.fab-barra { display: grid; gap: 4px; }
+.fab-barra progress, .fab-total { appearance: none; display: block; width: 100%; height: 6px; border: 0; border-radius: 3px; overflow: hidden; background: var(--border); }
+.fab-barra progress::-webkit-progress-bar, .fab-total::-webkit-progress-bar { background: var(--border); }
+.fab-barra progress::-webkit-progress-value, .fab-total::-webkit-progress-value { background: var(--blue-solid); }
+.fab-barra progress::-moz-progress-bar, .fab-total::-moz-progress-bar { background: var(--blue-solid); }
+.fab-total { margin-bottom: 12px; }
+.fab-erro { color: var(--red-text); overflow-wrap: anywhere; }
+.fab-ver { display: grid; place-items: center; min-height: 200px; }
+.fab-ver img, .fab-ver video { display: block; max-width: 100%; max-height: 62vh; border-radius: 10px; }
+.fab-studio { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--border); }
+.fab-studio small { display: block; }
+@media (max-width: 620px) {
+  .fab-grade { grid-template-columns: 1fr; }
+  .fab-peca { display: grid; grid-template-columns: 112px minmax(0, 1fr); }
+  .fab-midia { aspect-ratio: auto; height: 100%; min-height: 150px; }
+  .fab-peca { position: relative; }
+  .fab-info { padding: 12px; }
+  .fab-info b { padding-right: 36px; }
+  .fab-info .btn { min-height: 40px; }
+  .fab-info .btn--icon { min-width: 40px; }
+  .fab-info .acoes [data-remover] { position: absolute; top: 2px; right: 2px; }
+}

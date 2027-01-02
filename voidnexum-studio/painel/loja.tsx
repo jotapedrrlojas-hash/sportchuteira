@@ -1,5 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import type { Imagem } from "../compartilhado/imagens.ts";
+import type {
+  EstadoCatalogo,
+  ItemCatalogo,
+} from "../compartilhado/catalogo.ts";
+import type { EnvioLoja, EstadoLoja } from "../compartilhado/conexao.ts";
 import type {
   Criativo,
   Motor,
@@ -13,7 +19,11 @@ export type Tudo = {
   takes: Take[];
   criativos: Criativo[];
   templates: TemplateSalvo[];
+  imagens: Imagem[];
   trabalhos: Trabalho[];
+  catalogo: EstadoCatalogo;
+  loja: EstadoLoja;
+  envios: EnvioLoja[];
 };
 
 export const api = async <T,>(
@@ -91,6 +101,14 @@ export const Provedor: React.FC<{ children: ReactNode }> = ({ children }) => {
       const motor = JSON.parse(e.data as string) as Motor;
       setTudo((t) => t && { ...t, motor });
     });
+    es.addEventListener("catalogo", (e) => {
+      const catalogo = JSON.parse(e.data as string) as EstadoCatalogo;
+      setTudo((t) => t && { ...t, catalogo });
+    });
+    es.addEventListener("loja", (e) => {
+      const r = JSON.parse(e.data as string) as Pick<Tudo, "loja" | "envios">;
+      setTudo((t) => t && { ...t, ...r });
+    });
     es.addEventListener("trabalho", (e) => {
       const novo = JSON.parse(e.data as string) as Trabalho;
       setTudo(
@@ -146,4 +164,23 @@ export const Provedor: React.FC<{ children: ReactNode }> = ({ children }) => {
       {children}
     </Ctx.Provider>
   );
+};
+
+let lido: { versao: number; itens: ItemCatalogo[] } | null = null;
+/** Lista do catálogo, buscada só quando alguma tela precisa e de novo a cada sincronização. */
+export const useCatalogo = () => {
+  const { catalogo, tentar } = useLoja();
+  const { versao } = catalogo;
+  const [itens, setItens] = useState<ItemCatalogo[] | null>(
+    lido?.itens ?? null,
+  );
+  useEffect(() => {
+    if (lido?.versao === versao) return;
+    void tentar(async () => {
+      const r = await api<{ itens: ItemCatalogo[] }>("GET", "catalogo");
+      lido = { versao, itens: r.itens };
+      setItens(r.itens);
+    });
+  }, [versao, tentar]);
+  return itens;
 };

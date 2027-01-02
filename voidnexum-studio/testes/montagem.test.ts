@@ -3,6 +3,8 @@ import { test } from "node:test";
 import {
   ajustarDuracao,
   duracaoTotal,
+  encaixe,
+  fotoLarga,
   gerarVariacoes,
   linhaDoTempo,
   resolver,
@@ -94,6 +96,20 @@ test("as variações são diferentes entre si e do original", () => {
 
 test("sem opções para variar, não inventa cópias", () => {
   assert.equal(gerarVariacoes(criar("vitrine"), opcoes, mapa).length, 0);
+});
+
+test("a foto inteira cabe no quadro, e só a larga oferece a opção", () => {
+  const foto = { largura: 1000, altura: 1000, zoom: 1, px: 0.5, py: 0.5 };
+  assert.deepEqual(encaixe(foto, 1920), {
+    ...{ left: 0, top: 420, width: 1080, height: 1080 },
+  });
+  // Na tela dividida, quem manda é a altura.
+  assert.deepEqual(encaixe(foto, 956), {
+    ...{ left: 62, top: 0, width: 956, height: 956 },
+  });
+  assert.ok(fotoLarga({ tipo: "imagem", largura: 1000, altura: 1000 }));
+  assert.ok(!fotoLarga({ tipo: "imagem", largura: 1080, altura: 1920 }));
+  assert.ok(!fotoLarga({ tipo: "video", largura: 1000, altura: 1000 }));
 });
 
 test("take removido da biblioteca impede o render, mas não a prévia", () => {
